@@ -1,5 +1,5 @@
-# Groups for GitHub's generated release notes (gh release create <tag> --generate-notes), from Git Crafter
-# templates/open/.github/release.yml. "*" catches every pull request no group matched, so it stays last.
+# Groups for GitHub's generated release notes (gh release create <tag> --generate-notes).
+# "*" catches every pull request no group matched, so it stays last.
 changelog:
   categories:
     - title: Fixes
