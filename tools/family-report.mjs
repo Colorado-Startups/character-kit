@@ -9,7 +9,7 @@
  * store app's name minus the suffix. README.md, "Family report", says how each measure is counted.
  *
  * Exit 0 the report printed, 1 no store app was found under the root, 2 usage error,
- * 3 a git call failed or a clone lacks the ref, so the counts are not the whole family.
+ * 3 a git call failed or a clone lacks the ref, so the counts are not the whole family. 3 wins over 1.
  * Standard library only. Node 20 or newer.
  */
 import { execFileSync } from "node:child_process";
@@ -46,7 +46,10 @@ const SOURCE = [
 ];
 /** A path literal for the engine's own authorize route. Another service's full URL does not match. */
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
-const CI_CALL ="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\\.github/workflows/ci-standard\\.yml@[0-9a-f]{40}";
+/** A live call of the shared CI workflow. A commented-out line does not match. */
+const CI_CALL = "^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\\.github/workflows/ci-standard\\.yml@[0-9a-f]{40}";
+/** A dependency on the kit: a package.json key, or a Cargo.toml key. A mention in a description does not match. */
+const KIT_DEPENDENCY = "\"(@[A-Za-z0-9_.-]+/)?character-kit\"[[:space:]]*:|^[[:space:]]*(character-kit-core|tauri-plugin-character-kit)[[:space:]]*=";
 
 // ---------- pure helpers ----------
 
@@ -278,7 +281,7 @@ export function measure(repos, { ref, suffix }) {
   const cronTotal = Object.values(crons).reduce((a, b) => a + b, 0);
 
   const onKit = products.filter(
-    (r) => grepFiles(r, ref, "character-kit", [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
+    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
   );
 
   const of = (n, total) => `${n} of ${total}`;
@@ -361,11 +364,9 @@ function main(argv) {
   if (opts.json) console.log(JSON.stringify({ ref: opts.ref, repos: repos.length, skipped, rows, detail }, null, 2));
   else console.log(`${renderTable(rows)}\n\nRead ${repos.length} clones at ${opts.ref}.`);
   for (const folder of skipped) console.error(`family-report: skipped "${folder}": it has no ${opts.ref}`);
-  if (detail.apps.length === 0) {
-    console.error("family-report: no store app found under the root, so nothing was measured");
-    return 1;
-  }
-  return skipped.length ? 3 : 0;
+  if (detail.apps.length === 0) console.error("family-report: no store app found under the root, so nothing was measured");
+  if (skipped.length) return 3;
+  return detail.apps.length === 0 ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

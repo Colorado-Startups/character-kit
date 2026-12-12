@@ -138,6 +138,7 @@ function makeRepo(root, folder, remote, files) {
 
 const CLIENT_FILE = "export const hosts = ['claude','chatgpt','codex','copilot','gemini','grok','goose','opencode','lm-studio'];\n";
 const PIN_A = "a".repeat(40);
+const PIN_B = "b".repeat(40);
 
 function seed(root) {
   makeRepo(root, "Widget App", "https://github.com/example/widget-pro.git", {
@@ -171,6 +172,8 @@ function seed(root) {
   });
   makeRepo(root, "Gadget", "https://github.com/example/gadget", {
     "worker/src/mcp.ts": "const V = ['2025-06-18'];\nconst a = '/authorize';\nconst meta = 'oauth-protected-resource';\n",
+    "package.json": '{ "name": "gadget", "description": "Not yet on character-kit" }\n',
+    ".github/workflows/ci.yml": `jobs:\n  ci:\n    # uses: example/standard/.github/workflows/ci-standard.yml@${PIN_B} # v1\n    runs-on: ubuntu-latest\n`,
   });
   makeRepo(root, "Site", "https://github.com/example/site", {
     ".github/workflows/ci.yml": `jobs:\n  ci:\n    uses: example/standard/.github/workflows/ci-standard.yml@${PIN_A} # v1\n`,
@@ -236,6 +239,15 @@ test("a failed git read stops the report, and a clone without the ref is named",
     }
     assert.equal(status, 3);
     assert.match(stderr, /skipped "Site"/);
+
+    for (const folder of ["Widget App", "Gadget App"]) sh(join(root, folder), "update-ref", "-d", "refs/remotes/origin/main");
+    let noApps = 0;
+    try {
+      execFileSync(process.execPath, [SCRIPT, "--root", root], { stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      noApps = err.status;
+    }
+    assert.equal(noApps, 3, "a skipped clone outranks an empty result");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
