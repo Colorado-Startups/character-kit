@@ -1,0 +1,250 @@
+# Character Kit
+
+The shared base of the Colorado Startups character apps. Each app is a business function delivered as a game. The kit holds the parts every app needs, so a fix lands once and reaches every app.
+
+```mermaid
+flowchart TB
+  K["🧰 character-kit<br/>public · Apache-2.0 · one version number"]
+  K --> N["🦀 Native shell<br/>sign-in · keychain · Cloudflare<br/>GitHub · approval · deploy"]
+  K --> U["🎮 Setup UI<br/>wizard · quests · connect AI<br/>approval window"]
+  K --> W["☁️ Worker base<br/>/mcp endpoint · gates · headers"]
+  K --> B["📦 Build and store<br/>store build · Linux build<br/>release · pins"]
+  N --> S["🛒 Store apps<br/>Mac and Windows"]
+  U --> S
+  B --> S
+  N --> L["🐧 Free Linux apps"]
+  U --> L
+  B --> L
+  W --> E["⚙️ Open-source engines<br/>Workers on the buyer's own Cloudflare"]
+  B --> E
+  classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
+  classDef emerald fill:#059669,color:#fff,stroke:#047857;
+  classDef amber fill:#D97706,color:#fff,stroke:#B45309;
+  classDef violet fill:#7C3AED,color:#fff,stroke:#6D28D9;
+  class K violet;
+  class N,U,W,B cobalt;
+  class S amber;
+  class L,E emerald;
+```
+
+| The apps | Engine repo |
+|---|---|
+| Calendriel | [calendriel](https://github.com/Colorado-Startups/calendriel) |
+| Guildalf | [guildalf](https://github.com/Colorado-Startups/guildalf) |
+| Leaderbeard | [leaderbeard](https://github.com/Colorado-Startups/leaderbeard) |
+| Legallas | [legallas](https://github.com/Colorado-Startups/legallas) |
+| Linken | [linken](https://github.com/Colorado-Startups/linken) |
+| Assistwen | [assistwen](https://github.com/Colorado-Startups/assistwen) |
+| Perkules | [perkules](https://github.com/Colorado-Startups/perkules) |
+| Resourzeus | [resourzeus](https://github.com/Colorado-Startups/resourzeus) |
+| Webseidon | [webseidon](https://github.com/Colorado-Startups/webseidon) |
+
+## Status
+
+| Part | Holds | Status |
+|---|---|---|
+| The standard | The rules on this page | ✅ here |
+| Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
+| Native shell | A plain crate for logic and a Tauri plugin for commands | ⏳ next |
+| Setup UI | Wizard, quests, connect AI, approval window, one AI-client list | ⏳ planned |
+| Worker base | One `/mcp` endpoint with gates, headers and three auth modes | ⏳ planned |
+| Build and store | Reusable workflows for store builds, Linux builds, releases and pins | ⏳ planned |
+
+## What enters the kit
+
+| Rule | Detail |
+|---|---|
+| Two or more apps need it | A part only one app has stays in that app |
+| Plumbing, never the look | The kit ships logic and unstyled parts. Each app keeps its game, art, wording and store identity |
+| No app's own values | Client IDs, bundle IDs and account ids live in each app's config, never here |
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│ THE GAME            stays in the app                                    │
+│ quest text · art · scenes · sound · product flows · store listing       │
+├─────────────────────────────────────────────────────────────────────────┤
+│ APP CONFIG          stays in the app, one small file                    │
+│ name · bundle ID · sign-in client IDs · allowed AI clients · bindings   │
+├─────────────────────────────────────────────────────────────────────────┤
+│ CHARACTER-KIT       shared, pinned to one version tag                   │
+│ setup UI · native shell · Worker base · build and store                 │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+## The standard
+
+### First run
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "App opens on its own themed screen" as Open
+  state "Sample mode, no accounts" as Demo
+  state "1 Connect AI" as AI
+  state "2 GitHub" as GH
+  state "3 Cloudflare" as CF
+  state "4 Pairing check" as Pair
+  state "5 Play" as Play
+  [*] --> Open
+  Open --> AI: start setup
+  Open --> Demo: try it first
+  Demo --> AI
+  AI --> GH: AI clients chosen and saved
+  GH --> CF: repo created and seeded
+  CF --> Pair: Worker deployed
+  Pair --> Play: first real call from the AI arrives
+  Play --> [*]
+```
+
+| Step | The person does | The step completes when |
+|---|---|---|
+| 1 Connect AI | Picks the AI apps they use | The choice is saved |
+| 2 GitHub | Signs in with a short code | Their private repo exists and is seeded |
+| 3 Cloudflare | Signs in and approves the deploy | The Worker answers its health route |
+| 4 Pairing check | Adds the link to each AI app | The Worker sees the first call from that AI app |
+| 5 Play | Plays | Each quest completes on a real result |
+
+A step never completes on a click alone. Sample mode shows the app working with no accounts.
+
+### Where the sign-in tokens go
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as 👤 Person
+  participant W as 🎮 Web layer (the game)
+  participant R as 🦀 Kit native shell
+  participant K as 🔑 OS keychain
+  participant B as 🌐 Browser
+  participant CF as ☁️ Cloudflare
+  U->>W: Clicks Sign in to Cloudflare
+  W->>R: cf_connect
+  R->>B: Opens the sign-in page with PKCE S256
+  B->>CF: Person signs in and consents
+  CF-->>R: Code returns to 127.0.0.1
+  R->>CF: Exchanges the code for a token
+  R->>K: Stores the token
+  R-->>W: Connected, with account names only
+  Note over W,R: The token never crosses this line
+  W->>R: cf_deploy
+  R->>R: Checks the bundle hash and the account limits
+  R->>U: Approval window shows what will run
+  U->>R: Approves
+  R->>CF: Uploads the Worker
+  R-->>W: Worker address
+```
+
+| Rule | Detail |
+|---|---|
+| Cloudflare and GitHub tokens | Stay in the native shell and the OS keychain. The web layer never reads them |
+| Sign-in return | A listener on `127.0.0.1`, any port, with PKCE S256. GitHub uses the device code |
+| Worker code | Only the bundle shipped inside the app is deployed, after its hash matches its manifest |
+| Other providers | Go through one hardened web bridge with a host list fixed at build time |
+
+### The approval gate
+
+```mermaid
+flowchart LR
+  A["🎮 Web layer asks to<br/>deploy · delete · set secrets<br/>create a repo"] --> B["🦀 Native shell builds the payload<br/>bundle hash · account · script name<br/>bindings · secret names"]
+  B --> C["🔏 SHA-256 digest<br/>of the payload"]
+  C --> D["🪟 Approval window<br/>own label and permissions<br/>arm delay · Cancel focused"]
+  D -->|"Approve, same digest"| E["🔁 Re-check token<br/>and payload"]
+  D -->|"Cancel · Escape · timeout"| X["⛔ Nothing runs"]
+  E --> F["✅ Action runs"]
+  classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
+  classDef emerald fill:#059669,color:#fff,stroke:#047857;
+  classDef amber fill:#D97706,color:#fff,stroke:#B45309;
+  classDef violet fill:#7C3AED,color:#fff,stroke:#6D28D9;
+  class A amber;
+  class B,C,E cobalt;
+  class D violet;
+  class F emerald;
+```
+
+### One command set
+
+Every app calls the same native commands.
+
+| Group | Commands |
+|---|---|
+| Secrets | `secret_has` · `secret_set` · `secret_delete` · `secret_clear_all` · `secret_get` (a small readable subset only) |
+| Approval | `approve_ready` returns the payload and its digest · `approve_answer` takes the answer and the digest |
+| Cloudflare | `cf_connect` · `cf_disconnect` · `cf_accounts` · `cf_deploy` · `cf_set_secrets` · `cf_remove` |
+| GitHub | `gh_device_start` · `gh_device_poll` · `gh_disconnect` · `gh_orgs` · `gh_create_repo` |
+| Other sign-ins | `oauth_loopback_start` · `oauth_loopback_wait` |
+| Web and files | `http_request` (fixed host list) · `fetch_public_https` · `save_download` |
+| Progress | `state_load` · `state_save` |
+
+### One AI-client list
+
+| Rule | Detail |
+|---|---|
+| One data file | It feeds the picker, the paste link, the one-click link, the CLI line, the config-file writer and the app package |
+| One id per client | Old ids stay as aliases |
+| Each entry is dated | It carries the vendor doc address and the date it was checked |
+| Each app picks its subset | The kit emits a filtered copy per app at build time |
+| Store builds | Connect by paste, link, CLI line or save panel. They never write another app's files |
+| Linux builds and helpers | May also write a config file, with a backup and an uninstall |
+
+## How one update reaches every app
+
+```mermaid
+flowchart LR
+  F["🔧 Fix merged<br/>in the kit"] --> T["🧪 Kit tests"]
+  T --> R["🏷️ New version tag"]
+  R --> C["🐤 Canary app gets<br/>one update PR"]
+  C -->|"tests pass"| O["📬 The other repos get<br/>the same PR"]
+  O --> M["✅ Merged when<br/>tests pass"]
+  M --> S["🛒 People get it with<br/>the next release"]
+  classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
+  classDef emerald fill:#059669,color:#fff,stroke:#047857;
+  classDef amber fill:#D97706,color:#fff,stroke:#B45309;
+  classDef violet fill:#7C3AED,color:#fff,stroke:#6D28D9;
+  class F,R violet;
+  class T,C cobalt;
+  class O,M emerald;
+  class S amber;
+```
+
+## Family report
+
+The report reads a folder of clones at `origin/main` and prints the counts the kit is meant to move. It reads committed state only, so an uncommitted change does not count.
+
+```bash
+node tools/family-report.mjs --root <folder that holds the clones>
+```
+
+| Flag | Meaning | Default |
+|---|---|---|
+| `--root DIR` | The folder that holds one clone per repo | required |
+| `--ref REF` | The ref to read in each clone | `origin/main` |
+| `--suffix TEXT` | A store app's repo name is its engine's name plus this | `-pro` |
+| `--json` | Print the numbers and their detail as JSON | off |
+
+| Measure | How it is counted |
+|---|---|
+| Store app | A repo that holds `app/src-tauri/tauri.conf.json` |
+| Engine | The repo a store app's name points at, minus the suffix |
+| Own sign-in listener | A store app whose native code binds a `TcpListener` |
+| Own AI-client list | A source file that names 8 or more of 14 known AI clients |
+| Native commands | Functions under a `#[tauri::command]` attribute |
+| Permission list | A `build.rs` that sets an app manifest's commands |
+| Worker source from the web layer | A native command parameter named `worker_js` or `worker_js_override` |
+| Classic GitHub scopes | Native code that asks for `public_repo` |
+| MCP version sets | The set of known protocol version strings in each engine's source |
+| Metadata with no sign-in | An engine that names `oauth-protected-resource` and holds no path literal for its own `/authorize` route |
+| Free Linux shell | An engine that holds a `tauri.conf.json` |
+| Shared CI | A workflow that calls `ci-standard.yml` at a full commit |
+| Cron triggers | Strings in each `crons` list of an engine's Worker configs, examples included |
+| On the kit | A `Cargo.toml` or `package.json` that names `character-kit` |
+
+## Contributing
+
+| Need | Where |
+|---|---|
+| Change something | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Rules for coding agents | [AGENTS.md](AGENTS.md) |
+| Report a security problem | [SECURITY.md](SECURITY.md) |
+| Ask or propose | [SUPPORT.md](SUPPORT.md) |
+
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE).

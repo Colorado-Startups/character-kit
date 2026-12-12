@@ -1,0 +1,9 @@
+# Blank issues are off, so every issue goes through a form. Ideas start in Discussions.
+blank_issues_enabled: false
+contact_links:
+  - name: An idea
+    url: https://github.com/Colorado-Startups/character-kit/discussions/categories/ideas
+    about: Start in Discussions; an accepted idea becomes an issue.
+  - name: Security vulnerability
+    url: https://github.com/Colorado-Startups/character-kit/security/advisories/new
+    about: Report it privately. Do not open a public issue.
