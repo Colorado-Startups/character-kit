@@ -8,7 +8,8 @@
  * A store app is a repo that holds app/src-tauri/tauri.conf.json. Its engine is the repo whose name is the
  * store app's name minus the suffix. README.md, "Family report", says how each measure is counted.
  *
- * Exit 0 the report printed, 1 no store app was found under the root, 2 usage error.
+ * Exit 0 the report printed, 1 no store app was found under the root, 2 usage error,
+ * 3 a git call failed or a clone lacks the ref, so the counts are not the whole family.
  * Standard library only. Node 20 or newer.
  */
 import { execFileSync } from "node:child_process";
@@ -122,17 +123,38 @@ export function distinctSets(sets) {
 }
 
 /**
- * Cron strings in every crons list of a Worker config, comments ignored.
- * A route such as "example.com/*" opens what looks like a block comment, and a cron such as "*\/5 * * * *"
- * closes it. So a block comment is dropped only when it holds no quote.
+ * A Worker config with its comments blanked. Strings are skipped whole, so a route such as
+ * "example.com/*" opens no comment and a "#" or "//" inside a string ends nothing.
  */
+export function stripComments(text, isToml = false) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || (isToml && c === "'")) {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && text[j] !== "\n") j += c === '"' && text[j] === "\\" ? 2 : 1;
+      j = Math.min(j + 1, text.length);
+      out += text.slice(i, j);
+      i = j;
+    } else if (isToml ? c === "#" : text.startsWith("//", i)) {
+      while (i < text.length && text[i] !== "\n") i++;
+    } else if (!isToml && text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** Cron strings in every crons list of a Worker config, comments ignored. */
 export function cronCount(text, isToml = false) {
-  const body = isToml
-    ? text.replace(/^\s*#.*$/gm, "")
-    : text.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, (c) => (c.includes('"') ? c : ""));
   let total = 0;
-  for (const m of body.matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
-    total += (m[1].match(/"[^"]*"/g) ?? []).length;
+  for (const m of stripComments(text, isToml).matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
+    total += (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
   }
   return total;
 }
@@ -146,8 +168,14 @@ export function renderTable(rows) {
 
 // ---------- git layer ----------
 
-/** git's stdout; "" when a grep matched nothing; null when git could not answer. */
-function git(dir, args) {
+/** A git call that could not answer. The report stops on one: a count from a failed read is not a count. */
+export class GitError extends Error {}
+
+/**
+ * git's stdout. Exit 1 with no output is git's "nothing matched" for grep and "not set" for config, and reads as "".
+ * Any other failure throws, unless `probe` is set: then it reads as null, for a question whose answer may be no.
+ */
+function git(dir, args, { probe = false } = {}) {
   try {
     return execFileSync("git", ["-C", dir, ...args], {
       encoding: "utf8",
@@ -156,12 +184,13 @@ function git(dir, args) {
     });
   } catch (err) {
     if (err && err.status === 1 && typeof err.stdout === "string") return err.stdout;
-    return null;
+    if (probe) return null;
+    throw new GitError(`git ${args[0]} failed in ${dir} (${err?.code ?? `exit ${err?.status}`})`);
   }
 }
 
-/** Every clone under root that has the ref, with its tracked file list. */
-export function discover(root, ref) {
+/** Every clone under root that has the ref, with its tracked file list. A clone without the ref goes to `skipped`. */
+export function discover(root, ref, skipped = []) {
   const repos = [];
   for (const entry of readdirSync(root).sort()) {
     const dir = join(root, entry);
@@ -170,11 +199,14 @@ export function discover(root, ref) {
     } catch {
       continue;
     }
-    if (git(dir, ["rev-parse", "--show-prefix"]) !== "\n") continue; // not the top of a clone
-    const tree = git(dir, ["ls-tree", "-r", "--name-only", ref]);
-    if (tree === null) continue;
+    if (git(dir, ["rev-parse", "--show-prefix"], { probe: true }) !== "\n") continue; // not the top of a clone
+    const tree = git(dir, ["ls-tree", "-r", "--name-only", ref], { probe: true });
+    if (tree === null) {
+      skipped.push(entry);
+      continue;
+    }
     const files = lines(tree);
-    const name = repoNameFromRemote(git(dir, ["config", "--get", "remote.origin.url"]) ?? "") || entry;
+    const name = repoNameFromRemote(git(dir, ["config", "--get", "remote.origin.url"])) || entry;
     repos.push({ dir, folder: entry, name, files, isApp: files.includes("app/src-tauri/tauri.conf.json") });
   }
   return repos;
@@ -182,11 +214,11 @@ export function discover(root, ref) {
 
 function grepFiles(repo, ref, pattern, paths, flags = []) {
   const out = git(repo.dir, ["grep", "-I", "-l", ...flags, "-E", pattern, ref, "--", ...paths]);
-  return lines(out ?? "").map((l) => stripRef(l, ref));
+  return lines(out).map((l) => stripRef(l, ref));
 }
 
 function grepText(repo, ref, pattern, paths, flags = []) {
-  return git(repo.dir, ["grep", "-I", "-h", ...flags, "-E", pattern, ref, "--", ...paths]) ?? "";
+  return git(repo.dir, ["grep", "-I", "-h", ...flags, "-E", pattern, ref, "--", ...paths]);
 }
 
 /** The numbers, and the per-repo detail behind them. */
@@ -205,7 +237,7 @@ export function measure(repos, { ref, suffix }) {
   let nativeLines = 0;
   const commands = [];
   for (const a of apps) {
-    nativeLines += sumCounts(git(a.dir, ["grep", "-I", "-c", "-E", "[^[:space:]]", ref, "--", ...NATIVE]) ?? "");
+    nativeLines += sumCounts(git(a.dir, ["grep", "-I", "-c", "-E", "[^[:space:]]", ref, "--", ...NATIVE]));
     commands.push(...commandNames(grepText(a, ref, "#\\[tauri::command", NATIVE, ["-A8"])));
   }
 
@@ -239,7 +271,7 @@ export function measure(repos, { ref, suffix }) {
   for (const e of engines) {
     let n = 0;
     for (const f of e.files.filter((p) => /(^|\/)wrangler[^/]*\.(jsonc?|toml)$/.test(p))) {
-      n += cronCount(git(e.dir, ["show", `${ref}:${f}`]) ?? "", f.endsWith(".toml"));
+      n += cronCount(git(e.dir, ["show", `${ref}:${f}`]), f.endsWith(".toml"));
     }
     if (n) crons[e.name] = n;
   }
@@ -309,21 +341,31 @@ function main(argv) {
     console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]");
     return 2;
   }
+  const skipped = [];
   let repos;
   try {
-    repos = discover(opts.root, opts.ref);
+    repos = discover(opts.root, opts.ref, skipped);
   } catch {
     console.error(`family-report: cannot read the folder ${opts.root}`);
     return 2;
   }
-  const { rows, detail } = measure(repos, opts);
-  if (opts.json) console.log(JSON.stringify({ ref: opts.ref, repos: repos.length, rows, detail }, null, 2));
+  let result;
+  try {
+    result = measure(repos, opts);
+  } catch (err) {
+    if (!(err instanceof GitError)) throw err;
+    console.error(`family-report: ${err.message}, so no report was printed`);
+    return 3;
+  }
+  const { rows, detail } = result;
+  if (opts.json) console.log(JSON.stringify({ ref: opts.ref, repos: repos.length, skipped, rows, detail }, null, 2));
   else console.log(`${renderTable(rows)}\n\nRead ${repos.length} clones at ${opts.ref}.`);
+  for (const folder of skipped) console.error(`family-report: skipped "${folder}": it has no ${opts.ref}`);
   if (detail.apps.length === 0) {
     console.error("family-report: no store app found under the root, so nothing was measured");
     return 1;
   }
-  return 0;
+  return skipped.length ? 3 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

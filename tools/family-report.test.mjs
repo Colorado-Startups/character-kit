@@ -12,6 +12,7 @@ import {
   clientListFiles,
   commandNames,
   cronCount,
+  GitError,
   discover,
   distinctSets,
   measure,
@@ -92,6 +93,13 @@ test("cronCount reads jsonc and toml, and ignores comments", () => {
   assert.equal(cronCount(jsonc), 2);
   assert.equal(cronCount('# crons = ["0 0 * * *"]\n[triggers]\ncrons = ["0 3 * * *"]\n', true), 1);
   assert.equal(cronCount("{}"), 0);
+});
+
+test("cronCount skips a comment that holds a quoted cron", () => {
+  assert.equal(cronCount('{ "triggers": { "crons": ["0 0 * * *" // "0 1 * * *"\n] } }'), 1);
+  assert.equal(cronCount('{ /* "triggers": { "crons": ["0 1 * * *"] }, */ "name": "x" }'), 0);
+  assert.equal(cronCount('{ "note": "a // b /* c", "triggers": { "crons": ["*/5 * * * *"] } }'), 1);
+  assert.equal(cronCount("crons = ['0 3 * * *'] # crons = ['0 4 * * *']\nname = \"a # b\"\n", true), 1);
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
@@ -201,6 +209,33 @@ test("the report counts a seeded family", () => {
     assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });
     assert.deepEqual(detail.bare_metadata, ["widget"]);
     assert.deepEqual(detail.unpaired_apps, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed git read stops the report, and a clone without the ref is named", () => {
+  const ghost = { dir: join(tmpdir(), "family-report-no-such-clone"), name: "ghost-pro", files: [], isApp: true };
+  assert.throws(() => measure([ghost], { ref: "origin/main", suffix: "-pro" }), GitError);
+
+  const root = mkdtempSync(join(tmpdir(), "family-report-skip-"));
+  try {
+    seed(root);
+    sh(join(root, "Site"), "update-ref", "-d", "refs/remotes/origin/main");
+    const skipped = [];
+    const repos = discover(root, "origin/main", skipped);
+    assert.deepEqual(skipped, ["Site"]);
+    assert.equal(repos.length, 4);
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, [SCRIPT, "--root", root], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      status = err.status;
+      stderr = err.stderr;
+    }
+    assert.equal(status, 3);
+    assert.match(stderr, /skipped "Site"/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
