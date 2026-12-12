@@ -248,6 +248,16 @@ test("a failed git read stops the report, and a clone without the ref is named",
       noApps = err.status;
     }
     assert.equal(noApps, 3, "a skipped clone outranks an empty result");
+
+    mkdirSync(join(root, "Broken", ".git"), { recursive: true });
+    assert.throws(() => discover(root, "origin/main"), GitError);
+    let broken = 0;
+    try {
+      execFileSync(process.execPath, [SCRIPT, "--root", root], { stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      broken = err.status;
+    }
+    assert.equal(broken, 3, "a clone git cannot read is a failed read, not a bad folder");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

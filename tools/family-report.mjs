@@ -13,7 +13,7 @@
  * Standard library only. Node 20 or newer.
  */
 import { execFileSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -176,9 +176,9 @@ export class GitError extends Error {}
 
 /**
  * git's stdout. Exit 1 with no output is git's "nothing matched" for grep and "not set" for config, and reads as "".
- * Any other failure throws, unless `probe` is set: then it reads as null, for a question whose answer may be no.
+ * Any other failure throws.
  */
-function git(dir, args, { probe = false } = {}) {
+function git(dir, args) {
   try {
     return execFileSync("git", ["-C", dir, ...args], {
       encoding: "utf8",
@@ -187,12 +187,14 @@ function git(dir, args, { probe = false } = {}) {
     });
   } catch (err) {
     if (err && err.status === 1 && typeof err.stdout === "string") return err.stdout;
-    if (probe) return null;
     throw new GitError(`git ${args[0]} failed in ${dir} (${err?.code ?? `exit ${err?.status}`})`);
   }
 }
 
-/** Every clone under root that has the ref, with its tracked file list. A clone without the ref goes to `skipped`. */
+/**
+ * Every clone under root that has the ref, with its tracked file list. A folder with no .git is not a clone and
+ * is passed over. A clone without the ref goes to `skipped`. A clone git cannot read throws.
+ */
 export function discover(root, ref, skipped = []) {
   const repos = [];
   for (const entry of readdirSync(root).sort()) {
@@ -202,13 +204,13 @@ export function discover(root, ref, skipped = []) {
     } catch {
       continue;
     }
-    if (git(dir, ["rev-parse", "--show-prefix"], { probe: true }) !== "\n") continue; // not the top of a clone
-    const tree = git(dir, ["ls-tree", "-r", "--name-only", ref], { probe: true });
-    if (tree === null) {
+    if (!existsSync(join(dir, ".git"))) continue;
+    if (git(dir, ["rev-parse", "--show-prefix"]) !== "\n") throw new GitError(`git does not read ${dir} as the top of a clone`);
+    if (git(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]) === "") {
       skipped.push(entry);
       continue;
     }
-    const files = lines(tree);
+    const files = lines(git(dir, ["ls-tree", "-r", "--name-only", ref]));
     const name = repoNameFromRemote(git(dir, ["config", "--get", "remote.origin.url"])) || entry;
     repos.push({ dir, folder: entry, name, files, isApp: files.includes("app/src-tauri/tauri.conf.json") });
   }
@@ -346,19 +348,18 @@ function main(argv) {
   }
   const skipped = [];
   let repos;
-  try {
-    repos = discover(opts.root, opts.ref, skipped);
-  } catch {
-    console.error(`family-report: cannot read the folder ${opts.root}`);
-    return 2;
-  }
   let result;
   try {
+    repos = discover(opts.root, opts.ref, skipped);
     result = measure(repos, opts);
   } catch (err) {
-    if (!(err instanceof GitError)) throw err;
-    console.error(`family-report: ${err.message}, so no report was printed`);
-    return 3;
+    if (err instanceof GitError) {
+      console.error(`family-report: ${err.message}, so no report was printed`);
+      return 3;
+    }
+    if (repos !== undefined) throw err;
+    console.error(`family-report: cannot read the folder ${opts.root}`);
+    return 2;
   }
   const { rows, detail } = result;
   if (opts.json) console.log(JSON.stringify({ ref: opts.ref, repos: repos.length, skipped, rows, detail }, null, 2));
