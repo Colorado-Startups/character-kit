@@ -1,0 +1,225 @@
+// Tests for family-report.mjs: the pure helpers on seeded text, then the whole report on scratch clones.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  CLIENT_LIST_THRESHOLD,
+  clientListFiles,
+  commandNames,
+  cronCount,
+  discover,
+  distinctSets,
+  measure,
+  pairEngines,
+  parseArgs,
+  renderTable,
+  repoNameFromRemote,
+  stripRef,
+  sumCounts,
+  versionSet,
+} from "./family-report.mjs";
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "family-report.mjs");
+
+test("repoNameFromRemote reads https and ssh remotes", () => {
+  assert.equal(repoNameFromRemote("https://github.com/example/widget-pro.git\n"), "widget-pro");
+  assert.equal(repoNameFromRemote("git@github.com:example/widget.git"), "widget");
+  assert.equal(repoNameFromRemote("https://github.com/example/widget/"), "widget");
+  assert.equal(repoNameFromRemote(""), "");
+});
+
+test("pairEngines pairs a store app with the repo named without the suffix", () => {
+  const repos = [
+    { name: "widget", isApp: false },
+    { name: "widget-pro", isApp: true },
+    { name: "lonely-pro", isApp: true },
+    { name: "other", isApp: false },
+  ];
+  const pairs = pairEngines(repos, "-pro");
+  assert.deepEqual(pairs.map((p) => [p.app.name, p.engine?.name ?? null]), [["widget-pro", "widget"], ["lonely-pro", null]]);
+});
+
+test("stripRef and sumCounts parse git grep output", () => {
+  assert.equal(stripRef("origin/main:app/src/a.rs", "origin/main"), "app/src/a.rs");
+  assert.equal(stripRef("app/src/a.rs", "origin/main"), "app/src/a.rs");
+  assert.equal(sumCounts("origin/main:a.rs:10\norigin/main:dir/b.rs:5\n"), 15);
+  assert.equal(sumCounts(""), 0);
+});
+
+test("commandNames takes the first fn after each attribute", () => {
+  const text = [
+    "#[tauri::command]",
+    "async fn cf_connect(app: AppHandle) -> Result<(), String> {",
+    "    helper();",
+    "--",
+    "#[tauri::command(rename_all = \"snake_case\")]",
+    "#[allow(dead_code)]",
+    "pub fn secret_set(key: String) {}",
+    "fn not_a_command() {}",
+    "--",
+    "#[tauri::command] pub fn one_line(path: String) -> Result<String, String> {",
+    "pub fn helper_right_after() {}",
+  ].join("\n");
+  assert.deepEqual(commandNames(text), ["cf_connect", "secret_set", "one_line"]);
+  assert.deepEqual(commandNames(""), []);
+});
+
+test("clientListFiles keeps a file that names enough clients", () => {
+  const hits = { a: ["x.ts", "y.ts"], b: ["x.ts"], c: ["x.ts", "x.ts"], d: ["y.ts"] };
+  assert.deepEqual(clientListFiles(hits, 3), ["x.ts"]);
+  assert.deepEqual(clientListFiles(hits, 2), ["x.ts", "y.ts"]);
+});
+
+test("versionSet and distinctSets count different sets once", () => {
+  const a = versionSet("2025-06-18\n2024-11-05\n2025-06-18\n");
+  assert.deepEqual(a, ["2024-11-05", "2025-06-18"]);
+  assert.equal(distinctSets([a, ["2024-11-05", "2025-06-18"], ["2025-06-18"]]), 2);
+});
+
+test("cronCount reads jsonc and toml, and ignores comments", () => {
+  const jsonc = `{
+    // "triggers": { "crons": ["0 0 * * *"] },
+    /* a note */
+    "routes": [{ "pattern": "example.com/*" }],
+    "triggers": { "crons": ["*/5 * * * *",
+      "0 6 * * 1"] }
+  }`;
+  assert.equal(cronCount(jsonc), 2);
+  assert.equal(cronCount('# crons = ["0 0 * * *"]\n[triggers]\ncrons = ["0 3 * * *"]\n', true), 1);
+  assert.equal(cronCount("{}"), 0);
+});
+
+test("parseArgs needs a root and refuses unknown flags", () => {
+  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: "-pro", json: false });
+  assert.equal(parseArgs(["--ref", "main"]), null);
+  assert.equal(parseArgs(["--root"]), null);
+  assert.equal(parseArgs(["--root", "x", "--nope"]), null);
+});
+
+test("renderTable prints one row per measure", () => {
+  const table = renderTable([{ measure: "M", today: "1", goal: "0" }]);
+  assert.equal(table.split("\n").length, 3);
+  assert.match(table, /\| M \| 1 \| 0 \|/);
+});
+
+// ---------- the whole report, on scratch clones ----------
+
+function sh(dir, ...args) {
+  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function makeRepo(root, folder, remote, files) {
+  const dir = join(root, folder);
+  mkdirSync(dir, { recursive: true });
+  sh(dir, "init", "-q", "-b", "main");
+  for (const [path, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), body);
+  }
+  sh(dir, "add", "-A");
+  sh(dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed");
+  sh(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+  sh(dir, "remote", "add", "origin", remote);
+  return dir;
+}
+
+const CLIENT_FILE = "export const hosts = ['claude','chatgpt','codex','copilot','gemini','grok','goose','opencode','lm-studio'];\n";
+const PIN_A = "a".repeat(40);
+
+function seed(root) {
+  makeRepo(root, "Widget App", "https://github.com/example/widget-pro.git", {
+    "app/src-tauri/tauri.conf.json": "{}\n",
+    "app/src-tauri/build.rs": "fn main() { tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(&[\"a\"]))); }\n",
+    "app/src-tauri/src/lib.rs": [
+      "use std::net::TcpListener;",
+      "",
+      "#[tauri::command]",
+      "fn cf_deploy(worker_js: Option<String>) {}",
+      "#[tauri::command]",
+      "async fn gh_device_start() { let _ = \"public_repo repo\"; }",
+      "fn listen() { let _ = TcpListener::bind(\"127.0.0.1:0\"); }",
+      "",
+    ].join("\n"),
+    "app/src/hosts.ts": CLIENT_FILE,
+    "app/test/hosts.test.ts": CLIENT_FILE,
+    ".github/workflows/ci.yml": `jobs:\n  ci:\n    uses: example/standard/.github/workflows/ci-standard.yml@${PIN_A} # v1\n`,
+  });
+  makeRepo(root, "Widget", "git@github.com:example/widget.git", {
+    "worker/src/mcp.ts": "const V = ['2025-06-18', '2024-11-05'];\nconst meta = '/.well-known/oauth-protected-resource';\nconst other = new URL('https://signin.example/login/oauth/authorize');\n",
+    "worker/wrangler.jsonc": '{ "triggers": { "crons": ["0 0 * * *", "0 12 * * *"] } }\n',
+    "desktop/src-tauri/tauri.conf.json": "{}\n",
+    "src/hosts.ts": CLIENT_FILE,
+    "package.json": '{ "dependencies": { "@example/character-kit": "1.0.0" } }\n',
+  });
+  makeRepo(root, "Gadget App", "https://github.com/example/gadget-pro", {
+    "app/src-tauri/tauri.conf.json": "{}\n",
+    "app/src-tauri/build.rs": "fn main() { tauri_build::build() }\n",
+    "app/src-tauri/src/lib.rs": "#[tauri::command]\nfn cf_deploy() {}\n",
+  });
+  makeRepo(root, "Gadget", "https://github.com/example/gadget", {
+    "worker/src/mcp.ts": "const V = ['2025-06-18'];\nconst a = '/authorize';\nconst meta = 'oauth-protected-resource';\n",
+  });
+  makeRepo(root, "Site", "https://github.com/example/site", {
+    ".github/workflows/ci.yml": `jobs:\n  ci:\n    uses: example/standard/.github/workflows/ci-standard.yml@${PIN_A} # v1\n`,
+  });
+  mkdirSync(join(root, "Not A Clone"));
+  writeFileSync(join(root, "README.md"), "hub\n");
+}
+
+test("the report counts a seeded family", () => {
+  const root = mkdtempSync(join(tmpdir(), "family-report-"));
+  try {
+    seed(root);
+    const repos = discover(root, "origin/main");
+    assert.deepEqual(repos.map((r) => r.name).sort(), ["gadget", "gadget-pro", "site", "widget", "widget-pro"]);
+
+    const { rows, detail } = measure(repos, { ref: "origin/main", suffix: "-pro" });
+    const today = Object.fromEntries(rows.map((r) => [r.id, r.today]));
+
+    assert.equal(today.apps, "2, 2");
+    assert.equal(today.listener, "1 of 2");
+    assert.equal(today.commands, "3, 2");
+    assert.equal(today.native_lines, "8");
+    assert.equal(today.acl, "1 of 2");
+    assert.equal(today.worker_js, "1 of 2");
+    assert.equal(today.classic_scopes, "1 of 2");
+    assert.equal(today.version_sets, "2");
+    assert.equal(today.bare_metadata, "1 of 2");
+    assert.equal(today.linux, "1 of 2");
+    assert.equal(today.shared_ci, "1 of 4");
+    assert.equal(today.ci_pins, "2 at aaaaaaa");
+    assert.equal(today.crons, "2");
+    assert.equal(today.on_kit, "1 of 4");
+    assert.equal(today.client_lists, "2 in 2 repos");
+
+    assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
+    assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });
+    assert.deepEqual(detail.bare_metadata, ["widget"]);
+    assert.deepEqual(detail.unpaired_apps, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the command exits 2 on bad usage and 1 when no store app is found", () => {
+  const run = (args) => {
+    try {
+      execFileSync(process.execPath, [SCRIPT, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      return 0;
+    } catch (err) {
+      return err.status;
+    }
+  };
+  assert.equal(run([]), 2);
+  const empty = mkdtempSync(join(tmpdir(), "family-report-empty-"));
+  try {
+    assert.equal(run(["--root", empty]), 1);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+/**
+ * family-report.mjs: the counts the kit is meant to move, read from a folder of clones.
+ *
+ *   node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]
+ *
+ * It reads each clone at one ref with git, never the working tree, so an uncommitted change does not count.
+ * A store app is a repo that holds app/src-tauri/tauri.conf.json. Its engine is the repo whose name is the
+ * store app's name minus the suffix. README.md, "Family report", says how each measure is counted.
+ *
+ * Exit 0 the report printed, 1 no store app was found under the root, 2 usage error.
+ * Standard library only. Node 20 or newer.
+ */
+import { execFileSync } from "node:child_process";
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** AI clients a list would name. Each value is a case-insensitive extended regex. */
+export const CLIENTS = {
+  claude: "claude",
+  chatgpt: "chatgpt",
+  codex: "codex",
+  copilot: "copilot",
+  gemini: "gemini",
+  antigravity: "antigravity",
+  grok: "grok",
+  windsurf: "windsurf",
+  devin: "devin",
+  goose: "goose",
+  opencode: "opencode",
+  "lm-studio": "lm[ _-]?studio",
+  anythingllm: "anythingllm",
+  ollama: "ollama",
+};
+/** A file that names this many of CLIENTS carries its own client list. */
+export const CLIENT_LIST_THRESHOLD = 8;
+/** MCP protocol revisions an engine can name. */
+export const MCP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+
+const NATIVE = [":(glob)app/src-tauri/src/**/*.rs"];
+const SOURCE = [
+  "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.rs", "*.json", "*.jsonc",
+  ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)*package-lock.json", ":(exclude)docs/*",
+];
+/** A path literal for the engine's own authorize route. Another service's full URL does not match. */
+const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
+const CI_CALL ="[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\\.github/workflows/ci-standard\\.yml@[0-9a-f]{40}";
+
+// ---------- pure helpers ----------
+
+/** Non-empty lines of a git output. */
+export function lines(text) {
+  return text ? text.split("\n").filter(Boolean) : [];
+}
+
+/** "REF:path" to "path", as git grep -l prints it for a ref. */
+export function stripRef(line, ref) {
+  return line.startsWith(`${ref}:`) ? line.slice(ref.length + 1) : line;
+}
+
+/** The sum of the counts git grep -c prints, one "REF:path:count" per line. */
+export function sumCounts(text) {
+  let total = 0;
+  for (const line of lines(text)) {
+    const m = /:(\d+)$/.exec(line);
+    if (m) total += Number(m[1]);
+  }
+  return total;
+}
+
+/** The repo name at the end of a remote URL, https or ssh. */
+export function repoNameFromRemote(url) {
+  const m = /[/:]([^/:]+?)(?:\.git)?\/?$/.exec((url ?? "").trim());
+  return m ? m[1] : "";
+}
+
+/** Each store app with its engine: the repo named like the app minus the suffix, or null. */
+export function pairEngines(repos, suffix) {
+  const byName = new Map(repos.map((r) => [r.name, r]));
+  return repos
+    .filter((r) => r.isApp)
+    .map((app) => {
+      const base = suffix && app.name.endsWith(suffix) ? app.name.slice(0, -suffix.length) : "";
+      const engine = base ? byName.get(base) ?? null : null;
+      return { app, engine: engine && !engine.isApp ? engine : null };
+    });
+}
+
+/** Function names under a #[tauri::command] attribute, from git grep -h -A output. */
+export function commandNames(text) {
+  const names = [];
+  const FN = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)/;
+  let pending = false;
+  for (const line of (text ?? "").split("\n")) {
+    const at = line.indexOf("#[tauri::command");
+    // The fn can sit on the attribute's own line, so only the text after the attribute is read there.
+    const m = FN.exec(at >= 0 ? line.slice(at) : pending ? line : "");
+    if (m) names.push(m[1]);
+    pending = m ? false : at >= 0 || pending;
+  }
+  return names;
+}
+
+/** Paths that at least `threshold` clients' hit lists name. */
+export function clientListFiles(hitsByClient, threshold) {
+  const seen = new Map();
+  for (const paths of Object.values(hitsByClient)) {
+    for (const p of new Set(paths)) seen.set(p, (seen.get(p) ?? 0) + 1);
+  }
+  return [...seen].filter(([, n]) => n >= threshold).map(([p]) => p).sort();
+}
+
+/** The sorted, de-duplicated version strings in a git grep -o output. */
+export function versionSet(text) {
+  return [...new Set(lines(text))].sort();
+}
+
+/** How many different sets a list of sets holds. An empty set counts as one. */
+export function distinctSets(sets) {
+  return new Set(sets.map((s) => s.join(","))).size;
+}
+
+/**
+ * Cron strings in every crons list of a Worker config, comments ignored.
+ * A route such as "example.com/*" opens what looks like a block comment, and a cron such as "*\/5 * * * *"
+ * closes it. So a block comment is dropped only when it holds no quote.
+ */
+export function cronCount(text, isToml = false) {
+  const body = isToml
+    ? text.replace(/^\s*#.*$/gm, "")
+    : text.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, (c) => (c.includes('"') ? c : ""));
+  let total = 0;
+  for (const m of body.matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
+    total += (m[1].match(/"[^"]*"/g) ?? []).length;
+  }
+  return total;
+}
+
+/** A Markdown table of the report rows. */
+export function renderTable(rows) {
+  const out = ["| Measure | Today | Goal |", "|---|---:|---:|"];
+  for (const r of rows) out.push(`| ${r.measure} | ${r.today} | ${r.goal} |`);
+  return out.join("\n");
+}
+
+// ---------- git layer ----------
+
+/** git's stdout; "" when a grep matched nothing; null when git could not answer. */
+function git(dir, args) {
+  try {
+    return execFileSync("git", ["-C", dir, ...args], {
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch (err) {
+    if (err && err.status === 1 && typeof err.stdout === "string") return err.stdout;
+    return null;
+  }
+}
+
+/** Every clone under root that has the ref, with its tracked file list. */
+export function discover(root, ref) {
+  const repos = [];
+  for (const entry of readdirSync(root).sort()) {
+    const dir = join(root, entry);
+    try {
+      if (!statSync(dir).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    if (git(dir, ["rev-parse", "--show-prefix"]) !== "\n") continue; // not the top of a clone
+    const tree = git(dir, ["ls-tree", "-r", "--name-only", ref]);
+    if (tree === null) continue;
+    const files = lines(tree);
+    const name = repoNameFromRemote(git(dir, ["config", "--get", "remote.origin.url"]) ?? "") || entry;
+    repos.push({ dir, folder: entry, name, files, isApp: files.includes("app/src-tauri/tauri.conf.json") });
+  }
+  return repos;
+}
+
+function grepFiles(repo, ref, pattern, paths, flags = []) {
+  const out = git(repo.dir, ["grep", "-I", "-l", ...flags, "-E", pattern, ref, "--", ...paths]);
+  return lines(out ?? "").map((l) => stripRef(l, ref));
+}
+
+function grepText(repo, ref, pattern, paths, flags = []) {
+  return git(repo.dir, ["grep", "-I", "-h", ...flags, "-E", pattern, ref, "--", ...paths]) ?? "";
+}
+
+/** The numbers, and the per-repo detail behind them. */
+export function measure(repos, { ref, suffix }) {
+  const pairs = pairEngines(repos, suffix);
+  const apps = pairs.map((p) => p.app);
+  const engines = pairs.map((p) => p.engine).filter(Boolean);
+  const products = [...apps, ...engines];
+  const names = (list) => list.map((r) => r.name).sort();
+
+  const listener = apps.filter((a) => grepFiles(a, ref, "TcpListener::bind", NATIVE).length > 0);
+  const acl = apps.filter((a) => grepFiles(a, ref, "AppManifest|\\.commands\\(", ["app/src-tauri/build.rs"]).length > 0);
+  const workerJs = apps.filter((a) => grepFiles(a, ref, "worker_js(_override)?[[:space:]]*:[[:space:]]*Option<String>", NATIVE).length > 0);
+  const classic = apps.filter((a) => grepFiles(a, ref, "public_repo", NATIVE).length > 0);
+
+  let nativeLines = 0;
+  const commands = [];
+  for (const a of apps) {
+    nativeLines += sumCounts(git(a.dir, ["grep", "-I", "-c", "-E", "[^[:space:]]", ref, "--", ...NATIVE]) ?? "");
+    commands.push(...commandNames(grepText(a, ref, "#\\[tauri::command", NATIVE, ["-A8"])));
+  }
+
+  const listFiles = {};
+  for (const r of products) {
+    const hits = {};
+    for (const [id, pattern] of Object.entries(CLIENTS)) hits[id] = grepFiles(r, ref, pattern, SOURCE, ["-i"]);
+    const files = clientListFiles(hits, CLIENT_LIST_THRESHOLD);
+    if (files.length) listFiles[r.name] = files;
+  }
+  const listFileCount = Object.values(listFiles).reduce((n, f) => n + f.length, 0);
+
+  const versionRe = MCP_VERSIONS.join("|");
+  const versions = {};
+  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, SOURCE, ["-o"]));
+
+  const bareMetadata = engines.filter(
+    (e) => grepFiles(e, ref, "oauth-protected-resource", SOURCE).length > 0 && grepFiles(e, ref, AUTHORIZE_ROUTE, SOURCE).length === 0,
+  );
+  const linux = engines.filter((e) => e.files.some((f) => /(^|\/)tauri\.conf\.json$/.test(f)));
+
+  const pins = {};
+  const sharedCi = [];
+  for (const r of repos) {
+    const calls = new Set(lines(grepText(r, ref, CI_CALL, [".github/workflows"], ["-o"])).map((c) => c.split("@")[1].slice(0, 7)));
+    for (const sha of calls) pins[sha] = (pins[sha] ?? 0) + 1;
+    if (calls.size && products.includes(r)) sharedCi.push(r);
+  }
+
+  const crons = {};
+  for (const e of engines) {
+    let n = 0;
+    for (const f of e.files.filter((p) => /(^|\/)wrangler[^/]*\.(jsonc?|toml)$/.test(p))) {
+      n += cronCount(git(e.dir, ["show", `${ref}:${f}`]) ?? "", f.endsWith(".toml"));
+    }
+    if (n) crons[e.name] = n;
+  }
+  const cronTotal = Object.values(crons).reduce((a, b) => a + b, 0);
+
+  const onKit = products.filter(
+    (r) => grepFiles(r, ref, "character-kit", [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
+  );
+
+  const of = (n, total) => `${n} of ${total}`;
+  const pinText = Object.entries(pins).sort((a, b) => b[1] - a[1]).map(([sha, n]) => `${n} at ${sha}`).join(", ");
+  const rows = [
+    { id: "apps", measure: "Store apps found, and engines paired", today: `${apps.length}, ${engines.length}`, goal: "" },
+    { id: "listener", measure: "Store apps with their own sign-in listener", today: of(listener.length, apps.length), goal: "0" },
+    { id: "client_lists", measure: "Source files with their own AI-client list", today: `${listFileCount} in ${Object.keys(listFiles).length} repos`, goal: "1 source" },
+    { id: "commands", measure: "Native command definitions, and distinct names", today: `${commands.length}, ${new Set(commands).size}`, goal: "one shared set" },
+    { id: "native_lines", measure: "Non-blank native Rust lines in the store apps", today: String(nativeLines), goal: "lower" },
+    { id: "acl", measure: "Store apps with a per-command permission list", today: of(acl.length, apps.length), goal: of(apps.length, apps.length) },
+    { id: "worker_js", measure: "Store apps that take Worker source from the web layer", today: of(workerJs.length, apps.length), goal: "0" },
+    { id: "classic_scopes", measure: "Store apps that ask GitHub for classic scopes", today: of(classic.length, apps.length), goal: "0" },
+    { id: "version_sets", measure: "Distinct sets of MCP protocol versions across engines", today: String(distinctSets(Object.values(versions))), goal: "1" },
+    { id: "bare_metadata", measure: "Engines that publish sign-in metadata with no sign-in route", today: of(bareMetadata.length, engines.length), goal: "0" },
+    { id: "linux", measure: "Engines with a free Linux shell", today: of(linux.length, engines.length), goal: of(engines.length, engines.length) },
+    { id: "shared_ci", measure: "Product repos that call the shared CI standard", today: of(sharedCi.length, products.length), goal: of(products.length, products.length) },
+    { id: "ci_pins", measure: "Shared CI pins across every repo under the root", today: pinText || "none", goal: "1 pin" },
+    { id: "crons", measure: "Cron triggers declared across engines", today: String(cronTotal), goal: "5 or fewer" },
+    { id: "on_kit", measure: "Product repos on the kit", today: of(onKit.length, products.length), goal: of(products.length, products.length) },
+  ];
+  const detail = {
+    apps: names(apps),
+    engines: names(engines),
+    unpaired_apps: pairs.filter((p) => !p.engine).map((p) => p.app.name).sort(),
+    listener: names(listener),
+    acl: names(acl),
+    worker_js: names(workerJs),
+    classic_scopes: names(classic),
+    client_lists: listFiles,
+    version_sets: versions,
+    bare_metadata: names(bareMetadata),
+    linux: names(linux),
+    shared_ci: names(sharedCi),
+    ci_pins: pins,
+    crons,
+    on_kit: names(onKit),
+  };
+  return { rows, detail };
+}
+
+// ---------- command line ----------
+
+export function parseArgs(argv) {
+  const opts = { root: "", ref: "origin/main", suffix: "-pro", json: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") opts.json = true;
+    else if (a === "--root" || a === "--ref" || a === "--suffix") {
+      if (i + 1 >= argv.length) return null;
+      opts[a.slice(2)] = argv[++i];
+    } else return null;
+  }
+  return opts.root ? opts : null;
+}
+
+function main(argv) {
+  const opts = parseArgs(argv);
+  if (!opts) {
+    console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]");
+    return 2;
+  }
+  let repos;
+  try {
+    repos = discover(opts.root, opts.ref);
+  } catch {
+    console.error(`family-report: cannot read the folder ${opts.root}`);
+    return 2;
+  }
+  const { rows, detail } = measure(repos, opts);
+  if (opts.json) console.log(JSON.stringify({ ref: opts.ref, repos: repos.length, rows, detail }, null, 2));
+  else console.log(`${renderTable(rows)}\n\nRead ${repos.length} clones at ${opts.ref}.`);
+  if (detail.apps.length === 0) {
+    console.error("family-report: no store app found under the root, so nothing was measured");
+    return 1;
+  }
+  return 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = main(process.argv.slice(2));
+}

@@ -1,0 +1,14 @@
+# Weekly version updates in one grouped pull request. The github-actions entry bumps the shared CI standard's pin
+# and every other action pin. A 14-day cooldown holds back a release until it has been public two weeks
+# (docs.github.com, "Dependabot options reference", cooldown, read 2026-12-12). Security updates ignore the cooldown.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ["*"]

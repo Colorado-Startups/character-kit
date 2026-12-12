@@ -1,0 +1,24 @@
+name: ci
+
+# The shared CI standard: this repo calls one reusable workflow, which runs each job on GitHub's standard hosted
+# runners. It pins that workflow by full commit SHA with a version comment; Dependabot's github-actions entry bumps it.
+# Default workflow token only, read access.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push cancels a pull request's older run; a push to main always finishes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    uses: SoulCraft-Org/bastion/.github/workflows/ci-standard.yml@0719662ec0229ad14c8d1aca4a5f2dfd4c954abf # v7.2.0 plus 45 commits (untagged)
+    with:
+      node-version: "26"
+      short: node --test "tools/*.test.mjs"
