@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "$comment": "Temporary Phase 0 Spike #4 exception on spike/msix-loopback branch only (draft PR, closed without merging).",
+  "exceptions": {
+    "spike-msix-loopback.yml/msix-loopback": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Spike #4 verifies Windows MSIX 127.0.0.1 loopback behavior, which requires windows-latest."
+    }
+  }
+}

@@ -1,0 +1,203 @@
+name: spike-msix-loopback
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-msix-loopback-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msix-loopback:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build, sign, install, and test MSIX 127.0.0.1 loopback listener
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'msix-spike'
+          $layout = Join-Path $work 'layout'
+          $assets = Join-Path $layout 'Assets'
+          New-Item -ItemType Directory -Force $assets | Out-Null
+
+          $cs = @'
+          using System;
+          using System.IO;
+          using System.Net;
+          using System.Net.Sockets;
+          using System.Text;
+
+          class SpikeProbe {
+            static void Main() {
+              var listener = new TcpListener(IPAddress.Loopback, 0);
+              listener.Start();
+              int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+              string profilePort = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "ck-msix-loopback-port.txt"
+              );
+              File.WriteAllText(profilePort, port.ToString());
+              string localPort = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ck-msix-loopback-port.txt"
+              );
+              File.WriteAllText(localPort, port.ToString());
+
+              using (var client = listener.AcceptTcpClient())
+              using (var stream = client.GetStream()) {
+                var buf = new byte[4096];
+                int n = stream.Read(buf, 0, buf.Length);
+                string req = Encoding.ASCII.GetString(buf, 0, Math.Max(0, n));
+                string firstLine = req.Split('\n')[0].Trim();
+                File.WriteAllText(
+                  Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "ck-msix-loopback-req.txt"),
+                  firstLine
+                );
+                byte[] resp = Encoding.ASCII.GetBytes(
+                  "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 14\r\nConnection: close\r\n\r\nloopback-ok-v1"
+                );
+                stream.Write(resp, 0, resp.Length);
+                stream.Flush();
+              }
+              listener.Stop();
+            }
+          }
+          '@
+          $csPath = Join-Path $work 'SpikeProbe.cs'
+          Set-Content $csPath $cs -Encoding utf8NoBOM
+
+          $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
+          & $csc /nologo /optimize "/out:$(Join-Path $layout 'spike-probe.exe')" $csPath
+          if ($LASTEXITCODE -ne 0) { throw "csc.exe failed: $LASTEXITCODE" }
+
+          Add-Type -AssemblyName System.Drawing
+          foreach ($entry in @(
+            @{ Name = 'Square44x44Logo.png'; Size = 44 },
+            @{ Name = 'Square150x150Logo.png'; Size = 150 },
+            @{ Name = 'StoreLogo.png'; Size = 50 }
+          )) {
+            $bmp = New-Object System.Drawing.Bitmap($entry.Size, $entry.Size)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.Clear([System.Drawing.Color]::FromArgb(37, 99, 235))
+            $g.Dispose()
+            $bmp.Save((Join-Path $assets $entry.Name), [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+          }
+
+          $manifest = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package
+            xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+            xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+            xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+            xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+            IgnorableNamespaces="uap uap10 rescap">
+            <Identity Name="CharacterKit.LoopbackSpike" Version="1.0.0.0" Publisher="CN=CharacterKitSpike" ProcessorArchitecture="x64" />
+            <Properties>
+              <DisplayName>Character Kit Loopback Spike</DisplayName>
+              <PublisherDisplayName>Character Kit Spike</PublisherDisplayName>
+              <Description>Phase 0 spike verifying 127.0.0.1 loopback listener inside runFullTrust MSIX</Description>
+              <Logo>Assets\StoreLogo.png</Logo>
+            </Properties>
+            <Resources>
+              <Resource Language="en-us" />
+            </Resources>
+            <Dependencies>
+              <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+            </Dependencies>
+            <Capabilities>
+              <rescap:Capability Name="runFullTrust" />
+            </Capabilities>
+            <Applications>
+              <Application Id="SpikeProbe" Executable="spike-probe.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+                <uap:VisualElements DisplayName="Character Kit Loopback Spike" Description="Loopback probe"
+                  BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+              </Application>
+            </Applications>
+          </Package>
+          '@
+          Set-Content (Join-Path $layout 'AppxManifest.xml') $manifest -Encoding utf8NoBOM
+
+          $sdkBin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Where-Object { $_.Directory.Parent.Name -as [version] } |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1
+          if (-not $sdkBin) { throw 'makeappx.exe not found' }
+          $signtool = Join-Path $sdkBin.DirectoryName 'signtool.exe'
+          if (-not (Test-Path $signtool)) { throw "signtool.exe not found at $signtool" }
+
+          $msix = Join-Path $work 'spike.msix'
+          & $sdkBin.FullName pack /d $layout /p $msix /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx failed: $LASTEXITCODE" }
+
+          $cert = New-SelfSignedCertificate `
+            -Type Custom `
+            -Subject 'CN=CharacterKitSpike' `
+            -KeyUsage DigitalSignature `
+            -FriendlyName 'CharacterKitSpike' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $cerPath = Join-Path $work 'spike.cer'
+          Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
+          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+
+          & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint $msix
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed: $LASTEXITCODE" }
+
+          # Ensure sideloading / developer mode is enabled on the runner
+          $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock'
+          if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+          Set-ItemProperty -Path $regPath -Name 'AllowAllTrustedApps' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'AllowDevelopmentWithoutDevLicense' -Value 1 -Type DWord
+
+          Add-AppxPackage -Path $msix
+          $pkg = Get-AppxPackage -Name 'CharacterKit.LoopbackSpike'
+          if (-not $pkg) { throw 'MSIX package did not appear after Add-AppxPackage' }
+          $pfn = $pkg.PackageFamilyName
+          Write-Host "Installed MSIX PFN: $pfn"
+
+          $portFileProfile = Join-Path $env:USERPROFILE 'ck-msix-loopback-port.txt'
+          $reqFileProfile = Join-Path $env:USERPROFILE 'ck-msix-loopback-req.txt'
+          Remove-Item $portFileProfile, $reqFileProfile -Force -ErrorAction SilentlyContinue
+
+          try {
+            Start-Process "shell:AppsFolder\$($pfn)!SpikeProbe"
+
+            $port = $null
+            for ($i = 0; $i -lt 40; $i++) {
+              $candidate = Get-ChildItem -Path @(
+                $portFileProfile,
+                (Join-Path $env:LOCALAPPDATA "Packages\$pfn\LocalCache\Local\ck-msix-loopback-port.txt")
+              ) -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($candidate) {
+                $port = (Get-Content $candidate.FullName -Raw).Trim()
+                if ($port -match '^\d+$') { break }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $port) { throw 'Timed out waiting for packaged app loopback port file' }
+            Write-Host "Packaged app bound 127.0.0.1:$port"
+
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$port/callback?code=ok" -UseBasicParsing -TimeoutSec 10
+            Write-Host "Loopback HTTP status: $($resp.StatusCode) body: $($resp.Content)"
+            if ($resp.StatusCode -ne 200 -or $resp.Content -ne 'loopback-ok-v1') {
+              throw "Unexpected response: status=$($resp.StatusCode) body=$($resp.Content)"
+            }
+            if (Test-Path $reqFileProfile) {
+              Write-Host "Packaged app observed request: $(Get-Content $reqFileProfile -Raw)"
+            }
+          } finally {
+            Remove-AppxPackage -Package $pkg.PackageFullName -ErrorAction SilentlyContinue
+            Get-ChildItem "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+            Get-ChildItem "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+          }
