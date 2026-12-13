@@ -15,6 +15,7 @@ import {
   GitError,
   discover,
   distinctSets,
+  main,
   measure,
   pairEngines,
   parseArgs,
@@ -143,6 +144,7 @@ const PIN_B = "b".repeat(40);
 function seed(root) {
   makeRepo(root, "Widget App", "https://github.com/example/widget-pro.git", {
     "app/src-tauri/tauri.conf.json": "{}\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"widget-pro\"\n\n[dependencies.character-kit-core]\ngit = \"https://github.com/example/character-kit\"\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(&[\"a\"]))); }\n",
     "app/src-tauri/src/lib.rs": [
       "use std::net::TcpListener;",
@@ -167,6 +169,7 @@ function seed(root) {
   });
   makeRepo(root, "Gadget App", "https://github.com/example/gadget-pro", {
     "app/src-tauri/tauri.conf.json": "{}\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-pro\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::build() }\n",
     "app/src-tauri/src/lib.rs": "#[tauri::command]\nfn cf_deploy() {}\n",
   });
@@ -205,11 +208,12 @@ test("the report counts a seeded family", () => {
     assert.equal(today.shared_ci, "1 of 4");
     assert.equal(today.ci_pins, "2 at aaaaaaa");
     assert.equal(today.crons, "2");
-    assert.equal(today.on_kit, "1 of 4");
+    assert.equal(today.on_kit, "2 of 4");
     assert.equal(today.client_lists, "2 in 2 repos");
 
     assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
     assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });
+    assert.deepEqual(detail.on_kit, ["widget", "widget-pro"]);
     assert.deepEqual(detail.bare_metadata, ["widget"]);
     assert.deepEqual(detail.unpaired_apps, []);
   } finally {
@@ -263,7 +267,7 @@ test("a failed git read stops the report, and a clone without the ref is named",
   }
 });
 
-test("the command exits 2 on bad usage and 1 when no store app is found", () => {
+test("the command exits 2 on bad usage or unreadable root, 1 on no store app, and 4 on unexpected error", () => {
   const run = (args) => {
     try {
       execFileSync(process.execPath, [SCRIPT, ...args], { stdio: ["ignore", "pipe", "pipe"] });
@@ -273,9 +277,15 @@ test("the command exits 2 on bad usage and 1 when no store app is found", () => 
     }
   };
   assert.equal(run([]), 2);
+  assert.equal(run(["--root", join(tmpdir(), `family-report-missing-root-${process.pid}-${Date.now()}`)]), 2);
   const empty = mkdtempSync(join(tmpdir(), "family-report-empty-"));
   try {
     assert.equal(run(["--root", empty]), 1);
+    const code = main(["--root", empty], {
+      discoverFn: () => [],
+      measureFn: () => { throw new TypeError("unexpected failure"); },
+    });
+    assert.equal(code, 4);
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
