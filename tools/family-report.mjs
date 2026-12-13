@@ -10,6 +10,7 @@
  *
  * Exit 0 the report printed, 1 no store app was found under the root, 2 usage error,
  * 3 a git call failed or a clone lacks the ref, so the counts are not the whole family. 3 wins over 1.
+ * 4 unexpected error while measuring, so counts could not be produced.
  * Standard library only. Node 20 or newer.
  */
 import { execFileSync } from "node:child_process";
@@ -48,8 +49,12 @@ const SOURCE = [
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
 const CI_CALL = "^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\\.github/workflows/ci-standard\\.yml@[0-9a-f]{40}";
-/** A dependency on the kit: a package.json key, or a Cargo.toml key. A mention in a description does not match. */
-const KIT_DEPENDENCY = "\"(@[A-Za-z0-9_.-]+/)?character-kit\"[[:space:]]*:|^[[:space:]]*(character-kit-core|tauri-plugin-character-kit)[[:space:]]*=";
+/** A dependency on the kit: a package.json key, or a Cargo.toml key or dependency table header. A mention in a description does not match. */
+const KIT_DEPENDENCY = [
+  "\"(@[A-Za-z0-9_.-]+/)?character-kit\"[[:space:]]*:",
+  "^[[:space:]]*[\"']?(character-kit-core|tauri-plugin-character-kit)[\"']?[[:space:]]*(\\.[[:space:]]*[\"']?[A-Za-z0-9_-]+[\"']?[[:space:]]*)?=",
+  "^[[:space:]]*\\[[[:space:]]*(workspace[[:space:]]*\\.[[:space:]]*|target[[:space:]]*\\.[[:space:]]*[^]]+[[:space:]]*\\.[[:space:]]*)?((dev|build)-)?dependencies[[:space:]]*\\.[[:space:]]*[\"']?(character-kit-core|tauri-plugin-character-kit)[\"']?[[:space:]]*\\]([[:space:]]*(#.*)?)?$",
+].join("|");
 
 // ---------- pure helpers ----------
 
@@ -340,7 +345,7 @@ export function parseArgs(argv) {
   return opts.root ? opts : null;
 }
 
-function main(argv) {
+export function main(argv, { discoverFn = discover, measureFn = measure } = {}) {
   const opts = parseArgs(argv);
   if (!opts) {
     console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]");
@@ -350,14 +355,17 @@ function main(argv) {
   let repos;
   let result;
   try {
-    repos = discover(opts.root, opts.ref, skipped);
-    result = measure(repos, opts);
+    repos = discoverFn(opts.root, opts.ref, skipped);
+    result = measureFn(repos, opts);
   } catch (err) {
     if (err instanceof GitError) {
       console.error(`family-report: ${err.message}, so no report was printed`);
       return 3;
     }
-    if (repos !== undefined) throw err;
+    if (repos !== undefined) {
+      console.error(`family-report: unexpected error: ${err instanceof Error ? err.message : String(err)}`);
+      return 4;
+    }
     console.error(`family-report: cannot read the folder ${opts.root}`);
     return 2;
   }
