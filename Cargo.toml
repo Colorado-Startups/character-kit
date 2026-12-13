@@ -1,0 +1,9 @@
+[workspace]
+resolver = "3"
+members = ["crates/character-kit-core"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.92"
+license = "Apache-2.0"
+repository = "https://github.com/Colorado-Startups/character-kit"
