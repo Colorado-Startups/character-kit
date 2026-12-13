@@ -169,7 +169,7 @@ function seed(root) {
   });
   makeRepo(root, "Gadget App", "https://github.com/example/gadget-pro", {
     "app/src-tauri/tauri.conf.json": "{}\n",
-    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-pro\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-pro\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n\n[package.metadata.dependencies.character-kit-core]\nignore = true\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::build() }\n",
     "app/src-tauri/src/lib.rs": "#[tauri::command]\nfn cf_deploy() {}\n",
   });
@@ -216,6 +216,22 @@ test("the report counts a seeded family", () => {
     assert.deepEqual(detail.on_kit, ["widget", "widget-pro"]);
     assert.deepEqual(detail.bare_metadata, ["widget"]);
     assert.deepEqual(detail.unpaired_apps, []);
+
+    const extra = mkdtempSync(join(tmpdir(), "family-report-cargo-"));
+    try {
+      makeRepo(extra, "Ws App", "https://github.com/example/ws-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "Cargo.toml": "[workspace.dependencies.character-kit-core]\nversion = \"0.1.0\"\n",
+      });
+      makeRepo(extra, "Target App", "https://github.com/example/target-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src-tauri/Cargo.toml": "[target.'cfg(unix)'.dependencies . \"tauri-plugin-character-kit\"]\nversion = \"0.1.0\"\n",
+      });
+      const extraReport = measure(discover(extra, "origin/main"), { ref: "origin/main", suffix: "-pro" });
+      assert.deepEqual(extraReport.detail.on_kit, ["target-pro", "ws-pro"]);
+    } finally {
+      rmSync(extra, { recursive: true, force: true });
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

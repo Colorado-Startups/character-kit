@@ -49,9 +49,12 @@ const SOURCE = [
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
 const CI_CALL = "^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\\.github/workflows/ci-standard\\.yml@[0-9a-f]{40}";
-/** A dependency on the kit: a package.json key, or a Cargo.toml key or table header. A mention in a description does not match. */
-const KIT_DEPENDENCY =
-  "\"(@[A-Za-z0-9_.-]+/)?character-kit\"[[:space:]]*:|^[[:space:]]*(character-kit-core|tauri-plugin-character-kit)[[:space:]]*=|^[[:space:]]*\\[([^\\]]*\\.)?((dev|build|workspace)-)?dependencies\\.(character-kit-core|tauri-plugin-character-kit)\\]([[:space:]]*(#.*)?)?$";
+/** A dependency on the kit: a package.json key, or a Cargo.toml key or dependency table header. A mention in a description does not match. */
+const KIT_DEPENDENCY = [
+  "\"(@[A-Za-z0-9_.-]+/)?character-kit\"[[:space:]]*:",
+  "^[[:space:]]*[\"']?(character-kit-core|tauri-plugin-character-kit)[\"']?[[:space:]]*(\\.[[:space:]]*[\"']?[A-Za-z0-9_-]+[\"']?[[:space:]]*)?=",
+  "^[[:space:]]*\\[[[:space:]]*(workspace[[:space:]]*\\.[[:space:]]*|target[[:space:]]*\\.[[:space:]]*[^]]+[[:space:]]*\\.[[:space:]]*)?((dev|build)-)?dependencies[[:space:]]*\\.[[:space:]]*[\"']?(character-kit-core|tauri-plugin-character-kit)[\"']?[[:space:]]*\\]([[:space:]]*(#.*)?)?$",
+].join("|");
 
 // ---------- pure helpers ----------
 
