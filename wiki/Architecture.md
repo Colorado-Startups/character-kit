@@ -39,4 +39,4 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 
 - **Two-app rule**: A module enters the kit only when at least two apps need it. Single-app pieces remain in their own repository.
 - **No app identifiers**: OAuth client IDs, Apple or Microsoft bundle IDs, and Cloudflare account IDs stay in per-app config and secrets.
-- **Seven-sites platform seam**: `character-kit` owns `/mcp` runtime, `registry/ai-clients.json`, `pin/` (`product.lock`), and hub migration for `guild`, `legolas`, and `startup-credits`. The web platform owns site frames, regional slicing, and data feeds.
+- **Seven-sites platform seam**: `character-kit` owns `/mcp` runtime, `registry/ai-clients.json`, `pin/` (`product.lock`), and hub migration for `guild`, `startup-credits`, and private room hubs. The web platform owns site frames, regional slicing, and data feeds.
