@@ -52,6 +52,14 @@ on:
         description: Publisher display name from Partner Center
         type: string
         default: ""
+      github-client-id-env:
+        description: Optional Cargo compile-time env var name for public GitHub App client ID
+        type: string
+        default: ""
+      github-client-id:
+        description: Optional public GitHub App client ID (Iv...) injected into github-client-id-env at build time
+        type: string
+        default: ""
     secrets:
       APPLE_CERTIFICATE:
         description: Base64 .p12 containing Apple Distribution and Mac Installer Distribution identities
@@ -75,6 +83,8 @@ jobs:
     env:
       SIGNED: ${{ inputs.signed }}
       PLATFORMS: ${{ inputs.platforms }}
+      GITHUB_CLIENT_ID_ENV: ${{ inputs.github-client-id-env }}
+      GITHUB_CLIENT_ID: ${{ inputs.github-client-id }}
     steps:
       - name: Validate platform and signing inputs
         run: |
@@ -88,6 +98,25 @@ jobs:
             echo "::error::signed=true requires mac in platforms (got '$PLATFORMS')"
             exit 1
           fi
+          shopt -u nocasematch
+          if [ -n "$GITHUB_CLIENT_ID_ENV" ] && [[ ! "$GITHUB_CLIENT_ID_ENV" =~ ^[A-Z][A-Z0-9_]*_GH_CLIENT_ID$ ]]; then
+            echo "::error::github-client-id-env must match ^[A-Z][A-Z0-9_]*_GH_CLIENT_ID\$ (got '$GITHUB_CLIENT_ID_ENV')"
+            exit 1
+          fi
+          if [ -n "$GITHUB_CLIENT_ID" ]; then
+            if [ -z "$GITHUB_CLIENT_ID_ENV" ]; then
+              echo "::error::github-client-id requires github-client-id-env"
+              exit 1
+            fi
+            if [[ ! "$GITHUB_CLIENT_ID" =~ ^Iv[A-Za-z0-9._-]{4,64}$ ]]; then
+              echo "::error::github-client-id must be a public GitHub App client ID matching ^Iv[A-Za-z0-9._-]{4,64}\$"
+              exit 1
+            fi
+          fi
+          if [ "$SIGNED" = "true" ] && [ -n "$GITHUB_CLIENT_ID_ENV" ] && [ -z "$GITHUB_CLIENT_ID" ]; then
+            echo "::error::Signed release requires github-client-id when github-client-id-env is configured"
+            exit 1
+          fi
 
   mac:
     needs: validate
@@ -98,6 +127,8 @@ jobs:
       APP: ${{ inputs.app-dir }}
       TAURI_CLI: ${{ inputs.tauri-cli }}
       BUNDLE_SCRIPT: ${{ inputs.bundle-script }}
+      GITHUB_CLIENT_ID_ENV: ${{ inputs.github-client-id-env }}
+      GITHUB_CLIENT_ID: ${{ inputs.github-client-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +153,11 @@ jobs:
             fi
             node "$BUNDLE_SCRIPT"
           fi
+      - name: Export GitHub App client ID for Cargo if provided
+        if: inputs.github-client-id-env != '' && inputs.github-client-id != ''
+        run: |
+          set -euo pipefail
+          printf '%s=%s\n' "$GITHUB_CLIENT_ID_ENV" "$GITHUB_CLIENT_ID" >> "$GITHUB_ENV"
       - name: Build unsigned universal app
         working-directory: ${{ inputs.app-dir }}
         run: npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles app --target universal-apple-darwin -- --locked
@@ -154,6 +190,8 @@ jobs:
       BUNDLE_SCRIPT: ${{ inputs.bundle-script }}
       TEAM: ${{ inputs.apple-team-id || vars.APPLE_TEAM_ID }}
       INSTALLER: ${{ inputs.apple-installer-identity || vars.APPLE_INSTALLER_IDENTITY }}
+      GITHUB_CLIENT_ID_ENV: ${{ inputs.github-client-id-env }}
+      GITHUB_CLIENT_ID: ${{ inputs.github-client-id }}
     steps:
       - name: Verify release ref and Apple credentials
         env:
@@ -221,6 +259,11 @@ jobs:
             fi
             node "$BUNDLE_SCRIPT"
           fi
+      - name: Export GitHub App client ID for Cargo if provided
+        if: inputs.github-client-id-env != '' && inputs.github-client-id != ''
+        run: |
+          set -euo pipefail
+          printf '%s=%s\n' "$GITHUB_CLIENT_ID_ENV" "$GITHUB_CLIENT_ID" >> "$GITHUB_ENV"
       - name: Build signed universal app
         working-directory: ${{ inputs.app-dir }}
         env:
@@ -276,6 +319,8 @@ jobs:
       IDENTITY_NAME: ${{ inputs.msix-identity-name }}
       PUBLISHER: ${{ inputs.msix-publisher }}
       PUBLISHER_DISPLAY_NAME: ${{ inputs.msix-publisher-display-name }}
+      GITHUB_CLIENT_ID_ENV: ${{ inputs.github-client-id-env }}
+      GITHUB_CLIENT_ID: ${{ inputs.github-client-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -300,6 +345,11 @@ jobs:
             node $env:BUNDLE_SCRIPT
             if ($LASTEXITCODE -ne 0) { throw "$env:BUNDLE_SCRIPT failed with exit code $LASTEXITCODE" }
           }
+      - name: Export GitHub App client ID for Cargo if provided
+        if: inputs.github-client-id-env != '' && inputs.github-client-id != ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Content -Path $env:GITHUB_ENV -Value "$($env:GITHUB_CLIENT_ID_ENV)=$($env:GITHUB_CLIENT_ID)"
       - name: Build app with no installer
         working-directory: ${{ inputs.app-dir }}
         run: npx --yes "@tauri-apps/cli@$env:TAURI_CLI" build --no-bundle -- --locked
