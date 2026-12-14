@@ -72,14 +72,10 @@ pub fn is_blocked_ip(ip: IpAddr) -> bool {
         IpAddr::V6(v6) => {
             let s = v6.segments();
             let v4_compat = s[..6] == [0, 0, 0, 0, 0, 0] && !(s[6] == 0 && s[7] <= 1);
-            let compat_ip = Ipv4Addr::new(
-                (s[6] >> 8) as u8,
-                s[6] as u8,
-                (s[7] >> 8) as u8,
-                s[7] as u8,
-            );
-            let nat64 = (s[..6] == [0x0064, 0xff9b, 0, 0, 0, 0])
-                || (s[..3] == [0x0064, 0xff9b, 0x0001]);
+            let compat_ip =
+                Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+            let nat64 =
+                (s[..6] == [0x0064, 0xff9b, 0, 0, 0, 0]) || (s[..3] == [0x0064, 0xff9b, 0x0001]);
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()

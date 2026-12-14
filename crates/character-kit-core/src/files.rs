@@ -120,8 +120,8 @@ fn sync_parent_dir(parent: &Path) -> Result<(), FileError> {
         match dir.sync_all() {
             Ok(()) => {}
             Err(e)
-                if matches!(e.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported) =>
-            {}
+                if matches!(e.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported) => {
+            }
             Err(e) => return Err(FileError::Io(e.to_string())),
         }
     }
