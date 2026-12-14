@@ -133,3 +133,55 @@ test('validateStoreApp rejects unexpanded template placeholders and missing MSIX
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin targets, default-run, and transitive features', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-cargo-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    const origCargo = readFileSync(cargoPath, 'utf8');
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const origXml = readFileSync(xmlPath, 'utf8');
+
+    // 1. Explicit [[bin]] claiming src/main.rs replaces inferred package binary.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[[bin]]\nname = "desktop"\npath = "src/main.rs"\n`
+    );
+    const oldExeRes = validateStoreApp(dir);
+    assert.equal(oldExeRes.ok, false);
+    assert.ok(oldExeRes.errors.some((e) => e.includes('must match built Cargo target')));
+
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'desktop.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 2. Inferred src/bin/<name>.rs and src/bin/<name>/main.rs without src/main.rs.
+    writeFileSync(cargoPath, origCargo);
+    rmSync(join(srcTauri, 'src', 'main.rs'));
+    mkdirSync(join(srcTauri, 'src', 'bin', 'helper'), { recursive: true });
+    writeFileSync(join(srcTauri, 'src', 'bin', 'desktop.rs'), 'fn main() {}\n');
+    writeFileSync(join(srcTauri, 'src', 'bin', 'helper', 'main.rs'), 'fn main() {}\n');
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 3. default-run does not exclude other built binaries from tauri build --no-bundle.
+    writeFileSync(
+      cargoPath,
+      `${origCargo.replace('[package]', '[package]\ndefault-run = "dev-tool"')}\n[[bin]]\nname = "dev-tool"\n[[bin]]\nname = "desktop"\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'desktop.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 4. Transitive [features] closure from default enables indirect required-features.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[features]\ndefault = ["desktop"]\ndesktop = ["gui"]\ngui = []\n\n[[bin]]\nname = "desktop"\nrequired-features = ["gui"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

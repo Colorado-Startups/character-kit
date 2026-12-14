@@ -241,8 +241,7 @@ export function validateStoreApp(appDir, opts = {}) {
         errors.push('AppxManifest.xml retains unsubstituted {{...}} placeholder');
       }
       if (existsSync(cargoPath)) {
-        const hasMainRs = existsSync(join(srcTauri, 'src', 'main.rs'));
-        const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), hasMainRs);
+        const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
         const exeMatch = /Executable="([^"]+)"/.exec(xml);
         if (validExes.length === 0) {
           errors.push('Cargo.toml declares no default-enabled Store executable');
@@ -286,12 +285,15 @@ function parseTomlStringArray(raw) {
   return out;
 }
 
-function cargoExecutableNames(cargoToml, hasMainRs = true) {
+function normalizeCargoPath(p) {
+  return p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+}
+
+function cargoExecutableNames(cargoToml, srcTauriDir = '') {
   let section = '';
   let pkgName = '';
-  let defaultRun = '';
   let autobins = true;
-  const defaultFeatures = new Set();
+  const featureMap = new Map();
   const bins = [];
   let currentBin = null;
   let pendingKey = '';
@@ -302,12 +304,12 @@ function cargoExecutableNames(cargoToml, hasMainRs = true) {
     const strVal = strMatch ? (strMatch[1] ?? strMatch[2]) : null;
     if (section === '[package]') {
       if (key === 'name' && strVal) pkgName = strVal;
-      if (key === 'default-run' && strVal) defaultRun = strVal;
       if (key === 'autobins' && rawVal.trim() === 'false') autobins = false;
-    } else if (section === '[features]' && key === 'default') {
-      for (const f of parseTomlStringArray(rawVal)) defaultFeatures.add(f);
+    } else if (section === '[features]') {
+      featureMap.set(key, parseTomlStringArray(rawVal));
     } else if (section === '[[bin]]' && currentBin) {
       if (key === 'name' && strVal) currentBin.name = strVal;
+      if (key === 'path' && strVal) currentBin.path = normalizeCargoPath(strVal);
       if (key === 'required-features') {
         currentBin.requiredFeatures = parseTomlStringArray(rawVal);
       }
@@ -330,14 +332,14 @@ function cargoExecutableNames(cargoToml, hasMainRs = true) {
     if (secMatch) {
       section = secMatch[1].replace(/\s+/g, '');
       if (section === '[[bin]]') {
-        currentBin = { name: '', requiredFeatures: [] };
+        currentBin = { name: '', path: '', requiredFeatures: [] };
         bins.push(currentBin);
       } else {
         currentBin = null;
       }
       continue;
     }
-    const kv = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(line);
+    const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
     if (!kv) continue;
     const val = kv[2].trim();
     if (val.startsWith('[') && !val.includes(']')) {
@@ -348,20 +350,59 @@ function cargoExecutableNames(cargoToml, hasMainRs = true) {
     }
   }
 
+  const enabledFeatures = new Set();
+  const queue = featureMap.has('default') ? ['default'] : [];
+  while (queue.length > 0) {
+    const feat = queue.shift();
+    if (!feat || enabledFeatures.has(feat)) continue;
+    enabledFeatures.add(feat);
+    const deps = featureMap.get(feat);
+    if (deps) {
+      for (const dep of deps) {
+        if (!enabledFeatures.has(dep)) queue.push(dep);
+      }
+    }
+  }
+
   const built = new Set();
   for (const bin of bins) {
     if (!bin.name) continue;
-    if (bin.requiredFeatures.every((f) => defaultFeatures.has(f))) {
+    if (bin.requiredFeatures.every((f) => enabledFeatures.has(f))) {
       built.add(`${bin.name}.exe`);
     }
   }
-  const hasExplicitDefaultPkgBin = bins.some((b) => b.name === pkgName);
-  if (pkgName && !hasExplicitDefaultPkgBin && autobins && hasMainRs) {
-    built.add(`${pkgName}.exe`);
+
+  const explicitNames = new Set(bins.map((b) => b.name).filter(Boolean));
+  const explicitPaths = new Set(bins.map((b) => b.path).filter(Boolean));
+  if (autobins && srcTauriDir) {
+    if (
+      pkgName &&
+      existsSync(join(srcTauriDir, 'src', 'main.rs')) &&
+      !explicitNames.has(pkgName) &&
+      !explicitPaths.has('src/main.rs')
+    ) {
+      built.add(`${pkgName}.exe`);
+    }
+    const binDir = join(srcTauriDir, 'src', 'bin');
+    if (existsSync(binDir)) {
+      for (const entry of readdirSync(binDir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith('.rs')) {
+          const binName = entry.name.slice(0, -3);
+          const relPath = `src/bin/${entry.name}`;
+          if (!explicitNames.has(binName) && !explicitPaths.has(relPath)) {
+            built.add(`${binName}.exe`);
+          }
+        } else if (entry.isDirectory() && existsSync(join(binDir, entry.name, 'main.rs'))) {
+          const binName = entry.name;
+          const relPath = `src/bin/${entry.name}/main.rs`;
+          if (!explicitNames.has(binName) && !explicitPaths.has(relPath)) {
+            built.add(`${binName}.exe`);
+          }
+        }
+      }
+    }
   }
-  if (defaultRun) {
-    return built.has(`${defaultRun}.exe`) ? [`${defaultRun}.exe`] : [];
-  }
+
   return [...built];
 }
 
