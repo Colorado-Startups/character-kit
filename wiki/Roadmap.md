@@ -7,7 +7,7 @@ flowchart LR
   P0["#0 Phase 0: Foundations (Done)"] --> P1["#1 Phase 1a: Rust Core (Done)"]
   P1 --> P1B["#3 Phase 1b: Tauri Plugin (Done)"]
   P1B --> P1C["#4 Phase 1c: Store CI & Canary (Done)"]
-  P1C --> P2["#6 Phase 2: Setup UI (Next)"]
+  P1C --> P2["#6 Phase 2: Setup UI (Active)"]
   P0 --> P3["#5 Phase 3 Parallel: Worker /mcp & Pack (Done)"]
   P3 --> SS["Seven-Sites Seam (website)"]
   P1C --> P4["#7 Phase 4: 7-App Rollout"]
@@ -25,8 +25,8 @@ flowchart LR
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` live and synced with `wiki/` |
 | `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & `sample-app` green on 3 OSes) |
 | `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | ✅ PRs `#23`, `#24`, `#25` merged, `v0.1.0-alpha.1` live, Linken canary merged |
-| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | ✅ `/mcp` + SEP-2127 server cards, `packages/pack/` (`--openai-zip`, M365, MCPB, `annotations.title`), `registry/ai-clients.json`, `conformance/` MCP suite `<= 10 ms` CPU |
-| `#6` | **2. Setup UI** | `Guildalf App` | 🔄 `packages/app/`, `packages/connect/`, npm OIDC + auto-merge (`Q5`), Guildalf canary |
+| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | ✅ PRs `#27`-`#30` merged: `/mcp` + SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, `conformance/` MCP suite `<= 10 ms` CPU |
+| `#6` | **2. Setup UI** | `Guildalf App` | 🔄 PR `#31` merged (`packages/app/`, `packages/connect/`); next npm OIDC + auto-merge (`Q5`), `v1.1.0`, Guildalf canary |
 | `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
 | `#8` | **5. One Shell & Pins** | All 18 product repos + hubs | `9/9` free Linux OSS builds (`Q3`), thin store wrappers, unified `product.lock`, `1` CI pin |
 
@@ -49,7 +49,7 @@ flowchart LR
 | **Q2. AI Desktop Tiers** | Assume buyers use top-tier AI Desktop plans (Max, Ultra, Team); ship 1 dedicated `/mcp` Worker per app | No shared family proxy needed in Phase 3 |
 | **Q3. Linux OSS Shells** | Open-source the 3 remaining private desktop shells (`Linken`, `Assistwen`, `Legallas`) in Phase 5 | `9/9` free Linux apps build on public runners. Store repos become thin wrappers |
 | **Q4. CF OAuth PKCE** | Keep 1 public Cloudflare OAuth PKCE client per app (`5` wired today; `4` toggled Public when reached) | Clean per-app buyer consent and revocation |
-| **Q5. Package Rollout** | Publish `@colorado-startups/character-kit` via npm OIDC provenance in Phase 2 and enable GitHub auto-merge on green CI | Fast 18-repo automated kit updates |
+| **Q5. Package Rollout** | Publish `@colorado-startups/character-kit` via npm OIDC provenance in Phase 2 and enable GitHub auto-merge on green CI. Owner creates the initial npmjs.com package record and Trusted Publisher binding before enabling `NPM_OIDC_ENABLED`. | Fast 18-repo automated kit updates |
 
 ## Phase 0 Empirical Spikes
 

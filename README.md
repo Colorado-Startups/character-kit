@@ -46,7 +46,7 @@ flowchart TB
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
 | Native shell | `crates/character-kit-core`, `crates/tauri-plugin-character-kit` (`25` commands), and 3-OS `sample-app` | ✅ done (`1a` + `1b`) |
-| Setup UI | Wizard, quests, connect AI, approval window (`packages/app/` + `packages/connect/`, AI list in `registry/`) | 🔄 next (`Phase 2`) |
+| Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` | ✅ kit modules shipped (`Guildalf canary next`) |
 | Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` | ✅ done (`Phase 3`) |
 | Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ done (`1c`, Linken canary merged) |
 
