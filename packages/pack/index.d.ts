@@ -33,6 +33,12 @@ export interface ServerJsonConfig {
   tools?: PackToolDefinition[];
 }
 
+export interface McpbPlatformOverride {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
 export interface McpbServerConfig {
   type: 'node' | 'python' | 'binary';
   entry_point: string;
@@ -40,6 +46,7 @@ export interface McpbServerConfig {
     command: string;
     args?: string[];
     env?: Record<string, string>;
+    platform_overrides?: Record<string, McpbPlatformOverride>;
   };
 }
 
@@ -69,6 +76,7 @@ export interface OpenAiOAuthConfig {
   };
   authorizationUrl: string;
   tokenUrl: string;
+  registrationUrl?: string;
   authorizationServerBase?: string;
   resource?: string;
   baseScopes?: string[];

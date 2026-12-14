@@ -95,7 +95,30 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
   assert.equal(server.remotes[0].type, 'streamable-http');
   assert.equal(server.remotes[0].url, 'https://{mcp_host}/mcp');
 
-  // Templated remotes still enforce embedded-credential, PRC-domain, and placeholder validation.
+  const portServer = buildServerJson({
+    name: 'io.github.Colorado-Startups/demo-port',
+    title: 'Demo Port App',
+    description: 'Supports port placeholders.',
+    version: '1.0.0',
+    websiteUrl: 'https://demo.coloradostartups.org',
+    repository: { url: 'https://github.com/Colorado-Startups/demo' },
+    remotes: [{ url: 'https://mcp.example.com:{port}/mcp' }],
+  });
+  assert.equal(portServer.remotes[0].url, 'https://mcp.example.com:{port}/mcp');
+
+  // Templated remotes still enforce https:// prefix, embedded-credential, PRC-domain, and placeholder validation.
+  assert.throws(
+    () => buildServerJson({
+      name: 'bad-slash',
+      title: 'Bad',
+      description: 'Missing //',
+      version: '1.0.0',
+      websiteUrl: 'https://example.org',
+      repository: { url: 'https://github.com/example/bad' },
+      remotes: [{ url: 'https:{host}/mcp' }],
+    }),
+    /must start with https:\/\//,
+  );
   assert.throws(
     () => buildServerJson({
       name: 'bad-cred',
@@ -139,12 +162,19 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
     server: {
       type: 'node',
       entry_point: 'dist/index.js',
-      mcp_config: { command: 'node', args: ['dist/index.js'] },
+      mcp_config: {
+        command: 'node',
+        args: ['dist/index.js'],
+        platform_overrides: {
+          win32: { args: ['dist/index-win.js'], env: { MODE: 'win' } },
+        },
+      },
     },
     tools: sampleTools(),
   });
   assert.equal(mcpb.manifest.manifest_version, '0.3');
   assert.equal(mcpb.manifest.server.type, 'node');
+  assert.deepEqual(mcpb.manifest.server.mcp_config.platform_overrides.win32.args, ['dist/index-win.js']);
   assert.equal(mcpb.manifest.tools[0].title, 'List Community Halls');
   assert.ok(mcpb.zip.length > 0);
 
@@ -168,7 +198,7 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
   assert.deepEqual(openai.mcpJson.mcpServers['demo-app'].extensions['com.openai'].auth, { type: 'none' });
   assert.ok(openai.entries.some((e) => e.path === 'skills/demo-app/SKILL.md'));
 
-  // OpenAI OAuth bundle requires explicit URLs + client mode and refuses client secrets.
+  // OpenAI OAuth bundle requires explicit URLs + client mode + DCR registrationUrl and refuses unknown auth types/secrets.
   const openaiOauth = buildOpenAiPluginBundle({
     id: 'demo-oauth',
     displayName: 'Demo OAuth',
@@ -184,10 +214,47 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
       client: { mode: 'dcr' },
       authorizationUrl: 'https://demo.coloradostartups.org/authorize',
       tokenUrl: 'https://demo.coloradostartups.org/token',
+      registrationUrl: 'https://demo.coloradostartups.org/register',
       baseScopes: ['demo:read'],
     },
   });
   assert.equal(openaiOauth.mcpJson.mcpServers['demo-oauth'].extensions['com.openai'].auth.authorizationUrl, 'https://demo.coloradostartups.org/authorize');
+  assert.equal(openaiOauth.mcpJson.mcpServers['demo-oauth'].extensions['com.openai'].auth.registrationUrl, 'https://demo.coloradostartups.org/register');
+  assert.throws(
+    () => buildOpenAiPluginBundle({
+      id: 'missing-reg',
+      displayName: 'Missing Reg',
+      shortDescription: 'DCR missing registrationUrl',
+      version: '1.0.0',
+      websiteURL: 'https://demo.coloradostartups.org',
+      supportURL: 'https://coloradostartups.org/contact/',
+      privacyPolicyURL: 'https://coloradostartups.org/privacy/',
+      termsOfServiceURL: 'https://coloradostartups.org/terms/',
+      mcpUrl: 'https://demo.coloradostartups.org/mcp',
+      authType: 'oauth',
+      oauth: {
+        client: { mode: 'dcr' },
+        authorizationUrl: 'https://demo.coloradostartups.org/authorize',
+        tokenUrl: 'https://demo.coloradostartups.org/token',
+      },
+    }),
+    /oauth\.registrationUrl/,
+  );
+  assert.throws(
+    () => buildOpenAiPluginBundle({
+      id: 'bad-auth-type',
+      displayName: 'Bad Auth Type',
+      shortDescription: 'Unknown authType rejected',
+      version: '1.0.0',
+      websiteURL: 'https://demo.coloradostartups.org',
+      supportURL: 'https://coloradostartups.org/contact/',
+      privacyPolicyURL: 'https://coloradostartups.org/privacy/',
+      termsOfServiceURL: 'https://coloradostartups.org/terms/',
+      mcpUrl: 'https://demo.coloradostartups.org/mcp',
+      authType: 'bearer',
+    }),
+    /Unsupported OpenAI plugin authType/,
+  );
   assert.throws(
     () => buildOpenAiPluginBundle({
       id: 'bad-oauth',
@@ -222,7 +289,41 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
   assert.equal(m365.aiPluginJson.$schema, 'https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json');
   assert.equal(m365.aiPluginJson.schema_version, 'v2.4');
   assert.equal(m365.aiPluginJson.runtimes[0].auth.type, 'OAuthPluginVault');
+  assert.equal(m365.aiPluginJson.runtimes[0].auth.reference_id, 'vault-ref-1');
   assert.equal(m365.aiPluginJson.runtimes[0].auth.client_secret, undefined);
+
+  assert.throws(
+    () => buildM365Bundle({
+      id: 'demo-app',
+      appId: '11111111-2222-4333-8444-555555555555',
+      name: 'Demo App',
+      shortDescription: 'Missing referenceId',
+      version: '1.0.0',
+      websiteUrl: 'https://demo.coloradostartups.org',
+      privacyUrl: 'https://coloradostartups.org/privacy/',
+      termsOfUseUrl: 'https://coloradostartups.org/terms/',
+      mcpUrl: 'https://demo.coloradostartups.org/mcp',
+      auth: { type: 'oauth' },
+      tools: sampleTools(),
+    }),
+    /auth\.referenceId/,
+  );
+  assert.throws(
+    () => buildM365Bundle({
+      id: 'demo-app',
+      appId: '11111111-2222-4333-8444-555555555555',
+      name: 'Demo App',
+      shortDescription: 'Unknown auth type',
+      version: '1.0.0',
+      websiteUrl: 'https://demo.coloradostartups.org',
+      privacyUrl: 'https://coloradostartups.org/privacy/',
+      termsOfUseUrl: 'https://coloradostartups.org/terms/',
+      mcpUrl: 'https://demo.coloradostartups.org/mcp',
+      auth: { type: 'bearer' },
+      tools: sampleTools(),
+    }),
+    /Unsupported M365 plugin auth\.type/,
+  );
 });
 
 test('runPackCli writes requested outputs, blocks symlinks and path escapes, and verifies ZIP readability', () => {

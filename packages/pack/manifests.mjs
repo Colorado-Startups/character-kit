@@ -68,6 +68,13 @@ export function assertSafePublicUrl(rawUrl, label = 'URL', opts = {}) {
       throw new TypeError(`${label} contains unsafe whitespace, quotes, or control characters`);
     }
   }
+  const hasHttpsPrefix = clean.startsWith('https://');
+  const hasLocalHttpPrefix = opts.allowLocalhostHttp === true
+    && (clean.startsWith('http://localhost:') || clean.startsWith('http://localhost/') || clean === 'http://localhost'
+      || clean.startsWith('http://127.0.0.1:') || clean.startsWith('http://127.0.0.1/') || clean === 'http://127.0.0.1');
+  if (!hasHttpsPrefix && !hasLocalHttpPrefix) {
+    throw new TypeError(`${label} must start with https://`);
+  }
   let parsed;
   try {
     parsed = new URL(clean);
@@ -123,6 +130,9 @@ function jsonText(obj) {
 }
 
 function expandUrlTemplateForCheck(url, label) {
+  if (!url.startsWith('https://')) {
+    throw new TypeError(`${label} must start with https://`);
+  }
   let out = '';
   let i = 0;
   while (i < url.length) {
@@ -136,7 +146,9 @@ function expandUrlTemplateForCheck(url, label) {
       if (!name || name.includes('{') || !/^[A-Za-z0-9_.-]+$/.test(name)) {
         throw new TypeError(`${label} has an invalid placeholder: {${name}}`);
       }
-      out += 'var';
+      const authorityTail = out.slice(8);
+      const inPortSlot = out.endsWith(':') && !authorityTail.includes('/') && !authorityTail.includes('?') && !authorityTail.includes('#');
+      out += inPortSlot ? '8443' : 'var';
       i = close + 1;
     } else if (ch === '}') {
       throw new TypeError(`${label} has an unmatched closing brace`);
@@ -200,6 +212,41 @@ export function buildServerJson(config) {
 
 const MCPB_SERVER_TYPES = new Set(['node', 'python', 'binary']);
 
+function validatePlatformOverrides(rawOverrides) {
+  if (!isPlainObject(rawOverrides) || Object.keys(rawOverrides).length === 0) {
+    throw new TypeError('MCPB server.mcp_config.platform_overrides must be a non-empty object');
+  }
+  const normalized = {};
+  for (const [platform, entry] of Object.entries(rawOverrides)) {
+    const cleanPlatform = requireNonEmptyString(platform, 'platform_overrides key');
+    if (!isPlainObject(entry)) {
+      throw new TypeError(`platform_overrides.${cleanPlatform} must be an object`);
+    }
+    const out = {};
+    if (entry.command !== undefined) {
+      out.command = requireNonEmptyString(entry.command, `platform_overrides.${cleanPlatform}.command`);
+    }
+    if (entry.args !== undefined) {
+      if (!Array.isArray(entry.args)) {
+        throw new TypeError(`platform_overrides.${cleanPlatform}.args must be an array`);
+      }
+      out.args = entry.args.map(String);
+    }
+    if (entry.env !== undefined) {
+      if (!isPlainObject(entry.env)) {
+        throw new TypeError(`platform_overrides.${cleanPlatform}.env must be an object`);
+      }
+      const cleanEnv = {};
+      for (const [ek, ev] of Object.entries(entry.env)) {
+        cleanEnv[ek] = String(ev);
+      }
+      out.env = cleanEnv;
+    }
+    normalized[cleanPlatform] = out;
+  }
+  return normalized;
+}
+
 function validateMcpbServer(server) {
   if (!isPlainObject(server)) {
     throw new TypeError('MCPB 0.3 requires a server object (type, entry_point, mcp_config)');
@@ -215,6 +262,9 @@ function validateMcpbServer(server) {
   const command = requireNonEmptyString(server.mcp_config.command, 'server.mcp_config.command');
   const args = Array.isArray(server.mcp_config.args) ? server.mcp_config.args.map(String) : undefined;
   const env = isPlainObject(server.mcp_config.env) ? server.mcp_config.env : undefined;
+  const platformOverrides = server.mcp_config.platform_overrides !== undefined
+    ? validatePlatformOverrides(server.mcp_config.platform_overrides)
+    : undefined;
   return {
     type,
     entry_point: entryPoint,
@@ -222,6 +272,7 @@ function validateMcpbServer(server) {
       command,
       ...(args ? { args } : {}),
       ...(env ? { env } : {}),
+      ...(platformOverrides ? { platform_overrides: platformOverrides } : {}),
     },
   };
 }
@@ -297,11 +348,15 @@ function buildOpenAiOAuthAuth(oauth) {
   };
   const authorizationUrl = assertSafePublicUrl(oauth.authorizationUrl, 'oauth.authorizationUrl').toString();
   const tokenUrl = assertSafePublicUrl(oauth.tokenUrl, 'oauth.tokenUrl').toString();
+  const registrationUrl = clientMode === 'dcr' || oauth.registrationUrl !== undefined
+    ? assertSafePublicUrl(oauth.registrationUrl, 'oauth.registrationUrl').toString()
+    : undefined;
   return {
     type: 'oauth',
     client,
     authorizationUrl,
     tokenUrl,
+    ...(registrationUrl ? { registrationUrl } : {}),
     ...(oauth.authorizationServerBase
       ? { authorizationServerBase: assertSafePublicUrl(oauth.authorizationServerBase, 'oauth.authorizationServerBase').toString() }
       : {}),
@@ -364,7 +419,11 @@ export function buildOpenAiPluginBundle(config) {
     },
   };
 
-  const authMode = config.authType === 'oauth' ? buildOpenAiOAuthAuth(config.oauth) : { type: 'none' };
+  const rawAuthType = config.authType ?? 'none';
+  if (rawAuthType !== 'none' && rawAuthType !== 'oauth') {
+    throw new TypeError(`Unsupported OpenAI plugin authType: ${rawAuthType}`);
+  }
+  const authMode = rawAuthType === 'oauth' ? buildOpenAiOAuthAuth(config.oauth) : { type: 'none' };
   const mcpJson = {
     $schema: mcpSchema,
     mcpServers: {
@@ -414,7 +473,14 @@ export function buildM365Bundle(config) {
   const termsOfUseUrl = assertSafePublicUrl(config.termsOfUseUrl || config.termsUrl, 'termsOfUseUrl').toString();
   const mcpUrl = assertSafePublicUrl(config.mcpUrl, 'mcpUrl').toString();
   const tools = validateToolAnnotations(config.tools);
-  const authMode = config.auth?.type === 'oauth' ? 'OAuthPluginVault' : 'None';
+  const rawAuthType = config.auth?.type ?? 'none';
+  if (rawAuthType !== 'none' && rawAuthType !== 'oauth') {
+    throw new TypeError(`Unsupported M365 plugin auth.type: ${rawAuthType}`);
+  }
+  const authMode = rawAuthType === 'oauth' ? 'OAuthPluginVault' : 'None';
+  const referenceId = authMode === 'OAuthPluginVault'
+    ? requireNonEmptyString(config.auth?.referenceId, 'auth.referenceId')
+    : undefined;
 
   const manifestJson = {
     $schema: 'https://developer.microsoft.com/en-us/json-schemas/teams/v1.19/MicrosoftTeams.schema.json',
@@ -467,7 +533,7 @@ export function buildM365Bundle(config) {
         spec: { url: mcpUrl },
         auth: {
           type: authMode,
-          ...(authMode === 'OAuthPluginVault' && config.auth?.referenceId ? { reference_id: config.auth.referenceId } : {}),
+          ...(referenceId ? { reference_id: referenceId } : {}),
         },
         run_for_functions: tools.map((t) => t.name),
       },
