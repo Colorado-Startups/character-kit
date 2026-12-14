@@ -5,6 +5,22 @@ const SHA40_RE = /^[0-9a-f]{40}$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const ALLOWED_KEYS = new Set(['schema', 'repo', 'ref', 'commit', 'updated_at']);
 
+function isValidIsoUtc(raw) {
+  if (typeof raw !== 'string' || !ISO_UTC_RE.test(raw)) {
+    return false;
+  }
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === raw.slice(0, 19);
+}
+
+function isSafeRepoSlug(raw) {
+  if (typeof raw !== 'string' || !REPO_RE.test(raw)) {
+    return false;
+  }
+  const [owner, name] = raw.split('/');
+  return owner !== '.' && owner !== '..' && name !== '.' && name !== '..';
+}
+
 /**
  * Validate a parsed `product.lock` object against `colorado-startups.product-lock/v1`.
  *
@@ -28,10 +44,11 @@ export function validateProductLock(value, options = {}) {
     errors.push(`schema must equal "${PRODUCT_LOCK_SCHEMA}"`);
   }
 
-  if (typeof value.repo !== 'string' || !REPO_RE.test(value.repo)) {
-    errors.push('repo must match owner/name');
-  } else if (options.expectedRepo && value.repo !== options.expectedRepo) {
-    errors.push(`repo "${value.repo}" does not match expected "${options.expectedRepo}"`);
+  const expectedRepo = options?.expectedRepo;
+  if (!isSafeRepoSlug(value.repo)) {
+    errors.push('repo must match owner/name without . or .. segments');
+  } else if (expectedRepo !== undefined && value.repo !== expectedRepo) {
+    errors.push(`repo "${value.repo}" does not match expected "${expectedRepo}"`);
   }
 
   if (typeof value.ref !== 'string' || value.ref.trim().length === 0) {
@@ -42,11 +59,7 @@ export function validateProductLock(value, options = {}) {
     errors.push('commit must be a 40-character lowercase hex SHA');
   }
 
-  if (
-    typeof value.updated_at !== 'string' ||
-    !ISO_UTC_RE.test(value.updated_at) ||
-    !Number.isFinite(Date.parse(value.updated_at))
-  ) {
+  if (!isValidIsoUtc(value.updated_at)) {
     errors.push('updated_at must be a valid UTC ISO-8601 timestamp ending in Z');
   }
 
