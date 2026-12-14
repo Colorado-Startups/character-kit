@@ -21,7 +21,7 @@ jobs:
     uses: SoulCraft-Org/bastion/.github/workflows/ci-standard.yml@0719662ec0229ad14c8d1aca4a5f2dfd4c954abf # v7.2.0 plus 45 commits (untagged)
     with:
       node-version: "26"
-      short: node --test "tools/*.test.mjs" "store/*.test.mjs" "packages/worker/*.test.mjs" "packages/pack/*.test.mjs"
+      short: node --test "tools/*.test.mjs" "store/*.test.mjs" "packages/worker/*.test.mjs" "packages/pack/*.test.mjs" "registry/*.test.mjs"
       standard-paths: |
         Cargo.toml
         Cargo.lock

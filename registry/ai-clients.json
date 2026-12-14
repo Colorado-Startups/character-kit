@@ -1,0 +1,286 @@
+{
+  "schemaVersion": "1.0.0",
+  "checkedAt": "2026-12-14",
+  "clients": [
+    {
+      "id": "devin",
+      "aliases": [],
+      "name": "Devin Desktop",
+      "configPath": "~/.config/devin/mcp_config.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://docs.devin.ai",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "devin mcp add -s user {slug} {url}",
+      "stdioCliTemplate": "devin mcp add -s user {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Copy and run devin mcp add in your terminal.",
+        "Register {name} under user scope for Devin Desktop.",
+        "Approve sign-in in the {name} app window when prompted."
+      ]
+    },
+    {
+      "id": "claude",
+      "aliases": ["claude-desktop", "claude-code", "cowork"],
+      "name": "Claude Desktop / Cowork / Code",
+      "configPath": "claude_desktop_config.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://support.claude.com",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "claude mcp add --transport http {slug} {url}",
+      "stdioCliTemplate": "claude mcp add {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open Customize, Connectors, and Add custom connector.",
+        "Paste your {name} MCP URL and keep OAuth with DCR enabled.",
+        "Click Connect and approve sign-in in the {name} app window."
+      ]
+    },
+    {
+      "id": "antigravity",
+      "aliases": ["gemini", "agy"],
+      "name": "Antigravity / Gemini",
+      "configPath": "~/.gemini/config/mcp_config.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://antigravity.google/docs",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "agy mcp add --type http {slug} {url}",
+      "stdioCliTemplate": "agy mcp add {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Run agy mcp add or open Connected Apps.",
+        "Paste your {name} MCP URL and continue OAuth sign-in.",
+        "Approve sign-in in the {name} app window when connected."
+      ]
+    },
+    {
+      "id": "zed",
+      "aliases": [],
+      "name": "Zed",
+      "configPath": "~/.config/zed/settings.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://zed.dev/docs/assistant/model-context-protocol",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "zedContextServers",
+      "stepsTemplate": [
+        "Open ~/.config/zed/settings.json in Zed.",
+        "Paste context_servers.{slug} with your {name} MCP URL.",
+        "Open Agent Panel and approve sign-in when prompted."
+      ]
+    },
+    {
+      "id": "opencode",
+      "aliases": [],
+      "name": "OpenCode",
+      "configPath": "~/.config/opencode/opencode.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://opencode.ai/docs/mcp-servers",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "opencode mcp add --global --url {url} {slug}",
+      "stdioCliTemplate": "opencode mcp add --global {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "opencodeMcp",
+      "stepsTemplate": [
+        "Run opencode mcp add or edit mcp.{slug} in opencode.json.",
+        "Keep type remote for OAuth connections.",
+        "Approve OAuth sign-in in the {name} app window."
+      ]
+    },
+    {
+      "id": "goose",
+      "aliases": [],
+      "name": "Goose",
+      "configPath": "~/.config/goose/config.yaml",
+      "configFormat": "yaml",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://block.github.io/goose/docs/getting-started/using-extensions",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": "goose://extension?url={encodedUrl}&type=streamable_http&id={slug}&name={encodedName}",
+      "remoteConfigKind": "gooseYaml",
+      "stepsTemplate": [
+        "Click Launch in Goose or copy the YAML snippet into ~/.config/goose/config.yaml.",
+        "Confirm type streamable_http with uri set to your {name} MCP URL.",
+        "Approve sign-in in the {name} app window when Goose connects."
+      ]
+    },
+    {
+      "id": "ollama",
+      "aliases": ["ollmcp"],
+      "name": "Ollama",
+      "configPath": "~/.ollama/mcp_config.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://ollama.com",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "ollmcp mcp add --transport http {slug} {url}",
+      "stdioCliTemplate": "ollmcp mcp add {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Run ollmcp mcp add or pair via your configured MCP host.",
+        "Use your {name} MCP URL or stdio package command.",
+        "Approve sign-in in the {name} app window when connected."
+      ]
+    },
+    {
+      "id": "m365-copilot",
+      "aliases": ["copilot"],
+      "name": "Microsoft 365 Copilot",
+      "configPath": "Teams Developer Portal",
+      "configFormat": "portal",
+      "transports": ["streamable-http"],
+      "storeSafe": true,
+      "docUrl": "https://learn.microsoft.com/microsoft-365-copilot/extensibility/",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Register OAuth in Teams Developer Portal using your {name} metadata.",
+        "Build and upload the Microsoft 365 Copilot agent ZIP package.",
+        "Approve sign-in in the {name} app window."
+      ]
+    },
+    {
+      "id": "openai",
+      "aliases": ["chatgpt", "codex"],
+      "name": "OpenAI ChatGPT / Codex CLI",
+      "configPath": "~/.codex/config.toml",
+      "configFormat": "toml",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://developers.openai.com/codex/mcp",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "codex mcp add {slug} --url {url}",
+      "stdioCliTemplate": "codex mcp add {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "tomlMcpServers",
+      "stepsTemplate": [
+        "Run codex mcp add or add an MCP connector in ChatGPT Settings.",
+        "Point the connector to your {name} /mcp address.",
+        "Approve OAuth sign-in in the {name} app window."
+      ]
+    },
+    {
+      "id": "grok",
+      "aliases": ["grok-build"],
+      "name": "xAI Grok Build",
+      "configPath": "~/.grok/config.toml",
+      "configFormat": "toml",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://docs.x.ai",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": "grok mcp add --transport http {slug} {url}",
+      "stdioCliTemplate": "grok mcp add {slug} -- npx -y {pkg}",
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "tomlMcpServers",
+      "stepsTemplate": [
+        "Run grok mcp add --transport http {slug} <url> or edit ~/.grok/config.toml.",
+        "Keep [mcp_servers.{slug}] pointed at your {name} /mcp URL.",
+        "Approve sign-in in the {name} app window when Grok connects."
+      ]
+    },
+    {
+      "id": "github-copilot",
+      "aliases": ["vscode", "copilot-vscode"],
+      "name": "GitHub Copilot",
+      "configPath": ".vscode/mcp.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://code.visualstudio.com/docs/copilot/chat/mcp-servers",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "vscodeServers",
+      "stepsTemplate": [
+        "Open .vscode/mcp.json or your VS Code MCP settings.",
+        "Add servers.{slug} with type http and your {name} MCP URL.",
+        "Start the server and approve sign-in when prompted."
+      ]
+    },
+    {
+      "id": "cursor",
+      "aliases": [],
+      "name": "Cursor",
+      "configPath": "~/.cursor/mcp.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://docs.cursor.com/context/model-context-protocol",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open Cursor Settings, MCP, and edit ~/.cursor/mcp.json.",
+        "Paste mcpServers.{slug} with your {name} /mcp URL.",
+        "Approve sign-in in the {name} app window when Cursor connects."
+      ]
+    },
+    {
+      "id": "windsurf",
+      "aliases": [],
+      "name": "Windsurf",
+      "configPath": "~/.codeium/windsurf/mcp_config.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://docs.windsurf.com/windsurf/mcp",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "windsurfServerUrl",
+      "stepsTemplate": [
+        "Open ~/.codeium/windsurf/mcp_config.json in Windsurf.",
+        "Paste mcpServers.{slug} with serverUrl set to your {name} URL.",
+        "Approve sign-in on first connection."
+      ]
+    },
+    {
+      "id": "lmstudio",
+      "aliases": ["anythingllm"],
+      "name": "LM Studio / AnythingLLM",
+      "configPath": "~/.lmstudio/mcp.json",
+      "configFormat": "json",
+      "transports": ["streamable-http", "stdio"],
+      "storeSafe": true,
+      "docUrl": "https://lmstudio.ai/docs/app/plugins/mcp",
+      "checkedAt": "2026-12-14",
+      "remoteCliTemplate": null,
+      "stdioCliTemplate": null,
+      "deeplinkTemplate": null,
+      "remoteConfigKind": "mcpServers",
+      "stepsTemplate": [
+        "Open ~/.lmstudio/mcp.json or AnythingLLM MCP settings.",
+        "Paste mcpServers.{slug} with your {name} URL or stdio command.",
+        "Approve sign-in when your local host connects."
+      ]
+    }
+  ]
+}
