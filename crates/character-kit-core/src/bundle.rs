@@ -411,7 +411,10 @@ impl Bundle {
         if let Some(raw_id) = database_id {
             let clean_id = crate::cloudflare::validate_d1_database_id(raw_id)
                 .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
-            let target_binding = self.d1_binding_name();
+            let has_valid_uuid = |val: Option<&Value>| {
+                val.and_then(Value::as_str)
+                    .is_some_and(|s| crate::cloudflare::validate_d1_database_id(s).is_ok())
+            };
             let mut bindings = match obj.get("bindings") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(items)) => items.clone(),
@@ -421,34 +424,30 @@ impl Bundle {
                     )));
                 }
             };
-            let mut updated_existing = false;
+            let mut saw_d1_binding = false;
             for item in &mut bindings {
                 if item.get("type").and_then(Value::as_str) == Some("d1")
-                    && item.get("name").and_then(Value::as_str) == Some(target_binding.as_str())
                     && let Some(entry) = item.as_object_mut()
                 {
-                    entry.insert(String::from("id"), Value::String(clean_id.to_owned()));
-                    updated_existing = true;
+                    saw_d1_binding = true;
+                    if !has_valid_uuid(entry.get("id")) {
+                        entry.insert(String::from("id"), Value::String(clean_id.to_owned()));
+                    }
                 }
             }
-            if !updated_existing {
+            if !saw_d1_binding {
                 bindings.push(json!({
                     "type": "d1",
-                    "name": target_binding,
+                    "name": self.d1_binding_name(),
                     "id": clean_id,
                 }));
             }
             obj.insert(String::from("bindings"), Value::Array(bindings));
             if let Some(Value::Array(dbs)) = obj.get_mut("d1_databases") {
-                let dbs_len = dbs.len();
                 for db in dbs {
-                    let matches_target = db
-                        .get("binding")
-                        .or_else(|| db.get("name"))
-                        .and_then(Value::as_str)
-                        .map(|n| n == target_binding)
-                        .unwrap_or(dbs_len == 1);
-                    if matches_target && let Some(entry) = db.as_object_mut() {
+                    if let Some(entry) = db.as_object_mut()
+                        && !has_valid_uuid(entry.get("database_id").or_else(|| entry.get("id")))
+                    {
                         entry.insert(
                             String::from("database_id"),
                             Value::String(clean_id.to_owned()),
@@ -673,6 +672,38 @@ mod tests {
             bad_keep.form_with_d1_binding(Some(d1_uuid)),
             Err(BundleError::InvalidMetadata(_))
         ));
+
+        // Multiple placeholder D1 bindings without IDs both receive the selected UUID.
+        let mut two_placeholders = sample_bundle();
+        two_placeholders.metadata = json!({
+            "bindings": [
+                { "type": "d1", "name": "DB" },
+                { "type": "d1", "name": "AUDIT", "id": "pending" }
+            ]
+        });
+        two_placeholders.manifest_sha256 = two_placeholders.expected_manifest_sha256();
+        let multi_meta: Value = serde_json::from_slice(
+            &two_placeholders.upload_metadata_with_d1(Some(d1_uuid)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(multi_meta["bindings"][0]["id"], d1_uuid);
+        assert_eq!(multi_meta["bindings"][1]["id"], d1_uuid);
+
+        // Secondary D1 binding with an already valid UUID stays intact while placeholder fills.
+        let secondary_uuid = "99999999-8888-4777-8666-555555555555";
+        let mut mixed_d1 = sample_bundle();
+        mixed_d1.metadata = json!({
+            "bindings": [
+                { "type": "d1", "name": "DB" },
+                { "type": "d1", "name": "AUDIT", "id": secondary_uuid }
+            ]
+        });
+        mixed_d1.manifest_sha256 = mixed_d1.expected_manifest_sha256();
+        let mixed_meta: Value =
+            serde_json::from_slice(&mixed_d1.upload_metadata_with_d1(Some(d1_uuid)).unwrap())
+                .unwrap();
+        assert_eq!(mixed_meta["bindings"][0]["id"], d1_uuid);
+        assert_eq!(mixed_meta["bindings"][1]["id"], secondary_uuid);
 
         let (ct, body) = bundle.form().unwrap();
         assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));
