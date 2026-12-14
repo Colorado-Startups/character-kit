@@ -724,8 +724,63 @@ test('buildServerCard and createServerCardHandler serve SEP-2127 cards with ETag
 
   const nestedInvalid = await cardHandler(new Request(`${BASE}/mcp/a/b/server-card`));
   assert.equal(nestedInvalid?.status, 404);
+  assert.equal(nestedInvalid?.headers.get('access-control-allow-origin'), '*');
+
+  const trailingExtra = await cardHandler(new Request(`${BASE}/mcp/eventus/server-card/extra`));
+  assert.equal(trailingExtra?.status, 404);
+  assert.equal(trailingExtra?.headers.get('access-control-allow-origin'), '*');
+
+  const rootTrailingExtra = await cardHandler(new Request(`${BASE}/mcp/server-card/extra`));
+  assert.equal(rootTrailingExtra?.status, 404);
+  assert.equal(rootTrailingExtra?.headers.get('access-control-allow-origin'), '*');
 
   const unrelatedRoute = await cardHandler(new Request(`${BASE}/mcp/other`));
   assert.equal(unrelatedRoute, null);
   assert.equal(etagMatches(etag, ''), false);
+  assert.throws(() => makeServerCardEtag(undefined), TypeError);
+  assert.throws(() => buildServerCard({
+    name: 'io.github.Colorado-Startups/demo',
+    title: 'Bad\x00Title',
+    description: 'Demo',
+    version: '1.0.0',
+    remoteUrl: `${BASE}/mcp`,
+  }), TypeError);
+  assert.throws(() => buildServerCard({
+    name: 'io.github.Colorado-Startups/demo',
+    title: 'Demo',
+    description: 'Demo',
+    version: '1.0.0',
+    remoteUrl: 'https://user:pass@demo.example.com/mcp',
+  }), TypeError);
+
+  // Multi-remote server card preserves and validates every remote entry.
+  const multiHandler = createServerCardHandler({
+    multi: buildServerCard({
+      name: 'io.github.Colorado-Startups/multi',
+      title: 'Multi Remote',
+      description: 'Multiple HTTPS endpoints.',
+      version: '1.0.0',
+      remotes: [
+        { type: 'streamable-http', url: `${BASE}/mcp/primary` },
+        { type: 'streamable-http', url: 'https://mirror.example.com/mcp' },
+      ],
+    }),
+  });
+  const multiRes = await multiHandler(new Request(`${BASE}/mcp/multi/server-card`));
+  assert.equal(multiRes?.status, 200);
+  const multiJson = await multiRes?.json();
+  assert.equal(multiJson.remotes.length, 2);
+  assert.equal(multiJson.remotes[1].url, 'https://mirror.example.com/mcp');
+  assert.throws(() => createServerCardHandler({
+    bad: {
+      name: 'io.github.Colorado-Startups/bad',
+      title: 'Bad',
+      description: 'Bad second remote',
+      version: '1.0.0',
+      remotes: [
+        { type: 'streamable-http', url: `${BASE}/mcp` },
+        { type: 'streamable-http', url: 'https://chat.deepseek.com/mcp' },
+      ],
+    },
+  }), TypeError);
 });

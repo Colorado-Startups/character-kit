@@ -130,7 +130,8 @@ export interface ServerCardInput {
   title: string;
   description: string;
   version: string;
-  remoteUrl: string;
+  remoteUrl?: string;
+  remotes?: ReadonlyArray<{ readonly type: 'streamable-http'; readonly url: string }>;
 }
 
 export interface ServerCardDocument {

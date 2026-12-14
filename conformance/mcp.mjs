@@ -15,6 +15,7 @@ function buildRpcRequest(url, body, headers = {}) {
   return new Request(url, {
     method: 'POST',
     headers: {
+      accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
       ...headers,
     },
@@ -39,7 +40,10 @@ export async function runMcpConformance(handler, options = {}) {
     throw new TypeError('runMcpConformance expects a Web Standards fetch handler function');
   }
   const baseUrl = String(options.baseUrl || 'https://example.workers.dev').replace(/\/$/, '');
-  const mcpPath = String(options.mcpPath || '/mcp');
+  const baseOrigin = new URL(baseUrl).origin;
+  const rawMcpPath = String(options.mcpPath || '/mcp').trim() || '/mcp';
+  const cleanMcpPath = rawMcpPath.startsWith('/') ? rawMcpPath : `/${rawMcpPath}`;
+  const mcpPath = cleanMcpPath.length > 1 ? cleanMcpPath.replace(/\/$/, '') : cleanMcpPath;
   const endpoint = `${baseUrl}${mcpPath}`;
   const authMode = options.authMode || 'none';
   if (authMode !== 'none' && authMode !== 'bearer' && authMode !== 'oauth') {
@@ -66,11 +70,23 @@ export async function runMcpConformance(handler, options = {}) {
     const prmJson = await prm.json();
     assert.equal(prmJson.resource, endpoint);
     assert.ok(Array.isArray(prmJson.authorization_servers) && prmJson.authorization_servers.length > 0);
-    const asRes = await handler(new Request(`${baseUrl}/.well-known/oauth-authorization-server`));
-    assert.equal(asRes.status, 200, 'oauth mode must serve /.well-known/oauth-authorization-server');
-    const asJson = await asRes.json();
-    assert.ok(asJson.issuer && asJson.authorization_endpoint && asJson.token_endpoint);
-    checks.push('oauth:prm-and-as-metadata');
+    let hasSameOriginAs = false;
+    for (const issuer of prmJson.authorization_servers) {
+      const parsedIssuer = new URL(issuer);
+      assert.equal(parsedIssuer.protocol, 'https:', `authorization_servers entry must use https://: ${issuer}`);
+      if (parsedIssuer.origin === baseOrigin) {
+        hasSameOriginAs = true;
+      }
+    }
+    if (hasSameOriginAs) {
+      const asRes = await handler(new Request(`${baseUrl}/.well-known/oauth-authorization-server`));
+      assert.equal(asRes.status, 200, 'oauth mode with local issuer must serve /.well-known/oauth-authorization-server');
+      const asJson = await asRes.json();
+      assert.ok(asJson.issuer && asJson.authorization_endpoint && asJson.token_endpoint);
+      checks.push('oauth:prm-and-local-as-metadata');
+    } else {
+      checks.push('oauth:prm-external-as');
+    }
   } else {
     assert.equal(prm.status, 404, `authMode=${authMode} must not expose OAuth PRM metadata`);
     checks.push(`auth:${authMode}:no-prm-leak`);
@@ -81,7 +97,16 @@ export async function runMcpConformance(handler, options = {}) {
     const init = await assertRpcSuccess(
       handler,
       endpoint,
-      { jsonrpc: '2.0', id: `init-${version}`, method: 'initialize', params: { protocolVersion: version } },
+      {
+        jsonrpc: '2.0',
+        id: `init-${version}`,
+        method: 'initialize',
+        params: {
+          protocolVersion: version,
+          capabilities: {},
+          clientInfo: { name: 'character-kit-conformance', version: '1.0.0' },
+        },
+      },
       authHeaders,
     );
     assert.equal(init.protocolVersion, version);
@@ -133,6 +158,7 @@ export async function runMcpConformance(handler, options = {}) {
       authHeaders,
     );
     assert.ok(Array.isArray(callResult.content), 'tools/call result must contain content array');
+    assert.notEqual(callResult.isError, true, 'sample tools/call must succeed');
     checks.push(`mcp:tools-call:${options.sampleToolCall.name}`);
   }
 

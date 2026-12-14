@@ -148,7 +148,13 @@ function fnv1aHex(input, seed) {
 }
 
 export function makeServerCardEtag(body) {
+  if (body === undefined || body === null) {
+    throw new TypeError('makeServerCardEtag expects a non-null string or JSON value');
+  }
   const text = typeof body === 'string' ? body : JSON.stringify(body);
+  if (typeof text !== 'string') {
+    throw new TypeError('makeServerCardEtag value is not serializable');
+  }
   return `"sc-${fnv1aHex(text, 0x811c9dc5)}${fnv1aHex(text, 0x9e3779b1)}"`;
 }
 
@@ -176,19 +182,39 @@ export function etagMatches(ifNoneMatch, etag) {
     });
 }
 
+const OWNER_SLUG_RE = /^[A-Za-z0-9.-]{1,100}\/[A-Za-z0-9._-]{1,100}$/;
+
 export function buildServerCard(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new TypeError('buildServerCard expects an options object');
   }
   const name = requireSafeText(input.name, 'serverCard.name');
-  const segments = name.split('/');
-  if (segments.length !== 2 || !segments[0] || !segments[1] || /\s/.test(name)) {
-    throw new TypeError('serverCard.name must use two-segment owner/slug format without whitespace');
+  if (!OWNER_SLUG_RE.test(name)) {
+    throw new TypeError('serverCard.name must match owner/slug (alphanumeric, dot, underscore, hyphen)');
   }
   const title = requireSafeText(input.title, 'serverCard.title');
   const description = requireSafeText(input.description, 'serverCard.description');
   const version = requireSafeText(input.version, 'serverCard.version');
-  const remoteUrl = assertSafeRemoteUrl(input.remoteUrl, 'serverCard.remoteUrl');
+
+  let normalizedRemotes;
+  if (Array.isArray(input.remotes)) {
+    if (input.remotes.length === 0) {
+      throw new TypeError('serverCard.remotes must be a non-empty array');
+    }
+    normalizedRemotes = input.remotes.map((remote, idx) => {
+      if (!remote || typeof remote !== 'object' || Array.isArray(remote)) {
+        throw new TypeError(`serverCard.remotes[${idx}] must be an object`);
+      }
+      if (remote.type !== 'streamable-http') {
+        throw new TypeError(`serverCard.remotes[${idx}].type must be streamable-http`);
+      }
+      const url = assertSafeRemoteUrl(remote.url, `serverCard.remotes[${idx}].url`);
+      return Object.freeze({ type: 'streamable-http', url });
+    });
+  } else {
+    const remoteUrl = assertSafeRemoteUrl(input.remoteUrl, 'serverCard.remoteUrl');
+    normalizedRemotes = [Object.freeze({ type: 'streamable-http', url: remoteUrl })];
+  }
 
   return Object.freeze({
     $schema: SERVER_CARD_SCHEMA,
@@ -196,7 +222,7 @@ export function buildServerCard(input) {
     title,
     description,
     version,
-    remotes: Object.freeze([Object.freeze({ type: 'streamable-http', url: remoteUrl })]),
+    remotes: Object.freeze(normalizedRemotes),
   });
 }
 
@@ -216,7 +242,8 @@ export function createServerCardHandler(cardsByTarget, opts = {}) {
   if (!cardsByTarget || typeof cardsByTarget !== 'object' || Array.isArray(cardsByTarget)) {
     throw new TypeError('createServerCardHandler requires a card map object');
   }
-  const basePath = stripTrailingSlashes(String(opts.basePath || '/mcp').trim() || '/mcp');
+  const rawBase = stripTrailingSlashes(String(opts.basePath || '/mcp').trim() || '/mcp') || '/mcp';
+  const basePath = rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
   const defaultTarget = typeof opts.defaultTarget === 'string' ? opts.defaultTarget : 'default';
   const cacheControl = typeof opts.cacheControl === 'string' && opts.cacheControl.trim()
     ? opts.cacheControl.trim()
@@ -227,15 +254,7 @@ export function createServerCardHandler(cardsByTarget, opts = {}) {
     if (!target || target.includes('/')) {
       throw new TypeError(`Invalid server card target key: ${target}`);
     }
-    const normalizedCard = card?.$schema === SERVER_CARD_SCHEMA && Array.isArray(card.remotes)
-      ? buildServerCard({
-        name: card.name,
-        title: card.title,
-        description: card.description,
-        version: card.version,
-        remoteUrl: card.remotes[0]?.url,
-      })
-      : buildServerCard(card);
+    const normalizedCard = buildServerCard(card);
     const body = `${JSON.stringify(normalizedCard, null, 2)}\n`;
     serialized.set(target, {
       body,
@@ -259,11 +278,11 @@ export function createServerCardHandler(cardsByTarget, opts = {}) {
     } else {
       const rest = cleanPath.slice(basePath.length + 1);
       const parts = rest.split('/');
-      if (parts[parts.length - 1] !== 'server-card') {
+      if (!parts.includes('server-card')) {
         return null;
       }
       isServerCardRoute = true;
-      if (parts.length === 2 && serialized.has(parts[0])) {
+      if (parts.length === 2 && parts[1] === 'server-card' && serialized.has(parts[0])) {
         target = parts[0];
       }
     }
