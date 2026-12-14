@@ -37,9 +37,9 @@ flowchart TB
 | `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `68` crate Rust + `3-OS` CI green |
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.1` (`49aae77`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
-| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.1`; npm OIDC publishing queued in `Q5` |
-| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | All `9` Store apps migrated (`Linken`, `Calendriel`, `Assistwen`, `Guildalf`, `Resourzeus`, `Webseidon`, `Leaderbeard`, `Perkules`, `Legallas`); `1` store repo defers `ci-standard.yml` cleanly |
-| `#8` | Phase 5: `9/9` Free Linux OSS Shells & Unified `product.lock` | ✅ Done | Public PRs [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux engines; `16/18` repos on shared CI) |
+| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` and `v1.1.1` merged; npm OIDC setup pending (`Q5`) |
+| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | All `9` Store apps migrated (`Linken`, `Calendriel`, `Assistwen`, `Guildalf`, `Resourzeus`, `Webseidon`, `Leaderbeard`, `Perkules`, `Legallas`) |
+| `#8` | Phase 5: `9/9` Free Linux OSS Shells & `product.lock` Schema | ✅ Done | Public [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux engines; `16/18` on `ci-standard.yml`) |
 
 ## Wiki Map
 
@@ -47,7 +47,7 @@ flowchart TB
 |---|---|
 | [[Architecture]] | Target layout, 3-layer boundary, and the Seven-Sites platform seam |
 | [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, native commands |
-| [[Roadmap]] | Priority queue, Phase 1 slices, rollout PRs, spikes, and Owner's Queue (`Q4`-`Q6`) |
+| [[Roadmap]] | Priority queue, Phase 1 slices, spikes, and locked decisions (`Q1`-`Q5`) |
 
 ## Measured Family Progress (`tools/family-report.mjs`)
 
