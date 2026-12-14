@@ -124,6 +124,24 @@ impl Token {
     pub fn refresh_token(&self) -> Option<&str> {
         self.refresh_secret.as_deref()
     }
+
+    /// Whole seconds remaining until this token is considered expired for new native requests.
+    pub fn remaining_secs(&self) -> u64 {
+        self.expires_at.saturating_duration_since(Instant::now()).as_secs()
+    }
+
+    /// Restores a previously persisted token from its remaining valid seconds without subtracting another buffer.
+    pub fn from_remaining(
+        secret: String,
+        refresh_secret: Option<String>,
+        remaining_secs: u64,
+    ) -> Self {
+        const MAX_LIFETIME_SECS: u64 = 10 * 365 * 24 * 60 * 60;
+        let now = Instant::now();
+        let lifetime = Duration::from_secs(remaining_secs.min(MAX_LIFETIME_SECS));
+        let expires_at = now.checked_add(lifetime).unwrap_or(now);
+        Self { secret, refresh_secret, expires_at }
+    }
 }
 
 impl fmt::Debug for Token {
@@ -1117,6 +1135,22 @@ mod tests {
                 assert_eq!(rx.await, Ok(()));
             }
         });
+    }
+
+    #[test]
+    fn token_remaining_secs_and_restore_round_trip() {
+        let token = Token::with_refresh(String::from("tok"), Some(String::from("ref")), 600);
+        let rem = token.remaining_secs();
+        assert!((530..=540).contains(&rem));
+
+        let restored = Token::from_remaining(String::from("tok"), Some(String::from("ref")), rem);
+        assert_eq!(restored.bearer(), Some("tok"));
+        assert_eq!(restored.refresh_token(), Some("ref"));
+        assert!(restored.remaining_secs() <= rem);
+
+        let expired = Token::from_remaining(String::from("tok"), None, 0);
+        assert_eq!(expired.bearer(), None);
+        assert_eq!(expired.remaining_secs(), 0);
     }
 
     #[test]

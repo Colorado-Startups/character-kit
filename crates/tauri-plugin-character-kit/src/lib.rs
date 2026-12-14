@@ -1,4 +1,12 @@
 //! Shared Tauri 2 plugin providing the 25 standard native commands across all character apps.
+//!
+//! Host apps must also register companion plugins `tauri_plugin_opener::init()` (used by
+//! `cf_connect` and `oauth_loopback_start`) and `tauri_plugin_dialog::init()` (used by
+//! `save_download`) before or alongside [`init`].
+//!
+//! Native provider tokens remain isolated outside IPC and are persisted only in OS keychain
+//! entries prefixed with `__character_kit_` (`cf_token` reaches `api.cloudflare.com`, `gh_token`
+//! reaches `api.github.com`, and `oauth_tokens` reach only their configured provider URL).
 
 pub mod commands;
 pub mod config;
@@ -14,6 +22,9 @@ pub use config::PluginConfig;
 pub use state::PluginState;
 
 /// Registers the 25 shared native commands and approval-window cleanup hooks on Tauri.
+///
+/// Hosts must register `tauri_plugin_opener::init()` and `tauri_plugin_dialog::init()` so
+/// browser sign-in and file save dialogs have managed state available at runtime.
 pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> {
     let plugin_state = PluginState::new(config)?;
     Ok(Builder::new("character-kit")
@@ -61,7 +72,10 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
 
 #[cfg(test)]
 mod tests {
-    use character_kit_core::secrets::MemoryStore;
+    use std::sync::Arc;
+
+    use character_kit_core::oauth::Token;
+    use character_kit_core::secrets::{MemoryStore, SecretError, SecretStore};
 
     use super::*;
 
@@ -83,6 +97,10 @@ mod tests {
         bad_subset.readable_secrets = vec![String::from("not-writable")];
         assert!(bad_subset.validate().is_err());
 
+        let mut reserved = cfg.clone();
+        reserved.writable_secrets.push(String::from("__character_kit_cf_token"));
+        assert!(reserved.validate().is_err());
+
         let mut bad_approval_path = cfg.clone();
         bad_approval_path.approval_path = String::from("../approve.html");
         assert!(bad_approval_path.validate().is_err());
@@ -90,5 +108,51 @@ mod tests {
         assert!(commands::is_approval_window_label("approve-1"));
         assert!(!commands::is_approval_window_label("main"));
         assert!(!commands::is_approval_window_label("approve-"));
+    }
+
+    #[test]
+    fn provider_tokens_persist_restore_expire_and_clear_without_ipc_exposure() {
+        let store = Arc::new(MemoryStore::new());
+        let mut cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        cfg.writable_secrets = vec![String::from("app-secret")];
+
+        let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        let cf_tok =
+            Token::with_refresh(String::from("cf-secret"), Some(String::from("cf-ref")), 900);
+        state.persist_cf_token(&cf_tok);
+        let gh_tok = Token::with_refresh(String::from("gh-secret"), None, 900);
+        state.gh_auth.restore_token(gh_tok);
+        state.persist_gh_token();
+
+        // Allowlist blocks reading internal provider keys through web secret commands.
+        assert!(matches!(
+            state.secrets.get(&cfg.service_id, "__character_kit_cf_token"),
+            Err(SecretError::UnknownKey(_))
+        ));
+
+        // Restart with a fresh PluginState backed by the same store restores valid sessions.
+        let restarted = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        assert_eq!(restarted.cf_bearer().unwrap(), "cf-secret");
+        assert_eq!(restarted.gh_bearer().unwrap(), "gh-secret");
+
+        // Disconnect deletes persisted tokens so subsequent restarts start signed out.
+        restarted.clear_cf_token();
+        restarted.gh_auth.disconnect();
+        restarted.clear_gh_token();
+        let after_disconnect = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        assert!(after_disconnect.cf_bearer().is_err());
+        assert!(after_disconnect.gh_bearer().is_err());
+
+        // Expired persisted entries are ignored and deleted from the store.
+        store
+            .set(
+                &cfg.service_id,
+                "__character_kit_cf_token",
+                r#"{"secret":"stale","refresh_secret":null,"expires_at_unix":1}"#,
+            )
+            .unwrap();
+        let after_expired = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        assert!(after_expired.cf_bearer().is_err());
+        assert_eq!(store.get(&cfg.service_id, "__character_kit_cf_token").unwrap(), None);
     }
 }

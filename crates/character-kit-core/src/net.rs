@@ -193,7 +193,9 @@ pub fn validate_public_https_url(raw: &str) -> Result<Url, NetError> {
 
 async fn build_pinned_client(parsed: &Url) -> Result<reqwest::Client, NetError> {
     let port = parsed.port_or_known_default().unwrap_or(443);
+    // Never honor HTTP(S)_PROXY env vars: an HTTPS proxy bypasses resolve_to_addrs IP pinning.
     let mut builder = reqwest::Client::builder()
+        .no_proxy()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
     match parsed.host() {
@@ -544,6 +546,20 @@ mod tests {
             .unwrap();
             assert_eq!(ok.status, 201);
             assert_eq!(ok.body, "created");
+        });
+    }
+
+    #[test]
+    fn pinned_client_builds_with_no_proxy_and_rejects_private_host() {
+        run(async {
+            let public = validate_public_https_url("https://example.com/").unwrap();
+            assert!(public.host_str() == Some("example.com"));
+            assert!(matches!(
+                validate_public_https_url("https://127.0.0.1/"),
+                Err(NetError::BlockedTarget(_))
+            ));
+            let ip_url = Url::parse("https://93.184.216.34/").unwrap();
+            assert!(build_pinned_client(&ip_url).await.is_ok());
         });
     }
 }

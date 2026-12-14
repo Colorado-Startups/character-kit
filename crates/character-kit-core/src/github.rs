@@ -238,6 +238,27 @@ impl GitHubAuth {
         };
         token.bearer().map(ToOwned::to_owned).ok_or(GitHubError::Expired)
     }
+
+    /// Restores a still-valid [`Token`] loaded from native keychain persistence on startup.
+    pub fn restore_token(&self, token: Token) {
+        if token.bearer().is_none() {
+            return;
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.token = Some(token);
+    }
+
+    /// Exports raw token fields strictly for native keychain persistence (never exposed via IPC).
+    pub fn export_token_snapshot(&self) -> Option<(String, Option<String>, u64)> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let token = st.token.as_ref()?;
+        let bearer = token.bearer()?;
+        let rem = token.remaining_secs();
+        if rem == 0 {
+            return None;
+        }
+        Some((bearer.to_owned(), token.refresh_token().map(ToOwned::to_owned), rem))
+    }
 }
 
 fn validate_client_id(client_id: &str) -> Result<&str, GitHubError> {
@@ -744,6 +765,54 @@ impl<'a> Api<'a> {
         Ok(new_commit_sha)
     }
 
+    /// Ensures `target_branch` exists on `owner/repo`, branching from `base_branch` if missing.
+    pub async fn ensure_branch(
+        &self,
+        owner: &str,
+        repo: &str,
+        base_branch: &str,
+        target_branch: &str,
+    ) -> Result<(), GitHubError> {
+        let clean_owner = validate_org_name(owner)?;
+        let clean_repo = validate_repo_name(repo)?;
+        let clean_base = validate_branch_name(base_branch)?;
+        let clean_target = validate_branch_name(target_branch)?;
+        if clean_base == clean_target {
+            return Ok(());
+        }
+        let prefix = format!("/repos/{clean_owner}/{clean_repo}/git");
+        let (s_check, v_check) = self
+            .json_call(reqwest::Method::GET, &format!("{prefix}/ref/heads/{clean_target}"), None)
+            .await?;
+        if s_check < 400 {
+            return Ok(());
+        }
+        if s_check != 404 {
+            return Err(self.http_err(s_check, &v_check));
+        }
+        let (s_base, v_base) = self
+            .json_call(reqwest::Method::GET, &format!("{prefix}/ref/heads/{clean_base}"), None)
+            .await?;
+        if s_base >= 400 {
+            return Err(self.http_err(s_base, &v_base));
+        }
+        let base_sha = v_base["object"]["sha"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| GitHubError::InvalidResponse(String::from("Missing base branch SHA")))?;
+        let create_payload = json!({
+            "ref": format!("refs/heads/{clean_target}"),
+            "sha": base_sha,
+        });
+        let (s_create, v_create) = self
+            .json_call(reqwest::Method::POST, &format!("{prefix}/refs"), Some(&create_payload))
+            .await?;
+        if s_create < 400 || (s_create == 422 && already_exists_error(&v_create)) {
+            return Ok(());
+        }
+        Err(self.http_err(s_create, &v_create))
+    }
+
     /// Enables pull-request creation/approval permission for GitHub Actions workflows.
     pub async fn enable_actions_pr_creation(
         &self,
@@ -1121,6 +1190,27 @@ mod tests {
             let rendered = err.to_string();
             assert!(!rendered.contains(token), "bearer leaked in error: {rendered}");
             assert!(rendered.contains("..."));
+        });
+    }
+
+    #[test]
+    fn ensure_branch_creates_missing_branch_from_base_and_skips_same_branch() {
+        run(async {
+            let (base, seen) = serve_mock(vec![
+                MockReply::json("404 Not Found", r#"{"message":"Reference does not exist"}"#),
+                MockReply::json("200 OK", r#"{"object":{"sha":"basecommit999"}}"#),
+                MockReply::json("201 Created", r#"{"ref":"refs/heads/preview"}"#),
+            ])
+            .await;
+            let http = reqwest::Client::new();
+            let api = Api::with_base(&http, &base, "tok-1");
+            api.ensure_branch("org-a", "site-one", "main", "main").await.unwrap();
+            api.ensure_branch("org-a", "site-one", "main", "preview").await.unwrap();
+            let reqs = seen.lock().unwrap();
+            assert_eq!(reqs.len(), 3);
+            assert_eq!(reqs[2].method_path, "POST /repos/org-a/site-one/git/refs");
+            assert!(reqs[2].body.contains(r#""ref":"refs/heads/preview""#));
+            assert!(reqs[2].body.contains(r#""sha":"basecommit999""#));
         });
     }
 }

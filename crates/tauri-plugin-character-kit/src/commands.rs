@@ -14,10 +14,10 @@ use character_kit_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_dialog::{Dialog, DialogExt};
+use tauri_plugin_opener::{Opener, OpenerExt};
 
-use crate::state::{PendingOAuth, PluginState};
+use crate::state::PluginState;
 
 const OAUTH_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
 const HEALTH_WAIT_TRIES: u32 = 30;
@@ -169,6 +169,9 @@ pub async fn cf_connect<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, PluginState>,
 ) -> Result<bool, String> {
+    if app.try_state::<Opener<R>>().is_none() {
+        return Err(String::from("tauri-plugin-opener must be registered on the host app"));
+    }
     let provider = state
         .config
         .cf_provider
@@ -185,17 +188,24 @@ pub async fn cf_connect<R: Runtime>(
     }
     let token =
         flow.finish(&state.http, OAUTH_WAIT_TIMEOUT, cancel_rx).await.map_err(connect_err_msg)?;
+    let mut guard = state.cf_token.lock().unwrap_or_else(|e| e.into_inner());
     if !state.cf_slot.is_current(generation) {
         return Err(String::from("Cloudflare sign-in was cancelled"));
     }
-    *state.cf_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
+    state.persist_cf_token(&token);
+    *guard = Some(token);
     Ok(true)
 }
 
 #[tauri::command]
 pub async fn cf_disconnect(state: State<'_, PluginState>) -> Result<(), String> {
     state.cf_slot.cancel();
-    let token = state.cf_token.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let token = {
+        let mut guard = state.cf_token.lock().unwrap_or_else(|e| e.into_inner());
+        let taken = guard.take();
+        state.clear_cf_token();
+        taken
+    };
     if let (Some(tok), Some(provider)) = (token, state.config.cf_provider.clone())
         && let Some(bearer) = tok.bearer()
     {
@@ -247,9 +257,20 @@ pub async fn cf_deploy<R: Runtime>(
             api.account_for_subdomain(req.subdomain.as_deref()).await.map_err(|e| e.to_string())?
         }
     };
+    let clean_d1_name = req
+        .d1_name
+        .as_deref()
+        .map(cloudflare::validate_d1_name)
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let exists = api.script_exists(&acct, &clean_script).await.map_err(|e| e.to_string())?;
+    let existing_d1 = match clean_d1_name.as_deref() {
+        Some(name) => api.find_d1(&acct, name).await.map_err(|e| e.to_string())?,
+        None => None,
+    };
+    let adding_d1 = clean_d1_name.is_some() && existing_d1.is_none();
     let limits = api
-        .check_free_plan_limits(&acct, !exists, req.d1_name.is_some(), req.adding_crons)
+        .check_free_plan_limits(&acct, !exists, adding_d1, req.adding_crons)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -260,7 +281,9 @@ pub async fn cf_deploy<R: Runtime>(
         "scriptName": clean_script,
         "manifestSha256": bundle.manifest_sha256,
         "replacesExistingWorker": exists,
-        "d1DatabaseName": req.d1_name,
+        "d1DatabaseName": clean_d1_name,
+        "d1BindingName": clean_d1_name.as_ref().map(|_| bundle.d1_binding_name()),
+        "reusesExistingD1": existing_d1.is_some(),
         "migrationCount": bundle.migrations.len(),
         "secretNames": secret_names,
         "warnings": limits.warnings,
@@ -269,9 +292,8 @@ pub async fn cf_deploy<R: Runtime>(
 
     let fresh_bearer = state.cf_bearer()?;
     let api = cloudflare::Api::new(&state.http, &fresh_bearer);
-    let (content_type, body) = bundle.form().map_err(|e| e.to_string())?;
 
-    let d1_id = match req.d1_name.as_deref() {
+    let d1_id = match clean_d1_name.as_deref() {
         Some(name) => {
             let db = api.ensure_d1_database(&acct, name).await.map_err(|e| e.to_string())?;
             let plan = bundle.migration_plan();
@@ -283,6 +305,8 @@ pub async fn cf_deploy<R: Runtime>(
         None => None,
     };
 
+    let (content_type, body) =
+        bundle.form_with_d1_binding(d1_id.as_deref()).map_err(|e| e.to_string())?;
     api.upload_script(&acct, &clean_script, &content_type, body)
         .await
         .map_err(|e| e.to_string())?;
@@ -399,16 +423,21 @@ pub async fn gh_device_poll(state: State<'_, PluginState>) -> Result<PollStatus,
         .gh_client_id
         .as_deref()
         .ok_or_else(|| String::from("GitHub App client ID is not configured"))?;
-    state
+    let status = state
         .gh_auth
         .poll(&state.http, github::ACCESS_TOKEN_URL, client_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if matches!(status, PollStatus::Authorized) {
+        state.persist_gh_token();
+    }
+    Ok(status)
 }
 
 #[tauri::command]
 pub fn gh_disconnect(state: State<'_, PluginState>) {
     state.gh_auth.disconnect();
+    state.clear_gh_token();
 }
 
 #[tauri::command]
@@ -431,6 +460,12 @@ pub async fn gh_create_repo<R: Runtime>(
         .map(github::validate_org_name)
         .transpose()
         .map_err(|e| e.to_string())?;
+    let clean_branch = req
+        .branch
+        .as_deref()
+        .map(github::validate_branch_name)
+        .transpose()
+        .map_err(|e| e.to_string())?;
     for file in &req.files {
         github::validate_seed_path(&file.path).map_err(|e| e.to_string())?;
     }
@@ -439,6 +474,7 @@ pub async fn gh_create_repo<R: Runtime>(
         "action": "gh_create_repo",
         "owner": clean_owner,
         "repoName": clean_name,
+        "branch": clean_branch,
         "private": true,
         "fileCount": req.files.len(),
         "filePaths": file_paths,
@@ -459,7 +495,10 @@ pub async fn gh_create_repo<R: Runtime>(
     let commit_sha = if req.files.is_empty() {
         None
     } else {
-        let branch = req.branch.as_deref().unwrap_or(&repo.default_branch);
+        let branch = clean_branch.as_deref().unwrap_or(&repo.default_branch);
+        api.ensure_branch(&owner_login, &repo_slug, &repo.default_branch, branch)
+            .await
+            .map_err(|e| e.to_string())?;
         let msg = req.commit_message.as_deref().unwrap_or("Seed repository files");
         let sha = api
             .seed_files_single_commit(&owner_login, &repo_slug, branch, msg, &req.files)
@@ -483,6 +522,9 @@ pub async fn oauth_loopback_start<R: Runtime>(
     state: State<'_, PluginState>,
     provider_id: String,
 ) -> Result<String, String> {
+    if app.try_state::<Opener<R>>().is_none() {
+        return Err(String::from("tauri-plugin-opener must be registered on the host app"));
+    }
     let provider = state
         .config
         .oauth_providers
@@ -541,6 +583,7 @@ pub async fn oauth_loopback_wait(
 
     let token =
         flow.finish(&state.http, OAUTH_WAIT_TIMEOUT, cancel_rx).await.map_err(connect_err_msg)?;
+    let mut tokens = state.oauth_tokens.lock().unwrap_or_else(|e| e.into_inner());
     let current = {
         let map = state.oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
         map.get(&provider_id).is_some_and(|e| e.slot.is_current(generation))
@@ -548,7 +591,7 @@ pub async fn oauth_loopback_wait(
     if !current {
         return Err(String::from("OAuth sign-in was cancelled"));
     }
-    state.oauth_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(provider_id, token);
+    tokens.insert(provider_id, token);
     Ok(true)
 }
 
@@ -590,6 +633,9 @@ pub async fn save_download<R: Runtime>(
     name: String,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
+    if app.try_state::<Dialog<R>>().is_none() {
+        return Err(String::from("tauri-plugin-dialog must be registered on the host app"));
+    }
     let ext_refs: Vec<&str> =
         state.config.allowed_save_extensions.iter().map(String::as_str).collect();
     let safe_name = files::validate_save_name(&name, &ext_refs).map_err(|e| e.to_string())?;

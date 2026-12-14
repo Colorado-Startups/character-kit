@@ -4,6 +4,9 @@ use std::{collections::HashMap, fmt};
 
 use character_kit_core::{bundle::Bundle, files, oauth};
 
+/// Key prefix reserved for internal native provider session persistence in OS keychain storage.
+pub const RESERVED_SECRET_PREFIX: &str = "__character_kit_";
+
 /// App-supplied runtime configuration for `tauri-plugin-character-kit`.
 #[derive(Clone)]
 pub struct PluginConfig {
@@ -72,6 +75,13 @@ impl PluginConfig {
         }
         if self.user_agent.trim().is_empty() {
             return Err(String::from("PluginConfig.user_agent cannot be empty"));
+        }
+        for key in self.writable_secrets.iter().chain(self.readable_secrets.iter()) {
+            if key.trim().starts_with(RESERVED_SECRET_PREFIX) {
+                return Err(format!(
+                    "Secret key prefix {RESERVED_SECRET_PREFIX} is reserved for native sessions"
+                ));
+            }
         }
         for key in &self.readable_secrets {
             if !self.writable_secrets.iter().any(|w| w == key) {

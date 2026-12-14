@@ -2,8 +2,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
-    time::Duration,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use character_kit_core::{
@@ -13,6 +13,7 @@ use character_kit_core::{
     oauth::{Flow, SignInSlot, Token},
     secrets::{AllowlistStore, SecretError, SecretStore},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
@@ -20,11 +21,14 @@ use crate::{config::PluginConfig, keyring_store::KeyringStore};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
+const CF_TOKEN_KEY: &str = "__character_kit_cf_token";
+const GH_TOKEN_KEY: &str = "__character_kit_gh_token";
 
-/// Wrapper allowing trait-object backends inside [`AllowlistStore`].
-pub struct BoxedStore(pub Box<dyn SecretStore>);
+/// Wrapper allowing shared trait-object backends inside [`AllowlistStore`] and native session storage.
+#[derive(Clone)]
+pub struct SharedStore(pub Arc<dyn SecretStore>);
 
-impl SecretStore for BoxedStore {
+impl SecretStore for SharedStore {
     fn get(&self, service: &str, key: &str) -> Result<Option<String>, SecretError> {
         self.0.get(service, key)
     }
@@ -42,6 +46,17 @@ impl SecretStore for BoxedStore {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct StoredToken {
+    secret: String,
+    refresh_secret: Option<String>,
+    expires_at_unix: u64,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs()
+}
+
 /// Pending loopback OAuth flow stored natively per external provider ID.
 #[derive(Default)]
 pub struct PendingOAuth {
@@ -51,10 +66,11 @@ pub struct PendingOAuth {
     pub cancel_rx: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
-/// Shared Tauri-managed plugin state. Tokens stay strictly inside Rust memory.
+/// Shared Tauri-managed plugin state. Tokens stay strictly inside Rust memory and native keychain entries.
 pub struct PluginState {
     pub config: PluginConfig,
-    pub secrets: AllowlistStore<BoxedStore>,
+    pub secrets: AllowlistStore<SharedStore>,
+    provider_store: SharedStore,
     pub readable_secrets: HashSet<String>,
     pub cf_slot: SignInSlot,
     pub cf_token: Mutex<Option<Token>>,
@@ -69,22 +85,32 @@ pub struct PluginState {
 impl PluginState {
     /// Initializes managed plugin state backed by the OS keychain ([`KeyringStore`]).
     pub fn new(config: PluginConfig) -> Result<Self, String> {
-        Self::with_store(config, Box::new(KeyringStore))
+        Self::with_shared_store(config, Arc::new(KeyringStore))
     }
 
-    /// Initializes managed plugin state using an injected [`SecretStore`] backend.
+    /// Initializes managed plugin state using an injected boxed [`SecretStore`] backend.
     pub fn with_store(config: PluginConfig, store: Box<dyn SecretStore>) -> Result<Self, String> {
+        Self::with_shared_store(config, Arc::from(store))
+    }
+
+    /// Initializes managed plugin state using a shared [`SecretStore`] backend and restores valid sessions.
+    pub fn with_shared_store(
+        config: PluginConfig,
+        store: Arc<dyn SecretStore>,
+    ) -> Result<Self, String> {
         config.validate()?;
         let http = reqwest::Client::builder()
             .timeout(HTTP_TIMEOUT)
             .build()
             .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
-        let secrets = AllowlistStore::new(BoxedStore(store), &config.writable_secrets);
+        let shared = SharedStore(store);
+        let secrets = AllowlistStore::new(shared.clone(), &config.writable_secrets);
         let readable_secrets = config.readable_secrets.iter().cloned().collect();
         let http_allowlist = HostAllowlist::new(&config.allowed_http_hosts);
-        Ok(Self {
+        let state = Self {
             config,
             secrets,
+            provider_store: shared,
             readable_secrets,
             cf_slot: SignInSlot::new(),
             cf_token: Mutex::new(None),
@@ -94,7 +120,80 @@ impl PluginState {
             approval: ApprovalGate::new(),
             http_allowlist,
             http,
-        })
+        };
+        if let Some(cf) = state.load_persisted_token(CF_TOKEN_KEY) {
+            *state.cf_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(cf);
+        }
+        if let Some(gh) = state.load_persisted_token(GH_TOKEN_KEY) {
+            state.gh_auth.restore_token(gh);
+        }
+        Ok(state)
+    }
+
+    fn load_persisted_token(&self, key: &str) -> Option<Token> {
+        let raw = self.provider_store.get(&self.config.service_id, key).ok().flatten()?;
+        let Ok(stored) = serde_json::from_str::<StoredToken>(&raw) else {
+            let _ = self.provider_store.delete(&self.config.service_id, key);
+            return None;
+        };
+        let remaining = stored.expires_at_unix.saturating_sub(now_unix_secs());
+        if remaining == 0 {
+            let _ = self.provider_store.delete(&self.config.service_id, key);
+            return None;
+        }
+        Some(Token::from_remaining(stored.secret, stored.refresh_secret, remaining))
+    }
+
+    fn persist_token_fields(
+        &self,
+        key: &str,
+        secret: &str,
+        refresh: Option<&str>,
+        remaining_secs: u64,
+    ) {
+        if remaining_secs == 0 {
+            let _ = self.provider_store.delete(&self.config.service_id, key);
+            return;
+        }
+        let entry = StoredToken {
+            secret: secret.to_owned(),
+            refresh_secret: refresh.map(ToOwned::to_owned),
+            expires_at_unix: now_unix_secs().saturating_add(remaining_secs),
+        };
+        if let Ok(json) = serde_json::to_string(&entry) {
+            let _ = self.provider_store.set(&self.config.service_id, key, &json);
+        }
+    }
+
+    /// Persists the active Cloudflare OAuth token under a native-only keychain slot.
+    pub fn persist_cf_token(&self, token: &Token) {
+        let Some(bearer) = token.bearer() else {
+            self.clear_cf_token();
+            return;
+        };
+        self.persist_token_fields(
+            CF_TOKEN_KEY,
+            bearer,
+            token.refresh_token(),
+            token.remaining_secs(),
+        );
+    }
+
+    /// Clears any persisted Cloudflare OAuth token from native keychain storage.
+    pub fn clear_cf_token(&self) {
+        let _ = self.provider_store.delete(&self.config.service_id, CF_TOKEN_KEY);
+    }
+
+    /// Persists the active GitHub App token under a native-only keychain slot.
+    pub fn persist_gh_token(&self) {
+        if let Some((secret, refresh, remaining)) = self.gh_auth.export_token_snapshot() {
+            self.persist_token_fields(GH_TOKEN_KEY, &secret, refresh.as_deref(), remaining);
+        }
+    }
+
+    /// Clears any persisted GitHub App token from native keychain storage.
+    pub fn clear_gh_token(&self) {
+        let _ = self.provider_store.delete(&self.config.service_id, GH_TOKEN_KEY);
     }
 
     /// Returns a current Cloudflare bearer token from memory.
@@ -125,19 +224,16 @@ impl PluginState {
         let ticket = self.approval.open(pretty);
         let label = ticket.label.clone();
 
-        let win = WebviewWindowBuilder::new(
-            app,
-            &label,
-            WebviewUrl::App(self.config.approval_path.clone().into()),
-        )
-        .title(title)
-        .inner_size(520.0, 440.0)
-        .resizable(false)
-        .build()
-        .map_err(|e| {
-            self.approval.cancel(&label);
-            e.to_string()
-        })?;
+        let approval_url = self.config.approval_path.trim().to_owned();
+        let win = WebviewWindowBuilder::new(&*app, &label, WebviewUrl::App(approval_url.into()))
+            .title(title)
+            .inner_size(520.0, 440.0)
+            .resizable(false)
+            .build()
+            .map_err(|e| {
+                self.approval.cancel(&label);
+                e.to_string()
+            })?;
         let _ = win.set_focus();
 
         let wait_res = tokio::time::timeout(APPROVAL_TIMEOUT, ticket.receiver).await;

@@ -351,8 +351,38 @@ impl Bundle {
         plan
     }
 
-    /// Builds Worker upload metadata JSON, preserving existing fields plus `secret_text` retention.
-    pub fn upload_metadata(&self) -> Result<Vec<u8>, BundleError> {
+    /// Resolves the D1 binding variable name declared in bundle metadata, defaulting to `"DB"`.
+    pub fn d1_binding_name(&self) -> String {
+        if let Some(name) = self
+            .metadata
+            .get("bindings")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find(|b| b.get("type").and_then(Value::as_str) == Some("d1"))
+            })
+            .and_then(|b| b.get("name"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return name.to_owned();
+        }
+        self.metadata
+            .get("d1_databases")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|d| d.get("binding").or_else(|| d.get("name")))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("DB")
+            .to_owned()
+    }
+
+    /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
+    /// and optionally binding a provisioned D1 `database_id` without mutating `self.metadata`.
+    pub fn upload_metadata_with_d1(
+        &self,
+        database_id: Option<&str>,
+    ) -> Result<Vec<u8>, BundleError> {
         let mut obj = match &self.metadata {
             Value::Null => Map::new(),
             Value::Object(map) => map.clone(),
@@ -378,8 +408,54 @@ impl Bundle {
         }
         obj.insert(String::from("keep_bindings"), Value::Array(keep));
 
+        if let Some(raw_id) = database_id {
+            let clean_id = crate::cloudflare::validate_d1_id(raw_id)
+                .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+            let mut bindings = match obj.get("bindings") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items.clone(),
+                Some(_) => {
+                    return Err(BundleError::InvalidMetadata(String::from(
+                        "metadata.bindings must be an array",
+                    )));
+                }
+            };
+            let mut updated_existing = false;
+            for item in &mut bindings {
+                if item.get("type").and_then(Value::as_str) == Some("d1")
+                    && let Some(entry) = item.as_object_mut()
+                {
+                    entry.insert(String::from("id"), Value::String(clean_id.to_owned()));
+                    updated_existing = true;
+                }
+            }
+            if !updated_existing {
+                bindings.push(json!({
+                    "type": "d1",
+                    "name": self.d1_binding_name(),
+                    "id": clean_id,
+                }));
+            }
+            obj.insert(String::from("bindings"), Value::Array(bindings));
+            if let Some(Value::Array(dbs)) = obj.get_mut("d1_databases") {
+                for db in dbs {
+                    if let Some(entry) = db.as_object_mut() {
+                        entry.insert(
+                            String::from("database_id"),
+                            Value::String(clean_id.to_owned()),
+                        );
+                    }
+                }
+            }
+        }
+
         serde_json::to_vec(&Value::Object(obj))
             .map_err(|e| BundleError::InvalidMetadata(e.to_string()))
+    }
+
+    /// Builds Worker upload metadata JSON, preserving existing fields plus `secret_text` retention.
+    pub fn upload_metadata(&self) -> Result<Vec<u8>, BundleError> {
+        self.upload_metadata_with_d1(None)
     }
 
     fn build_multipart_with_boundary(
@@ -420,10 +496,13 @@ impl Bundle {
         Ok((format!("multipart/form-data; boundary={boundary}"), body))
     }
 
-    /// Verifies the bundle and builds `(Content-Type header, multipart body bytes)` for Cloudflare upload.
-    pub fn form(&self) -> Result<(String, Vec<u8>), BundleError> {
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 binding ID.
+    pub fn form_with_d1_binding(
+        &self,
+        database_id: Option<&str>,
+    ) -> Result<(String, Vec<u8>), BundleError> {
         let decoded = self.decode_and_verify()?;
-        let meta_bytes = self.upload_metadata()?;
+        let meta_bytes = self.upload_metadata_with_d1(database_id)?;
         for _ in 0..8 {
             let boundary = random_boundary()?;
             match self.build_multipart_with_boundary(&boundary, &decoded, &meta_bytes) {
@@ -433,6 +512,11 @@ impl Bundle {
             }
         }
         Err(BundleError::BoundaryCollision)
+    }
+
+    /// Verifies the bundle and builds `(Content-Type header, multipart body bytes)` for Cloudflare upload.
+    pub fn form(&self) -> Result<(String, Vec<u8>), BundleError> {
+        self.form_with_d1_binding(None)
     }
 }
 
@@ -562,6 +646,16 @@ mod tests {
         let meta_json: Value = serde_json::from_slice(&meta_bytes).unwrap();
         assert_eq!(meta_json["main_module"], "index.mjs");
         assert_eq!(meta_json["keep_bindings"], json!(["kv_namespaces", "secret_text"]));
+
+        let d1_uuid = "11111111-2222-4333-8444-555555555555";
+        let bound_meta = bundle.upload_metadata_with_d1(Some(d1_uuid)).unwrap();
+        let bound_json: Value = serde_json::from_slice(&bound_meta).unwrap();
+        assert_eq!(bound_json["bindings"][0]["type"], "d1");
+        assert_eq!(bound_json["bindings"][0]["name"], "DB");
+        assert_eq!(bound_json["bindings"][0]["id"], d1_uuid);
+
+        let (_bound_ct, bound_body) = bundle.form_with_d1_binding(Some(d1_uuid)).unwrap();
+        assert!(String::from_utf8_lossy(&bound_body).contains(d1_uuid));
 
         let (ct, body) = bundle.form().unwrap();
         assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));
