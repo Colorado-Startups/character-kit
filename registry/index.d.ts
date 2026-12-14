@@ -60,6 +60,7 @@ export const REGISTRY_VERSION: string;
 export const CHECKED_AT: string;
 export const AI_CLIENTS: readonly AiClientEntry[];
 export const PRC_EXCLUDED_TOKENS: ReadonlySet<string>;
+export const PRC_BLOCKED_DOMAINS: readonly string[];
 
 export function isAllowedAiClient(nameOrId: string): boolean;
 export function resolveClientId(idOrAlias: string): string | null;

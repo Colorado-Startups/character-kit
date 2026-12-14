@@ -13,13 +13,17 @@ export const PRC_EXCLUDED_TOKENS = new Set([
   'kimi',
   'moonshot',
   'zhipu',
+  'zhipuai',
+  'bigmodel',
   'glm',
   'minimax',
+  'minimaxi',
   'ernie',
   'doubao',
   'trae',
   'baidu',
   'alibaba',
+  'aliyun',
   'alibabacloud',
   'aliyuncs',
   'tencent',
@@ -28,6 +32,27 @@ export const PRC_EXCLUDED_TOKENS = new Set([
   'baichuan',
   'sensetime',
   'lingyiwanwu',
+]);
+
+export const PRC_BLOCKED_DOMAINS = Object.freeze([
+  'deepseek.com',
+  'moonshot.ai',
+  'moonshot.cn',
+  'zhipuai.cn',
+  'bigmodel.cn',
+  'baichuan-ai.com',
+  'minimax.chat',
+  'minimaxi.com',
+  '01.ai',
+  'aliyun.com',
+  'alibabacloud.com',
+  'aliyuncs.com',
+  'volces.com',
+  'bytedance.com',
+  'baidu.com',
+  'tencent.com',
+  'sensetime.com',
+  'lingyiwanwu.com',
 ]);
 
 const VALID_CONFIG_FORMATS = new Set(['json', 'toml', 'yaml', 'portal']);
@@ -41,19 +66,42 @@ const VALID_REMOTE_KINDS = new Set([
   'vscodeServers',
   'windsurfServerUrl',
 ]);
+const ALLOWED_DEEPLINK_VARS = new Set(['slug', 'encodedUrl', 'encodedName']);
+const FORBIDDEN_URL_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'http']);
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PACKAGE_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SCHEME_RE = /^([a-z][a-z0-9+.-]{1,31}):\/\//;
+const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)\}/g;
 const UNSAFE_CLI_CHARS = new Set(['`', '$', '\\', ';', '|', '&', '<', '>', '(', ')', '{', '}', '!', '*', '?', '"', "'", '\r', '\n', '\t', ' ']);
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function hasControlOrLoneSurrogate(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      return true;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (Number.isNaN(next) || next < 0xdc00 || next > 0xdfff) {
+        return true;
+      }
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function tokenizeWords(input) {
   const words = [];
   let current = '';
-  const lower = String(input || '').toLowerCase();
+  const lower = input.toLowerCase();
   for (let i = 0; i < lower.length; i += 1) {
     const ch = lower.charCodeAt(i);
     const isAlnum = (ch >= 48 && ch <= 57) || (ch >= 97 && ch <= 122);
@@ -76,10 +124,22 @@ function stripTrailingDots(value) {
   return value.slice(0, end);
 }
 
+function isBlockedPrcHost(hostname) {
+  const normalized = stripTrailingDots(String(hostname || '').trim().toLowerCase());
+  if (!normalized) return false;
+  if (normalized === 'cn' || normalized.endsWith('.cn')) return true;
+  if (PRC_BLOCKED_DOMAINS.some((domain) => normalized === domain || normalized.endsWith(`.${domain}`))) {
+    return true;
+  }
+  return normalized.split('.').some((label) => (
+    label.split('-').some((part) => PRC_EXCLUDED_TOKENS.has(part))
+  ));
+}
+
 function hasUnsafeCliOrControlChars(text) {
+  if (hasControlOrLoneSurrogate(text)) return true;
   for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code <= 31 || code === 127 || UNSAFE_CLI_CHARS.has(text[i])) {
+    if (UNSAFE_CLI_CHARS.has(text[i])) {
       return true;
     }
   }
@@ -102,22 +162,19 @@ function isSafeHttpsUrl(rawUrl) {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
     return false;
   }
-  const host = stripTrailingDots(parsed.hostname.toLowerCase());
-  if (!host || host === 'cn' || host.endsWith('.cn')) {
-    return false;
-  }
-  return !host.split('.').some((label) => PRC_EXCLUDED_TOKENS.has(label));
+  return Boolean(parsed.hostname) && !isBlockedPrcHost(parsed.hostname);
 }
 
 export function isAllowedAiClient(nameOrId) {
-  const raw = String(nameOrId || '').trim();
-  if (!raw) return false;
+  if (typeof nameOrId !== 'string') return false;
+  const raw = nameOrId.trim();
+  if (!raw || hasControlOrLoneSurrogate(raw)) return false;
   const words = tokenizeWords(raw);
   if (words.length === 0) return false;
   if (words.some((w) => PRC_EXCLUDED_TOKENS.has(w))) return false;
-  const lower = stripTrailingDots(raw.toLowerCase());
-  if (lower.endsWith('.cn') || lower.includes('.cn/')) return false;
-  return true;
+  const lower = raw.toLowerCase();
+  const tokens = lower.split(/[\s/?#:@()[\],;'"<>]+/);
+  return !tokens.some((token) => token && isBlockedPrcHost(token));
 }
 
 function buildLookup(clients) {
@@ -184,12 +241,102 @@ function escapeYamlDoubleQuoted(value) {
 }
 
 function fillTemplate(template, vars) {
-  if (!template) return null;
-  let out = String(template);
-  for (const [k, v] of Object.entries(vars)) {
-    out = out.replaceAll(`{${k}}`, String(v));
+  if (template === null || template === undefined) return null;
+  return String(template).replace(PLACEHOLDER_RE, (match, key) => (
+    Object.hasOwn(vars, key) ? String(vars[key]) : match
+  ));
+}
+
+function assertSafeNullableText(value, label) {
+  if (value === null) return;
+  if (typeof value !== 'string' || !value.trim() || hasControlOrLoneSurrogate(value)) {
+    throw new TypeError(`${label} must be null or a non-empty string without control characters`);
   }
-  return out;
+}
+
+function assertSafeDeeplinkTemplate(template, label) {
+  if (template === null) return;
+  if (typeof template !== 'string' || !template.trim() || hasControlOrLoneSurrogate(template)) {
+    throw new TypeError(`${label} must be null or a safe deeplink URI template`);
+  }
+  for (let i = 0; i < template.length; i += 1) {
+    if (template.charCodeAt(i) <= 32) {
+      throw new TypeError(`${label} cannot contain whitespace`);
+    }
+  }
+  const lower = template.toLowerCase();
+  const schemeMatch = SCHEME_RE.exec(lower);
+  if (!schemeMatch) {
+    throw new TypeError(`${label} must include an explicit URI scheme (e.g. goose://)`);
+  }
+  const scheme = schemeMatch[1];
+  if (FORBIDDEN_URL_SCHEMES.has(scheme)) {
+    throw new TypeError(`${label} uses forbidden scheme: ${scheme}`);
+  }
+  if (scheme === 'https') {
+    const sampleUrl = template.replace(PLACEHOLDER_RE, 'demo');
+    if (!isSafeHttpsUrl(sampleUrl)) {
+      throw new TypeError(`${label} https:// target must be a safe non-PRC host`);
+    }
+  }
+  for (const match of template.matchAll(PLACEHOLDER_RE)) {
+    if (!ALLOWED_DEEPLINK_VARS.has(match[1])) {
+      throw new TypeError(`${label} contains unsafe deeplink placeholder: {${match[1]}}`);
+    }
+  }
+}
+
+function validateClientEntry(client) {
+  if (!isPlainObject(client) || typeof client.id !== 'string' || !SLUG_RE.test(client.id)) {
+    throw new TypeError(`Invalid client id: ${client?.id}`);
+  }
+  if (typeof client.name !== 'string' || !client.name.trim() || hasControlOrLoneSurrogate(client.name)) {
+    throw new TypeError(`Client ${client.id} name must be a non-empty string without control characters`);
+  }
+  if (!isAllowedAiClient(client.id) || !isAllowedAiClient(client.name)) {
+    throw new TypeError(`Client violates PRC guardrail: ${client.id}`);
+  }
+  if (!DATE_RE.test(String(client.checkedAt || ''))) {
+    throw new TypeError(`Client ${client.id} checkedAt must use YYYY-MM-DD`);
+  }
+  if (!isSafeHttpsUrl(client.docUrl)) {
+    throw new TypeError(`Client ${client.id} docUrl must be a safe https:// URL`);
+  }
+  if (typeof client.configPath !== 'string' || !client.configPath.trim() || hasControlOrLoneSurrogate(client.configPath)) {
+    throw new TypeError(`Client ${client.id} configPath must be a non-empty string without control characters`);
+  }
+  if (!VALID_CONFIG_FORMATS.has(client.configFormat)) {
+    throw new TypeError(`Client ${client.id} has invalid configFormat: ${client.configFormat}`);
+  }
+  if (!VALID_REMOTE_KINDS.has(client.remoteConfigKind)) {
+    throw new TypeError(`Client ${client.id} has invalid remoteConfigKind: ${client.remoteConfigKind}`);
+  }
+  if (!Array.isArray(client.transports) || client.transports.length === 0 || !client.transports.every((t) => VALID_TRANSPORTS.has(t))) {
+    throw new TypeError(`Client ${client.id} has invalid transports`);
+  }
+  if (typeof client.storeSafe !== 'boolean') {
+    throw new TypeError(`Client ${client.id} storeSafe must be boolean`);
+  }
+  if (!Array.isArray(client.aliases)) {
+    throw new TypeError(`Client ${client.id} aliases must be an array`);
+  }
+  for (const alias of client.aliases) {
+    if (typeof alias !== 'string' || !SLUG_RE.test(alias) || !isAllowedAiClient(alias)) {
+      throw new TypeError(`Client ${client.id} has invalid alias: ${alias}`);
+    }
+  }
+  assertSafeNullableText(client.remoteCliTemplate, `Client ${client.id} remoteCliTemplate`);
+  assertSafeNullableText(client.stdioCliTemplate, `Client ${client.id} stdioCliTemplate`);
+  assertSafeDeeplinkTemplate(client.deeplinkTemplate, `Client ${client.id} deeplinkTemplate`);
+  if (!Array.isArray(client.stepsTemplate)) {
+    throw new TypeError(`Client ${client.id} stepsTemplate must be an array`);
+  }
+  for (let i = 0; i < client.stepsTemplate.length; i += 1) {
+    const step = client.stepsTemplate[i];
+    if (typeof step !== 'string' || !step.trim() || hasControlOrLoneSurrogate(step)) {
+      throw new TypeError(`Client ${client.id} stepsTemplate[${i}] must be a non-empty string without control characters`);
+    }
+  }
 }
 
 function renderRemoteConfig(client, { slug, name, url }) {
@@ -256,6 +403,7 @@ export function renderClientRecipe(clientOrId, appConfig) {
   if (!client || !isPlainObject(client)) {
     throw new TypeError(`Unknown AI client: ${String(clientOrId)}`);
   }
+  validateClientEntry(client);
   if (!isPlainObject(appConfig)) {
     throw new TypeError('appConfig must be an object');
   }
@@ -263,9 +411,12 @@ export function renderClientRecipe(clientOrId, appConfig) {
   if (!SLUG_RE.test(slug)) {
     throw new TypeError(`Invalid appConfig.slug: ${appConfig.slug}`);
   }
-  const name = String(appConfig.name || '').trim();
-  if (!name) {
+  if (typeof appConfig.name !== 'string') {
     throw new TypeError('appConfig.name must be a non-empty string');
+  }
+  const name = appConfig.name.trim();
+  if (!name || hasControlOrLoneSurrogate(name)) {
+    throw new TypeError('appConfig.name must be a non-empty string without control characters or unpaired surrogates');
   }
   const url = String(appConfig.mcpUrl || '').trim();
   if (!isSafeHttpsUrl(url)) {
@@ -289,6 +440,8 @@ export function renderClientRecipe(clientOrId, appConfig) {
     encodedName: encodeURIComponent(name),
   };
 
+  const supportsStdio = client.transports.includes('stdio');
+
   return {
     id: client.id,
     name: client.name,
@@ -298,10 +451,10 @@ export function renderClientRecipe(clientOrId, appConfig) {
     checkedAt: client.checkedAt,
     deeplink: fillTemplate(client.deeplinkTemplate, vars),
     remoteCli: fillTemplate(client.remoteCliTemplate, vars),
-    stdioCli: pkg ? fillTemplate(client.stdioCliTemplate, vars) : null,
+    stdioCli: supportsStdio && pkg ? fillTemplate(client.stdioCliTemplate, vars) : null,
     remoteConfig: renderRemoteConfig(client, { slug, name, url }),
-    stdioConfig: renderStdioConfig(client, { slug, name, pkg }),
-    steps: (client.stepsTemplate || []).map((step) => fillTemplate(step, vars)),
+    stdioConfig: supportsStdio ? renderStdioConfig(client, { slug, name, pkg }) : null,
+    steps: client.stepsTemplate.map((step) => fillTemplate(step, vars)),
   };
 }
 
@@ -322,42 +475,13 @@ export function validateRegistry(registry = registryData) {
   const aliases = new Set();
 
   for (const client of registry.clients) {
-    if (!isPlainObject(client) || typeof client.id !== 'string' || !SLUG_RE.test(client.id)) {
-      throw new TypeError(`Invalid client id: ${client?.id}`);
-    }
+    validateClientEntry(client);
     if (ids.has(client.id) || aliases.has(client.id)) {
       throw new TypeError(`Duplicate client id or alias collision: ${client.id}`);
     }
     ids.add(client.id);
     aliases.add(client.id);
-    if (!isAllowedAiClient(client.id) || !isAllowedAiClient(client.name)) {
-      throw new TypeError(`Client violates PRC guardrail: ${client.id}`);
-    }
-    if (!DATE_RE.test(String(client.checkedAt || ''))) {
-      throw new TypeError(`Client ${client.id} checkedAt must use YYYY-MM-DD`);
-    }
-    if (!isSafeHttpsUrl(client.docUrl)) {
-      throw new TypeError(`Client ${client.id} docUrl must be a safe https:// URL`);
-    }
-    if (!VALID_CONFIG_FORMATS.has(client.configFormat)) {
-      throw new TypeError(`Client ${client.id} has invalid configFormat: ${client.configFormat}`);
-    }
-    if (!VALID_REMOTE_KINDS.has(client.remoteConfigKind)) {
-      throw new TypeError(`Client ${client.id} has invalid remoteConfigKind: ${client.remoteConfigKind}`);
-    }
-    if (!Array.isArray(client.transports) || client.transports.length === 0 || !client.transports.every((t) => VALID_TRANSPORTS.has(t))) {
-      throw new TypeError(`Client ${client.id} has invalid transports`);
-    }
-    if (typeof client.storeSafe !== 'boolean') {
-      throw new TypeError(`Client ${client.id} storeSafe must be boolean`);
-    }
-    if (!Array.isArray(client.aliases)) {
-      throw new TypeError(`Client ${client.id} aliases must be an array`);
-    }
     for (const alias of client.aliases) {
-      if (typeof alias !== 'string' || !SLUG_RE.test(alias) || !isAllowedAiClient(alias)) {
-        throw new TypeError(`Client ${client.id} has invalid alias: ${alias}`);
-      }
       if (ids.has(alias) || aliases.has(alias)) {
         throw new TypeError(`Duplicate alias in registry: ${alias}`);
       }
