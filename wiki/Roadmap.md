@@ -7,8 +7,8 @@ flowchart LR
   P0["#0 Phase 0: Foundations (Done)"] --> P1["#1 Phase 1a: Rust Core (Done)"]
   P1 --> P1B["#3 Phase 1b: Tauri Plugin (Done)"]
   P1B --> P1C["#4 Phase 1c: Store CI & Canary (Done)"]
-  P1C --> P2["#6 Phase 2: Setup UI (Guildalf Canary)"]
-  P0 --> P3["#5 Phase 3 Parallel: Worker /mcp & OpenAI ZIP (Next)"]
+  P1C --> P2["#6 Phase 2: Setup UI (Next)"]
+  P0 --> P3["#5 Phase 3 Parallel: Worker /mcp & Pack (Done)"]
   P3 --> SS["Seven-Sites Seam (website)"]
   P1C --> P4["#7 Phase 4: 7-App Rollout"]
   P2 --> P4
@@ -25,8 +25,8 @@ flowchart LR
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` live and synced with `wiki/` |
 | `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & `sample-app` green on 3 OSes) |
 | `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | ✅ PRs `#23`, `#24`, `#25` merged, `v0.1.0-alpha.1` live, Linken canary merged |
-| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | 🔄 `/mcp` SDK handler, `--openai-zip`, `annotations.title`, MCP conformance CI, `<= 10 ms` CPU |
-| `#6` | **2. Setup UI** | `Guildalf App` | `@colorado-startups/character-kit`, `registry/ai-clients.json`, npm OIDC + auto-merge (`Q5`) |
+| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | ✅ `/mcp` + SEP-2127 server cards, `packages/pack/` (`--openai-zip`, M365, MCPB, `annotations.title`), `registry/ai-clients.json`, `conformance/` MCP suite `<= 10 ms` CPU |
+| `#6` | **2. Setup UI** | `Guildalf App` | 🔄 `packages/app/`, `packages/connect/`, npm OIDC + auto-merge (`Q5`), Guildalf canary |
 | `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
 | `#8` | **5. One Shell & Pins** | All 18 product repos + hubs | `9/9` free Linux OSS builds (`Q3`), thin store wrappers, unified `product.lock`, `1` CI pin |
 

@@ -124,3 +124,43 @@ export function createAuthGate(config?: AuthGateConfig): {
   unauthorizedHeaders: (origin: string, mcpPath?: string) => Record<string, string>;
 };
 export function createMcpWorkerHandler(config: McpWorkerHandlerConfig): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>;
+
+export interface ServerCardInput {
+  name: string;
+  title: string;
+  description: string;
+  version: string;
+  remoteUrl: string;
+}
+
+export interface ServerCardDocument {
+  readonly $schema: string;
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly version: string;
+  readonly remotes: ReadonlyArray<{ readonly type: 'streamable-http'; readonly url: string }>;
+}
+
+export interface ServerCardHandlerOptions {
+  basePath?: string;
+  defaultTarget?: string;
+  cacheControl?: string;
+  checkRateLimit?: (
+    request: Request,
+    info: { target: string; path: string; runtimeCtx: Record<string, unknown> },
+  ) => Promise<boolean> | boolean;
+}
+
+export const SERVER_CARD_SCHEMA: string;
+export const SERVER_CARD_MEDIA_TYPE: string;
+export const SERVER_CARD_CACHE_CONTROL: string;
+export const SERVER_CARD_CORS_HEADERS: ReadonlyArray<readonly [string, string]>;
+
+export function makeServerCardEtag(body: string | Record<string, unknown>): string;
+export function etagMatches(ifNoneMatch: string | null, etag: string): boolean;
+export function buildServerCard(input: ServerCardInput): ServerCardDocument;
+export function createServerCardHandler(
+  cardsByTarget: Record<string, ServerCardInput | ServerCardDocument>,
+  opts?: ServerCardHandlerOptions,
+): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;

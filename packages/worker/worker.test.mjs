@@ -4,14 +4,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applySecurityHeaders,
+  buildServerCard,
   checkOriginAndCsrf,
   createMcpWorkerHandler,
   createRateLimiter,
+  createServerCardHandler,
   DEFAULT_CSP,
   escapeHtml,
+  etagMatches,
   formatSessionCookie,
+  makeServerCardEtag,
   parseCookies,
   readBoundedBody,
+  SERVER_CARD_MEDIA_TYPE,
+  SERVER_CARD_SCHEMA,
   signHmacSha256,
   SUPPORTED_PROTOCOL_VERSIONS,
   timingSafeEqual,
@@ -626,4 +632,100 @@ test('warm MCP Worker calls execute well under the 10 ms Workers CPU/wall budget
   assert.ok(meanCpu < 5, `expected mean CPU < 5 ms, got ${meanCpu.toFixed(3)} ms`);
   assert.ok(p95Cpu < 10, `expected p95 CPU < 10 ms, got ${p95Cpu.toFixed(3)} ms`);
   assert.ok(meanWall < 10, `expected mean wall < 10 ms, got ${meanWall.toFixed(3)} ms`);
+});
+
+test('buildServerCard and createServerCardHandler serve SEP-2127 cards with ETags, CORS, 304, 405, and 429', async () => {
+  assert.throws(() => buildServerCard({
+    name: 'bad-format',
+    title: 'Demo',
+    description: 'Demo server',
+    version: '1.0.0',
+    remoteUrl: 'https://demo.example.com/mcp',
+  }), TypeError);
+  assert.throws(() => buildServerCard({
+    name: 'io.github.Colorado-Startups/demo',
+    title: 'Demo',
+    description: 'Demo server',
+    version: '1.0.0',
+    remoteUrl: 'http://insecure.example.com/mcp',
+  }), TypeError);
+  assert.throws(() => buildServerCard({
+    name: 'io.github.Colorado-Startups/demo',
+    title: 'Demo',
+    description: 'Demo server',
+    version: '1.0.0',
+    remoteUrl: 'https://chat.deepseek.com/mcp',
+  }), TypeError);
+
+  let eventusCalls = 0;
+  const cardHandler = createServerCardHandler(
+    {
+      default: {
+        name: 'io.github.Colorado-Startups/demo',
+        title: 'Demo Character',
+        description: 'Demo MCP character server.',
+        version: '1.0.0',
+        remoteUrl: `${BASE}/mcp`,
+      },
+      eventus: {
+        name: 'io.github.Colorado-Startups/eventus',
+        title: 'Eventus',
+        description: 'Eventus MCP keeper.',
+        version: '1.0.0',
+        remoteUrl: `${BASE}/mcp/eventus`,
+      },
+    },
+    {
+      checkRateLimit: async (_req, info) => {
+        if (info.target === 'eventus') {
+          eventusCalls += 1;
+          return eventusCalls > 1;
+        }
+        return false;
+      },
+    },
+  );
+
+  const preflight = await cardHandler(new Request(`${BASE}/mcp/server-card`, { method: 'OPTIONS' }));
+  assert.equal(preflight?.status, 204);
+  assert.equal(preflight?.headers.get('access-control-allow-origin'), '*');
+  assert.equal(preflight?.headers.get('x-content-type-options'), 'nosniff');
+
+  const getRes = await cardHandler(new Request(`${BASE}/mcp/server-card`));
+  assert.equal(getRes?.status, 200);
+  assert.equal(getRes?.headers.get('content-type'), SERVER_CARD_MEDIA_TYPE);
+  const etag = getRes?.headers.get('etag');
+  assert.ok(etag && etag.startsWith('"sc-'));
+  const cardJson = await getRes?.json();
+  assert.equal(cardJson.$schema, SERVER_CARD_SCHEMA);
+  assert.equal(cardJson.remotes[0].url, `${BASE}/mcp`);
+  assert.equal(makeServerCardEtag(`${JSON.stringify(cardJson, null, 2)}\n`), etag);
+  assert.equal(etagMatches(`W/${etag}`, etag), true);
+  assert.equal(etagMatches('*', etag), true);
+
+  const notMod = await cardHandler(new Request(`${BASE}/mcp/server-card`, { headers: { 'if-none-match': etag } }));
+  assert.equal(notMod?.status, 304);
+  assert.equal(notMod?.headers.get('etag'), etag);
+
+  const headRes = await cardHandler(new Request(`${BASE}/mcp/eventus/server-card`, { method: 'HEAD' }));
+  assert.equal(headRes?.status, 200);
+  assert.equal(await headRes?.text(), '');
+
+  const rateLimited = await cardHandler(new Request(`${BASE}/mcp/eventus/server-card`));
+  assert.equal(rateLimited?.status, 429);
+  assert.equal(rateLimited?.headers.get('retry-after'), '60');
+
+  const methodDenied = await cardHandler(new Request(`${BASE}/mcp/server-card`, { method: 'POST' }));
+  assert.equal(methodDenied?.status, 405);
+  assert.equal(methodDenied?.headers.get('allow'), 'GET, HEAD, OPTIONS');
+
+  const missingCard = await cardHandler(new Request(`${BASE}/mcp/unknown/server-card`));
+  assert.equal(missingCard?.status, 404);
+
+  const nestedInvalid = await cardHandler(new Request(`${BASE}/mcp/a/b/server-card`));
+  assert.equal(nestedInvalid?.status, 404);
+
+  const unrelatedRoute = await cardHandler(new Request(`${BASE}/mcp/other`));
+  assert.equal(unrelatedRoute, null);
+  assert.equal(etagMatches(etag, ''), false);
 });

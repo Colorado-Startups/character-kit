@@ -17,9 +17,14 @@
       "types": "./registry/index.d.ts",
       "default": "./registry/index.mjs"
     },
-    "./registry/ai-clients.json": "./registry/ai-clients.json"
+    "./registry/ai-clients.json": "./registry/ai-clients.json",
+    "./conformance": {
+      "types": "./conformance/index.d.ts",
+      "default": "./conformance/mcp.mjs"
+    }
   },
   "files": [
+    "conformance/",
     "packages/",
     "registry/",
     "store/",
