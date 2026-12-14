@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Schema-versioned persistence helper over IPC state_load / state_save.
 
-const FORBIDDEN_KEYS = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
+export const PROTOTYPE_FORBIDDEN_KEYS = Object.freeze(['__proto__', 'constructor', 'prototype']);
+export const SENSITIVE_FIELD_KEYS = Object.freeze([
   'token',
   'access_token',
   'accessToken',
@@ -22,6 +20,13 @@ const FORBIDDEN_KEYS = new Set([
   'deviceCode',
 ]);
 
+const FORBIDDEN_KEY_SET = new Set([...PROTOTYPE_FORBIDDEN_KEYS, ...SENSITIVE_FIELD_KEYS]);
+const SENSITIVE_KEY_SET = new Set(SENSITIVE_FIELD_KEYS);
+
+export function isSensitiveFieldKey(key) {
+  return SENSITIVE_KEY_SET.has(key);
+}
+
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -35,7 +40,7 @@ export function sanitizePlainData(value) {
   }
   const clean = {};
   for (const [k, v] of Object.entries(value)) {
-    if (!FORBIDDEN_KEYS.has(k)) {
+    if (!FORBIDDEN_KEY_SET.has(k)) {
       clean[k] = sanitizePlainData(v);
     }
   }

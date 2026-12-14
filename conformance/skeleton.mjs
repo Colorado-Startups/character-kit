@@ -15,35 +15,23 @@ import {
   sanitizePlainData,
   verifyApprovalEnvelope,
 } from '../packages/app/index.mjs';
-import { PRC_EXCLUDED_TOKENS } from '../registry/index.mjs';
+import { isSensitiveFieldKey } from '../packages/app/persist.mjs';
+import { isAllowedAiClient } from '../registry/index.mjs';
 
-const SENSITIVE_IPC_KEYS = new Set([
-  'device_code',
-  'deviceCode',
-  'access_token',
-  'accessToken',
-  'refresh_token',
-  'refreshToken',
-  'client_secret',
-  'clientSecret',
-  'cf_api_token',
-  'cfApiToken',
-]);
-
-function hasForbiddenKey(value, seen = new Set()) {
+function findSensitiveKey(value, seen = new Set()) {
   if (!value || typeof value !== 'object') return null;
   if (seen.has(value)) return null;
   seen.add(value);
   if (Array.isArray(value)) {
     for (const item of value) {
-      const hit = hasForbiddenKey(item, seen);
+      const hit = findSensitiveKey(item, seen);
       if (hit) return hit;
     }
     return null;
   }
   for (const [k, v] of Object.entries(value)) {
-    if (SENSITIVE_IPC_KEYS.has(k)) return k;
-    const hit = hasForbiddenKey(v, seen);
+    if (isSensitiveFieldKey(k)) return k;
+    const hit = findSensitiveKey(v, seen);
     if (hit) return hit;
   }
   return null;
@@ -145,32 +133,38 @@ export async function runSkeletonConformance(spec = {}) {
     githubWebhookConfigured: true,
     nested: { apiToken: 'strip', access_token: 'strip', label: 'ok' },
   });
-  const leaked = hasForbiddenKey(sanitized);
+  const leaked = findSensitiveKey(sanitized);
   assert.equal(leaked, null, `sanitizePlainData leaked forbidden key: ${leaked}`);
   assert.equal(sanitized.githubWebhookConfigured, true);
   assert.equal(sanitized.token, undefined);
   assert.equal(sanitized.nested.apiToken, undefined);
   checks.push('origin-isolation-and-scrub');
 
-  // 6. Optional client list & sample IPC surface checks.
+  // 6. Optional client list & sample IPC surface checks (aligned with registry policy).
   if (Array.isArray(spec.clients)) {
     assert.ok(spec.clients.length > 0, 'clients list must be non-empty when supplied');
     for (const rawId of spec.clients) {
-      const id = String(rawId).trim().toLowerCase();
-      assert.equal(PRC_EXCLUDED_TOKENS.has(id), false, `PRC excluded client "${rawId}" must not be offered`);
+      assert.equal(isAllowedAiClient(String(rawId)), true, `PRC or invalid client "${rawId}" must not be offered`);
     }
     checks.push('clients-non-prc');
   }
 
   if (spec.sampleDevicePrompt !== undefined) {
-    const forbidden = hasForbiddenKey(spec.sampleDevicePrompt);
+    const forbidden = findSensitiveKey(spec.sampleDevicePrompt);
     assert.equal(forbidden, null, `Device prompt exposed forbidden native-only field "${forbidden}" over IPC`);
     checks.push('device-prompt-no-secret');
   }
 
   if (typeof spec.checkState === 'function') {
-    const adapterState = await spec.checkState(complete);
-    assert.equal(hasForbiddenKey(adapterState), null, 'Adapter state exposed sensitive key');
+    const rawAdapted = await spec.checkState(complete);
+    const secretHit = findSensitiveKey(rawAdapted);
+    assert.equal(secretHit, null, `Adapter state exposed sensitive field "${secretHit}"`);
+    const adaptedWizard = createWizardState(rawAdapted);
+    for (const step of WIZARD_STEPS) {
+      assert.equal(isStepComplete(adaptedWizard, step), true, `Adapted state lost completion for step "${step}"`);
+      assert.equal(canAccessWizardStep(adaptedWizard, step), true, `Adapted state blocked access to step "${step}"`);
+    }
+    assert.equal(evaluateWizardProgress(adaptedWizard).complete, true, 'Adapted state failed full wizard completion');
     checks.push('adapter-state');
   }
 

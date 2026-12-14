@@ -33,15 +33,15 @@ test('runSkeletonConformance passes canonical 5-step spec and checks', async () 
   ]);
 });
 
-test('runSkeletonConformance rejects PRC clients, wrong step order, and exposed device_code', async () => {
+test('runSkeletonConformance rejects PRC/compound clients, wrong step order, sensitive keys, and broken adapters', async () => {
   await assert.rejects(
     runSkeletonConformance({ steps: ['github', 'connect-ai', 'cloudflare', 'pairing', 'play'] }),
     /Wizard steps must match/,
   );
 
   await assert.rejects(
-    runSkeletonConformance({ clients: ['claude', 'deepseek'] }),
-    /PRC excluded client/,
+    runSkeletonConformance({ clients: ['claude', 'deepseek-chat'] }),
+    /PRC or invalid client/,
   );
 
   await assert.rejects(
@@ -49,5 +49,19 @@ test('runSkeletonConformance rejects PRC clients, wrong step order, and exposed 
       sampleDevicePrompt: { userCode: 'ABCD-1234', device_code: 'secret_dev_code' },
     }),
     /forbidden native-only field/,
+  );
+
+  await assert.rejects(
+    runSkeletonConformance({
+      sampleDevicePrompt: { userCode: 'ABCD-1234', nested: { apiToken: 'tok_leak' } },
+    }),
+    /forbidden native-only field/,
+  );
+
+  await assert.rejects(
+    runSkeletonConformance({
+      checkState: (state) => ({ ...state, github: { repoFullName: state.github.repoFullName, seededAt: '' } }),
+    }),
+    /Adapted state lost completion for step "github"/,
   );
 });
