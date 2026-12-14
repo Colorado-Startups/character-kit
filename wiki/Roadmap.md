@@ -13,7 +13,7 @@ flowchart LR
   P1C --> P4["#7 Phase 4: 9 Store Apps (Done)"]
   P2 --> P4
   P3 --> P4
-  P4 --> P5["#8 Phase 5: 9 Linux OSS Shells (Done)"]
+  P4 --> P5["#8 Phase 5: 9 Linux Shells & Pins (Done)"]
 ```
 
 ## Ordered Execution Queue
@@ -28,7 +28,7 @@ flowchart LR
 | `#5` | **3. Worker Base (Parallel)** | `/mcp`, Pack, Registry & Conformance | ✅ PRs `#27`-`#30` merged: SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; npm OIDC Trusted Publishing queued in Owner's Queue (`Q5`) |
 | `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` `v1.1.1` | ✅ `9/9` Store apps migrated (`7` at `36b71dfc`, `2` at `v1.1.1`). All `9/9` enforce per-command ACLs, `0/9` web Worker overrides, `0/9` classic scopes, and `5` crons total |
-| `#8` | **5. 9 Linux OSS Shells** | `legallas`, `assistwen`, `linken` + pins | 🔄 `legallas#235`, `assistwen#59`, `linken#282` merged (`9/9` Linux engines, `12/18` repos on kit Rust crates, `16/18` on `ci-standard.yml`); `product.lock` & `6` JS engines follow `Q5` |
+| `#8` | **5. 9 Linux OSS Shells & Pins** | `legallas`, `assistwen`, `linken` + pins | ✅ `9/9` Linux engines (`legallas#235`, `assistwen#59`, `linken#282`). `PR #39` `pin/` schema + `11/11` `product.lock` consumers pass. `0/9` bare OAuth metadata; `36` CI callers unified at Bastion `0719662` (`16/18` on `ci-standard.yml`). `6` JS engines & npm OIDC follow `Q5` |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 

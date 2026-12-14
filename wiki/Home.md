@@ -39,7 +39,7 @@ flowchart TB
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` and `v1.1.1` merged; npm OIDC setup pending (`Q5`) |
 | `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | All `9` Store apps migrated (`Linken`, `Calendriel`, `Assistwen`, `Guildalf`, `Resourzeus`, `Webseidon`, `Leaderbeard`, `Perkules`, `Legallas`); `1` store repo defers `ci-standard.yml` |
-| `#8` | Phase 5: `9/9` Free Linux OSS Shells & `product.lock` Schema | 🔄 Linux Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux engines); `16/18` call `ci-standard.yml` (`legallas` + store repo deferred); `product.lock` & `6` JS engines follow `Q5` |
+| `#8` | Phase 5: `9/9` Free Linux OSS Shells, Pin Schema & Family Alignment | ✅ Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), and [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux OSS engines). [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) extended `pin/`, and `11/11` canonical `product.lock` consumers pass `pin/check.mjs`. `0/9` engines publish bare OAuth protected-resource metadata ([`guildalf#43`](https://github.com/Colorado-Startups/guildalf/pull/43), [`leaderbeard#27`](https://github.com/Colorado-Startups/leaderbeard/pull/27), [`perkules#22`](https://github.com/Colorado-Startups/perkules/pull/22)). `1` shared Bastion CI pin covers `36` workflow callers at `0719662`. `Q5` npm OIDC package publishing and `6` JS engines follow `Q5`. |
 
 ## Wiki Map
 
@@ -61,9 +61,13 @@ Read across `41` clones at `origin/main` on 2026-12-14 after Phases 1 to 5 rollo
 | Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0` |
 | Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` |
 | Native command definitions and distinct names | `111, 67` | `114, 62` | one shared set |
+| Non-blank native Rust lines in store apps | not measured | `11071` | lower |
 | Store apps with own sign-in listener | `8 of 9` | `7 of 9` | `0` |
 | Source files with own AI-client list | `51` in `15` repos | `51` in `15` repos | `1` source (via `Q5` npm OIDC) |
+| Distinct MCP protocol version sets across engines | not measured | `7` | `1` |
+| Engines publishing bare sign-in metadata | `3 of 9` | `0 of 9` | `0` |
 | Product repos calling shared CI standard | not measured | `16 of 18` | `18 of 18` |
+| Shared CI pins across every repo | `2` (`feedd40` / `0719662`) | `36 at 0719662` (`1 pin`) | `1 pin` |
 | Cron triggers declared across engines | not measured | `5` | `5` or fewer |
 | Product repos on `character-kit` | `0 of 18` | `12 of 18` | `18 of 18` |
 
@@ -73,5 +77,6 @@ Read across `41` clones at `origin/main` on 2026-12-14 after Phases 1 to 5 rollo
 - **Phase 1a Complete**: [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13), [PR #16](https://github.com/Colorado-Startups/character-kit/pull/16), [PR #17](https://github.com/Colorado-Startups/character-kit/pull/17), [PR #18](https://github.com/Colorado-Startups/character-kit/pull/18)
 - **Phase 1b Complete**: [PR #20](https://github.com/Colorado-Startups/character-kit/pull/20) (`tauri-plugin-character-kit`), [PR #21](https://github.com/Colorado-Startups/character-kit/pull/21) (`sample-app` 3-OS CI)
 - **Phase 1c Complete**: [PR #23](https://github.com/Colorado-Startups/character-kit/pull/23) (`store-build`, `linux-build`, `release`), [PR #24](https://github.com/Colorado-Startups/character-kit/pull/24) (`store/templates`, `policy-check.mjs`), [PR #25](https://github.com/Colorado-Startups/character-kit/pull/25) (`bump-plan.mjs`, `bump.yml`), Linken canary merged
+- **Phase 5 Complete**: [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) (`pin/` schema)
 - **Bugs, Fixes & Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
 - **Repository Standard**: [README.md](https://github.com/Colorado-Startups/character-kit/blob/main/README.md)
