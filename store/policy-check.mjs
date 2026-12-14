@@ -1,0 +1,292 @@
+#!/usr/bin/env node
+/**
+ * Shared App Store and Microsoft Store policy validator for Tauri 2 desktop shells.
+ * Validates tauri.conf.json, Apple Entitlements.plist & Info.plist, Windows AppxManifest.xml,
+ * binary/manifest alignment, icon headers, and main vs. approve-* capability isolation.
+ */
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const SAFE_APPROVE_PERMS = new Set([
+  'core:event:allow-listen',
+  'core:event:allow-unlisten',
+  'character-kit:approve',
+  'allow-approve-ready',
+  'allow-approve-answer',
+]);
+const STORE_REQUIRED_PLACEHOLDERS = [
+  '{{IDENTITY_NAME}}',
+  '{{VERSION}}',
+  '{{PUBLISHER}}',
+  '{{PUBLISHER_DISPLAY_NAME}}',
+];
+
+function checkPngHeader(buf, label, errors) {
+  if (buf.length < 33) {
+    errors.push(`${label}: PNG shorter than 33-byte IHDR minimum`);
+    return;
+  }
+  if (!buf.subarray(0, 8).equals(PNG_MAGIC)) {
+    errors.push(`${label}: invalid PNG signature`);
+    return;
+  }
+  if (buf.subarray(12, 16).toString('ascii') !== 'IHDR') {
+    errors.push(`${label}: missing IHDR header chunk`);
+    return;
+  }
+  const colorType = buf[25];
+  if (colorType !== 6) {
+    errors.push(`${label}: PNG colorType must be 6 (RGBA), got ${colorType}`);
+  }
+}
+
+function checkIcoHeader(buf, label, errors) {
+  if (buf.length < 22 || buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) {
+    errors.push(`${label}: invalid ICO header`);
+    return;
+  }
+  const count = buf.readUInt16LE(4);
+  if (count === 0 || buf.length < 6 + count * 16) {
+    errors.push(`${label}: truncated ICO directory`);
+    return;
+  }
+  for (let i = 0; i < count; i += 1) {
+    const off = 6 + i * 16;
+    const size = buf.readUInt32LE(off + 8);
+    const imgOff = buf.readUInt32LE(off + 12);
+    if (size === 0 || imgOff + size > buf.length) {
+      errors.push(`${label}: ICO entry ${i} out of bounds`);
+    }
+  }
+}
+
+function validateStoreVersion(version, errors) {
+  const parts = String(version ?? '').split('.');
+  if (
+    parts.length !== 3 ||
+    parts.some((p) => !/^\d+$/.test(p) || Number(p) > 65535) ||
+    Number(parts[0]) < 1
+  ) {
+    errors.push(`tauri.conf.json version "${version}" fails MSIX requirement (x.y.z with x >= 1, parts <= 65535)`);
+  }
+}
+
+function validateCsp(csp, errors) {
+  const raw = String(csp ?? '');
+  if (!/default-src\s+'self'/.test(raw)) {
+    errors.push('tauri.conf.json app.security.csp must restrict default-src to self');
+  }
+  if (!/base-uri\s+'none'/.test(raw)) {
+    errors.push("tauri.conf.json app.security.csp must include base-uri 'none'");
+  }
+  if (!/form-action\s+'none'/.test(raw)) {
+    errors.push("tauri.conf.json app.security.csp must include form-action 'none'");
+  }
+}
+
+function validateCapabilities(srcTauriDir, errors) {
+  const capDir = join(srcTauriDir, 'capabilities');
+  if (!existsSync(capDir)) {
+    errors.push('Missing src-tauri/capabilities directory');
+    return;
+  }
+  const files = readdirSync(capDir).filter((name) => name.endsWith('.json'));
+  if (files.length === 0) {
+    errors.push('src-tauri/capabilities contains no .json capability files');
+    return;
+  }
+  for (const name of files) {
+    const cap = JSON.parse(readFileSync(join(capDir, name), 'utf8'));
+    const windows = Array.isArray(cap.windows) ? cap.windows : [];
+    const perms = Array.isArray(cap.permissions)
+      ? cap.permissions.map((p) => (typeof p === 'string' ? p : p?.identifier))
+      : [];
+    const isApproveCap = cap.identifier === 'approve' || windows.some((w) => String(w).startsWith('approve'));
+    if (isApproveCap) {
+      if (windows.some((w) => w === 'main' || w === '*')) {
+        errors.push(`capabilities/${name}: approval capability must target only approve-* windows`);
+      }
+      for (const perm of perms) {
+        if (!SAFE_APPROVE_PERMS.has(perm)) {
+          errors.push(`capabilities/${name}: forbidden permission "${perm}" in approval window`);
+        }
+      }
+    } else if (
+      perms.some((p) => p === 'character-kit:approve' || p === 'allow-approve-ready' || p === 'allow-approve-answer')
+    ) {
+      errors.push(`capabilities/${name}: main/other windows must never receive approval-only commands`);
+    }
+  }
+}
+
+/**
+ * Validates one Tauri 2 app folder (`src-tauri/`) against Store packaging and isolation rules.
+ * @param {string} appDir
+ * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean }} [opts]
+ * @returns {{ ok: boolean, errors: string[] }}
+ */
+export function validateStoreApp(appDir, opts = {}) {
+  const requireStoreTargets = opts.requireStoreTargets ?? true;
+  const requireEntitlements = opts.requireEntitlements ?? true;
+  const requireMsix = opts.requireMsix ?? true;
+  const errors = [];
+  const srcTauri = join(resolve(appDir), 'src-tauri');
+
+  const confPath = join(srcTauri, 'tauri.conf.json');
+  if (!existsSync(confPath)) {
+    return { ok: false, errors: [`Missing ${confPath}`] };
+  }
+  const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+  if (requireStoreTargets) {
+    validateStoreVersion(conf.version, errors);
+  }
+  validateCsp(conf?.app?.security?.csp, errors);
+
+  const icons = Array.isArray(conf?.bundle?.icon) ? conf.bundle.icon : [];
+  if (icons.length === 0) {
+    errors.push('tauri.conf.json bundle.icon list cannot be empty');
+  }
+  for (const relIcon of icons) {
+    const iconPath = join(srcTauri, relIcon);
+    if (!existsSync(iconPath) || statSync(iconPath).size === 0) {
+      errors.push(`Missing or empty icon referenced by tauri.conf.json: ${relIcon}`);
+      continue;
+    }
+    const buf = readFileSync(iconPath);
+    if (relIcon.endsWith('.png')) {
+      checkPngHeader(buf, relIcon, errors);
+    } else if (relIcon.endsWith('.icns') && buf.subarray(0, 4).toString('ascii') !== 'icns') {
+      errors.push(`${relIcon}: invalid icns magic bytes`);
+    } else if (relIcon.endsWith('.ico')) {
+      checkIcoHeader(buf, relIcon, errors);
+    }
+  }
+
+  validateCapabilities(srcTauri, errors);
+
+  if (requireEntitlements) {
+    const relEnt = conf?.bundle?.macOS?.entitlements;
+    const entPath = relEnt ? resolve(srcTauri, relEnt) : join(srcTauri, 'Entitlements.plist');
+    if (!existsSync(entPath)) {
+      errors.push('Missing Apple Entitlements.plist');
+    } else {
+      const plist = readFileSync(entPath, 'utf8');
+      for (const key of [
+        'com.apple.security.app-sandbox',
+        'com.apple.security.network.client',
+        'com.apple.security.network.server',
+      ]) {
+        const re = new RegExp(`<key>${key.replaceAll('.', '\\.')}</key>\\s*<true/>`);
+        if (!re.test(plist)) {
+          errors.push(`Entitlements.plist missing <true/> for ${key}`);
+        }
+      }
+      if (
+        !/<key>com\.apple\.security\.files\.(?:downloads|user-selected)\.read-write<\/key>\s*<true\/>/.test(plist)
+      ) {
+        errors.push('Entitlements.plist must allow user-selected or downloads read-write');
+      }
+    }
+
+    const infoPath = join(srcTauri, 'Info.plist');
+    if (!existsSync(infoPath)) {
+      errors.push('Missing Apple Info.plist');
+    } else {
+      const info = readFileSync(infoPath, 'utf8');
+      if (!/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/.test(info)) {
+        errors.push('Info.plist must declare ITSAppUsesNonExemptEncryption = <false/>');
+      }
+    }
+  }
+
+  if (requireMsix) {
+    const manifestPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    if (!existsSync(manifestPath)) {
+      errors.push('Missing windows/AppxManifest.xml');
+    } else {
+      const xml = readFileSync(manifestPath, 'utf8');
+      for (const ph of STORE_REQUIRED_PLACEHOLDERS) {
+        if (!xml.includes(ph)) {
+          errors.push(`AppxManifest.xml missing placeholder ${ph}`);
+        }
+      }
+      if (!/<rescap:Capability\s+Name="runFullTrust"\s*\/>/.test(xml)) {
+        errors.push('AppxManifest.xml missing runFullTrust capability');
+      }
+      if (!/MinVersion="10\.0\.19041\.0"/.test(xml)) {
+        errors.push('AppxManifest.xml TargetDeviceFamily MinVersion must be 10.0.19041.0');
+      }
+      if (!/uap10:RuntimeBehavior="packagedClassicApp"/.test(xml) || !/uap10:TrustLevel="mediumIL"/.test(xml)) {
+        errors.push('AppxManifest.xml Application must set packagedClassicApp and mediumIL');
+      }
+      const substituted = xml
+        .replaceAll('{{IDENTITY_NAME}}', 'Placeholder.App')
+        .replaceAll('{{VERSION}}', '1.0.0.0')
+        .replaceAll('{{PUBLISHER}}', 'CN=Placeholder')
+        .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder')
+        .replaceAll('{{DISPLAY_NAME}}', 'Sample App')
+        .replaceAll('{{DESCRIPTION}}', 'Sample App Description')
+        .replaceAll('{{APP_ID}}', 'SampleApp')
+        .replaceAll('{{EXECUTABLE}}', 'sample-app.exe');
+      if (/\{\{[A-Z_]+\}\}/.test(substituted)) {
+        errors.push('AppxManifest.xml retains unsubstituted {{...}} placeholder');
+      }
+      if (existsSync(cargoPath)) {
+        const cargo = readFileSync(cargoPath, 'utf8');
+        const pkgMatch = /^name\s*=\s*"([^"]+)"/m.exec(cargo);
+        const exeMatch = /Executable="([^"]+)"/.exec(xml);
+        if (pkgMatch && exeMatch && !exeMatch[1].includes('{{')) {
+          const expectedExe = `${pkgMatch[1]}.exe`;
+          if (exeMatch[1] !== expectedExe) {
+            errors.push(`AppxManifest.xml Executable "${exeMatch[1]}" must match Cargo package "${expectedExe}"`);
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  let appDir = '';
+  let requireStoreTargets = true;
+  let requireEntitlements = true;
+  let requireMsix = true;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--app-dir' && args[i + 1]) {
+      appDir = args[i + 1];
+      i += 1;
+    } else if (args[i] === '--no-store-targets') {
+      requireStoreTargets = false;
+      requireEntitlements = false;
+      requireMsix = false;
+    } else {
+      console.error(`Unknown argument: ${args[i]}`);
+      process.exit(2);
+    }
+  }
+  if (!appDir) {
+    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--no-store-targets]');
+    process.exit(2);
+  }
+  const res = validateStoreApp(appDir, {
+    requireStoreTargets,
+    requireEntitlements,
+    requireMsix,
+  });
+  if (!res.ok) {
+    for (const err of res.errors) console.error(`FAIL: ${err}`);
+    process.exit(1);
+  }
+  console.log(`store policy check passed: ${appDir}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}
