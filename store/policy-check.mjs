@@ -306,9 +306,9 @@ export function validateStoreApp(appDir, opts = {}) {
       errors.push('Missing windows/AppxManifest.xml');
     } else {
       const rawXml = readFileSync(manifestPath, 'utf8');
-      const { cleanXml: xml, placeholderXml, elements: xmlElements } = parseXmlStructure(rawXml, errors);
+      const { cleanXml: xml, elements: xmlElements } = parseXmlStructure(rawXml, errors);
       for (const ph of STORE_REQUIRED_PLACEHOLDERS) {
-        if (!placeholderXml.includes(ph)) {
+        if (!xml.includes(ph)) {
           errors.push(`AppxManifest.xml missing placeholder ${ph}`);
         }
       }
@@ -399,7 +399,6 @@ function normalizeCargoPath(p) {
 
 function parseXmlStructure(rawXml, errors) {
   const cleanParts = [];
-  const placeholderParts = [];
   const elements = [];
   const nsStack = [Object.create(null)];
   let i = 0;
@@ -407,16 +406,10 @@ function parseXmlStructure(rawXml, errors) {
   while (i < n) {
     const lt = rawXml.indexOf('<', i);
     if (lt === -1) {
-      const tail = rawXml.slice(i);
-      cleanParts.push(tail);
-      placeholderParts.push(tail);
+      cleanParts.push(rawXml.slice(i));
       break;
     }
-    if (lt > i) {
-      const text = rawXml.slice(i, lt);
-      cleanParts.push(text);
-      placeholderParts.push(text);
-    }
+    if (lt > i) cleanParts.push(rawXml.slice(i, lt));
     if (rawXml.startsWith('<!--', lt)) {
       const end = rawXml.indexOf('-->', lt + 4);
       if (end === -1) {
@@ -432,7 +425,10 @@ function parseXmlStructure(rawXml, errors) {
         errors.push('AppxManifest.xml has unterminated CDATA section');
         break;
       }
-      placeholderParts.push(rawXml.slice(lt + 9, end));
+      const cdataText = rawXml.slice(lt + 9, end);
+      if (/\{\{[A-Za-z0-9_]+\}\}/.test(cdataText)) {
+        errors.push('AppxManifest.xml must not place {{...}} placeholders inside CDATA sections');
+      }
       i = end + 3;
       continue;
     }
@@ -462,9 +458,7 @@ function parseXmlStructure(rawXml, errors) {
       errors.push('AppxManifest.xml has unterminated XML tag');
       break;
     }
-    const rawFragment = rawXml.slice(lt, j + 1);
-    cleanParts.push(rawFragment);
-    placeholderParts.push(rawFragment);
+    cleanParts.push(rawXml.slice(lt, j + 1));
     const rawTag = rawXml.slice(lt + 1, j).trim();
     i = j + 1;
     if (!rawTag || rawTag.startsWith('!')) continue;
@@ -498,7 +492,7 @@ function parseXmlStructure(rawXml, errors) {
     elements.push({ prefix, localName, attrs, ns });
     if (!selfClosing) nsStack.push(ns);
   }
-  return { cleanXml: cleanParts.join(''), placeholderXml: placeholderParts.join(''), elements };
+  return { cleanXml: cleanParts.join(''), elements };
 }
 
 function unquoteTomlKeyPart(raw) {

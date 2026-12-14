@@ -321,14 +321,10 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     assert.ok(badTagRes.errors.some((e) => e.includes('unterminated XML tag')));
 
     // Processing instruction with <!--, >, or fake Application tag is safely ignored; quoted > in attrs works;
-    // CDATA-wrapped required placeholder passes while PI cannot satisfy structural manifest capabilities.
+    // placeholders inside CDATA or PIs are rejected so XML escaping in store-build.yml cannot double-escape.
     writeFileSync(
       xmlPath,
       origXml
-        .replace(
-          '{{PUBLISHER_DISPLAY_NAME}}',
-          '<![CDATA[{{PUBLISHER_DISPLAY_NAME}}]]>'
-        )
         .replace(
           '<Applications>',
           '<?custom <!-- > <Application Executable="fake.exe" /> ?><CustomAttr Label="A > B" /><Applications>'
@@ -336,6 +332,26 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
         .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
     );
     assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('{{PUBLISHER_DISPLAY_NAME}}', '<![CDATA[{{PUBLISHER_DISPLAY_NAME}}]]>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const cdataPhRes = validateStoreApp(dir);
+    assert.equal(cdataPhRes.ok, false);
+    assert.ok(cdataPhRes.errors.some((e) => e.includes('inside CDATA sections')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('{{PUBLISHER_DISPLAY_NAME}}', '<?custom {{PUBLISHER_DISPLAY_NAME}} ?>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const piPhRes = validateStoreApp(dir);
+    assert.equal(piPhRes.ok, false);
+    assert.ok(piPhRes.errors.some((e) => e.includes('missing placeholder {{PUBLISHER_DISPLAY_NAME}}')));
 
     writeFileSync(
       xmlPath,
