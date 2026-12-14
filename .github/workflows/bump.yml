@@ -139,7 +139,7 @@ jobs:
               else
                 push_branch=""
                 for attempt in 2 3 4 5 6 7 8 9; do
-                  cand="${branch}-r${attempt}"
+                  cand="chore/bump-character-kit-retries/r${attempt}/${TARGET_TAG}"
                   cand_open="$(gh pr list --repo "$repo" --head "$cand" --state open --json number --jq 'length' 2>/dev/null || echo 0)"
                   if [ "$cand_open" -gt 0 ]; then
                     push_branch="SKIP_OPEN"
