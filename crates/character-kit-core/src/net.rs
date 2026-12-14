@@ -29,10 +29,9 @@ pub enum NetError {
 impl fmt::Display for NetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::BadUrl(msg)
-            | Self::BlockedTarget(msg)
-            | Self::Dns(msg)
-            | Self::Network(msg) => f.write_str(msg),
+            Self::BadUrl(msg) | Self::BlockedTarget(msg) | Self::Dns(msg) | Self::Network(msg) => {
+                f.write_str(msg)
+            }
         }
     }
 }
@@ -263,14 +262,10 @@ mod tests {
                 .unwrap();
 
             let url_ok = Url::parse(&format!("http://127.0.0.1:{port}/health")).unwrap();
-            let res = fetch_verified_https(
-                Some(override_client.clone()),
-                url_ok,
-                "test-agent/1.0",
-                128,
-            )
-            .await
-            .unwrap();
+            let res =
+                fetch_verified_https(Some(override_client.clone()), url_ok, "test-agent/1.0", 128)
+                    .await
+                    .unwrap();
             assert_eq!(res.status, 200);
             assert!(res.has_csp_headers);
             assert_eq!(res.body_bytes, 128);
@@ -286,9 +281,8 @@ mod tests {
 
             // Live None client enforces validate_public_https_url before DNS lookup.
             let local_blocked = Url::parse(&format!("http://127.0.0.1:{port}/blocked")).unwrap();
-            let err = fetch_verified_https(None, local_blocked, "test-agent/1.0", 128)
-                .await
-                .unwrap_err();
+            let err =
+                fetch_verified_https(None, local_blocked, "test-agent/1.0", 128).await.unwrap_err();
             assert!(matches!(err, NetError::BadUrl(_) | NetError::BlockedTarget(_)));
         });
     }

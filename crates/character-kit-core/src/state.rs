@@ -77,8 +77,9 @@ impl StateStore {
                 self.max_bytes
             )));
         }
-        let raw = String::from_utf8(buf)
-            .map_err(|_| StateError::InvalidJson(String::from("Stored state is not valid UTF-8")))?;
+        let raw = String::from_utf8(buf).map_err(|_| {
+            StateError::InvalidJson(String::from("Stored state is not valid UTF-8"))
+        })?;
         let _: serde_json::Value = serde_json::from_str(&raw)
             .map_err(|_| StateError::InvalidJson(String::from("Stored state is invalid JSON")))?;
         Ok(Some(raw))

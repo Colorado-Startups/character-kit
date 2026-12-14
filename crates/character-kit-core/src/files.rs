@@ -24,10 +24,9 @@ pub enum FileError {
 impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidName(msg)
-            | Self::InvalidPath(msg)
-            | Self::Io(msg)
-            | Self::Random(msg) => f.write_str(msg),
+            Self::InvalidName(msg) | Self::InvalidPath(msg) | Self::Io(msg) | Self::Random(msg) => {
+                f.write_str(msg)
+            }
         }
     }
 }
@@ -99,10 +98,8 @@ pub fn validate_relative_path(path: &str) -> Result<PathBuf, FileError> {
 
 /// Atomically writes `bytes` to `path` via a random same-directory temp file (`0o600` on Unix).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+    let parent =
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|e| FileError::Io(e.to_string()))?;
 
     let mut rand_bytes = [0u8; 12];
