@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AppRecipeConfig, RenderedClientRecipe } from '../../registry/index.d.ts';
+
+export const PLUGIN_PREFIX: string;
+export const COMMAND_NAMES: readonly string[];
+export const WIZARD_STEPS: readonly ['connect-ai', 'github', 'cloudflare', 'pairing', 'play'];
+export const DISTRIBUTIONS: ReadonlySet<'store' | 'linux'>;
+
+export interface CharacterKitIpcOptions {
+  invoke?: <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
+  prefix?: string;
+}
+
+export interface CharacterKitIpc {
+  call<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T>;
+  secretHas(key: string): Promise<boolean>;
+  secretSet(key: string, value: string): Promise<void>;
+  secretDelete(key: string): Promise<void>;
+  secretClearAll(): Promise<void>;
+  secretGet(key: string): Promise<string | null>;
+  approveReady(): Promise<{ payload: string; digest_sha256: string }>;
+  approveAnswer(approved: boolean, digest: string): Promise<void>;
+  cfConnect(): Promise<boolean>;
+  cfDisconnect(): Promise<void>;
+  cfAccounts(): Promise<Array<Record<string, unknown>>>;
+  cfDeploy(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  cfSetSecrets(params: { accountId: string; scriptName: string; secretKeys: string[] }): Promise<unknown>;
+  cfRemove(params: { accountId: string; scriptName: string }): Promise<boolean>;
+  ghDeviceStart(): Promise<Record<string, unknown>>;
+  ghDevicePoll(): Promise<unknown>;
+  ghDisconnect(): Promise<void>;
+  ghOrgs(): Promise<Array<Record<string, unknown>>>;
+  ghCreateRepo(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  oauthLoopbackStart(providerId: string): Promise<string>;
+  oauthLoopbackWait(providerId: string): Promise<boolean>;
+  httpRequest(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  fetchPublicHttps(url: string, maxBytes?: number | null): Promise<Record<string, unknown>>;
+  saveDownload(name: string, bytes: Uint8Array | number[]): Promise<string>;
+  stateLoad(): Promise<string | null>;
+  stateSave(stateJson: string): Promise<void>;
+}
+
+export function createCharacterKitIpc(opts?: CharacterKitIpcOptions): CharacterKitIpc;
+
+export interface WizardState {
+  selectedClients: string[];
+  demoMode: boolean;
+  github: { repoFullName: string | null; seededAt: string | null };
+  cloudflare: { accountId: string | null; workerUrl: string | null; healthCheckedAt: string | null };
+  pairing: { verifiedClients: string[]; verifiedAt: string | null };
+  play: { completedQuestIds: string[]; lastResultAt: string | null };
+}
+
+export function createWizardState(initial?: Partial<WizardState>): WizardState;
+export function isStepComplete(state: WizardState, stepId: string): boolean;
+export function evaluateWizardProgress(state: WizardState): {
+  steps: Array<{ id: string; stepNumber: number; completed: boolean }>;
+  currentStep: string;
+  completedCount: number;
+  totalSteps: number;
+  complete: boolean;
+};
+export function canAccessWizardStep(state: WizardState, stepId: string): boolean;
+
+export function computeSha256Hex(payload: string): Promise<string>;
+export function verifyApprovalEnvelope(envelope: { payload: string; digest_sha256: string }): Promise<{
+  computedHex: string;
+  expectedHex: string;
+  verified: boolean;
+}>;
+
+export interface RecallArmInput {
+  id: string;
+  label?: string;
+  originMode?: 'sample' | 'live';
+  originWorkerUrl?: string;
+  onUndo?: () => void;
+  onCommit?: () => void;
+  onChange?: () => void;
+}
+
+export interface RecallQueue {
+  arm(item: RecallArmInput): void;
+  undoLatest(): boolean;
+  cancelAll(): void;
+  cancelWhere(predicate: (entry: { id: string; label: string; left: number; originMode: 'sample' | 'live'; originWorkerUrl: string }) => boolean): string[];
+  flushAll(): void;
+  current(): { id: string; label: string; left: number; undo: () => boolean } | null;
+  activeIds(): string[];
+  count(): number;
+}
+
+export function createRecallQueue(opts?: { intervalMs?: number; countdownSeconds?: number }): RecallQueue;
+export function reconcileHydratedQueue<T extends { id: string }>(
+  existing: T[],
+  incoming: T[],
+  activeRecallIds: Set<string> | Iterable<string>,
+): T[];
+
+export function levelFromXp(xp: number, xpPerLevel?: number): number;
+export function createQuestEngine(
+  definitions: Array<{ id: string; xp?: number }>,
+  initialState?: { xpPerLevel?: number; demoMode?: boolean; muted?: boolean; completed?: Record<string, { completedAt?: string; evidence?: string }> },
+): {
+  completeQuest(id: string, evidence: string, completedAt?: string): { questId: string; newlyCompleted: boolean; xp: number; level: number };
+  isCompleted(id: string): boolean;
+  setDemoMode(next: boolean): boolean;
+  setMuted(next: boolean): boolean;
+  snapshot(): {
+    demoMode: boolean;
+    muted: boolean;
+    xp: number;
+    level: number;
+    completedCount: number;
+    totalQuests: number;
+    completed: Record<string, { questId: string; completedAt: string; evidence: string }>;
+  };
+};
+
+export function sanitizePlainData<T>(value: T): T;
+export function createStatePersistence<T extends Record<string, unknown>>(
+  ipc: Pick<CharacterKitIpc, 'stateLoad' | 'stateSave'>,
+  opts?: {
+    schemaVersion?: number;
+    defaults?: Partial<T>;
+    migrate?: (oldState: Record<string, unknown>, targetVersion: number) => Record<string, unknown>;
+  },
+): {
+  load(): Promise<T & { schemaVersion: number }>;
+  save(state: Partial<T>): Promise<T & { schemaVersion: number }>;
+};
+
+export interface ClientUiCard extends RenderedClientRecipe {
+  distribution: 'store' | 'linux';
+  canCopyUrl: boolean;
+  canCopyCli: boolean;
+  canCopyConfig: boolean;
+  canOpenDeeplink: boolean;
+  canSavePanel: boolean;
+  canWriteConfigFile: boolean;
+}
+
+export function buildClientCards(opts: {
+  clientIds: readonly string[];
+  appConfig: AppRecipeConfig;
+  distribution?: 'store' | 'linux';
+}): ClientUiCard[];
+
+export function disconnectAll(
+  ipc: Partial<CharacterKitIpc>,
+  opts?: {
+    removeWorker?: boolean;
+    accountId?: string;
+    scriptName?: string;
+    clearSecrets?: boolean;
+  },
+): Promise<{
+  ok: boolean;
+  steps: Array<{ step: string; ok: boolean; error?: string }>;
+  errors: Array<{ step: string; error: string }>;
+}>;

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildClientCards,
+  canAccessWizardStep,
+  COMMAND_NAMES,
+  computeSha256Hex,
+  createCharacterKitIpc,
+  createQuestEngine,
+  createRecallQueue,
+  createStatePersistence,
+  createWizardState,
+  disconnectAll,
+  evaluateWizardProgress,
+  levelFromXp,
+  PLUGIN_PREFIX,
+  reconcileHydratedQueue,
+  sanitizePlainData,
+  verifyApprovalEnvelope,
+  WIZARD_STEPS,
+} from './index.mjs';
+
+test('createCharacterKitIpc maps all 25 plugin commands with exact camelCase arguments', async () => {
+  const calls = [];
+  const ipc = createCharacterKitIpc({
+    invoke: async (cmd, args) => {
+      calls.push({ cmd, args });
+      return cmd.endsWith('secret_has') ? true : { ok: true };
+    },
+  });
+
+  assert.equal(COMMAND_NAMES.length, 25);
+  assert.equal(PLUGIN_PREFIX, 'plugin:character-kit|');
+
+  await ipc.secretHas('cf_token');
+  await ipc.secretSet('demo_key', 'demo_val');
+  await ipc.secretDelete('demo_key');
+  await ipc.secretClearAll();
+  await ipc.secretGet('demo_key');
+  await ipc.approveReady();
+  await ipc.approveAnswer(true, 'a'.repeat(64));
+  await ipc.cfConnect();
+  await ipc.cfDisconnect();
+  await ipc.cfAccounts();
+  await ipc.cfDeploy({ script_name: 'demo' });
+  await ipc.cfSetSecrets({ accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
+  await ipc.cfRemove({ accountId: 'acct1', scriptName: 'demo' });
+  await ipc.ghDeviceStart();
+  await ipc.ghDevicePoll();
+  await ipc.ghDisconnect();
+  await ipc.ghOrgs();
+  await ipc.ghCreateRepo({ name: 'demo', description: 'Demo' });
+  await ipc.oauthLoopbackStart('custom');
+  await ipc.oauthLoopbackWait('custom');
+  await ipc.httpRequest({ method: 'GET', url: 'https://api.example.com' });
+  await ipc.fetchPublicHttps('https://example.com', 1024);
+  await ipc.saveDownload('pack.zip', new Uint8Array([80, 75, 5, 6]));
+  await ipc.stateLoad();
+  await ipc.stateSave('{"ok":true}');
+
+  assert.equal(calls.length, 25);
+  assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
+  assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
+  assert.deepEqual(calls[11].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
+  assert.deepEqual(calls[22].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
+  await assert.rejects(() => ipc.call('not_a_command'), TypeError);
+});
+
+test('wizard requires verified result evidence per step and supports demo mode access safely', () => {
+  assert.deepEqual(WIZARD_STEPS, ['connect-ai', 'github', 'cloudflare', 'pairing', 'play']);
+  const state = createWizardState({ selectedClients: ['claude'], demoMode: true });
+  assert.equal(evaluateWizardProgress(state).currentStep, 'github');
+  assert.equal(canAccessWizardStep(state, 'play'), true);
+  assert.equal(canAccessWizardStep(state, 'cloudflare'), false);
+
+  const incompleteHttp = createWizardState({
+    selectedClients: ['claude'],
+    github: { repoFullName: 'owner/repo', seededAt: '2026-12-14T00:00:00Z' },
+    cloudflare: { accountId: 'acc', workerUrl: 'http://insecure.workers.dev', healthCheckedAt: '2026-12-14T00:00:00Z' },
+  });
+  assert.equal(evaluateWizardProgress(incompleteHttp).currentStep, 'cloudflare');
+
+  const complete = createWizardState({
+    selectedClients: ['claude'],
+    github: { repoFullName: 'owner/repo', seededAt: '2026-12-14T00:00:00Z' },
+    cloudflare: { accountId: 'acc', workerUrl: 'https://demo.workers.dev', healthCheckedAt: '2026-12-14T00:00:00Z' },
+    pairing: { verifiedClients: ['claude'], verifiedAt: '2026-12-14T00:05:00Z' },
+    play: { completedQuestIds: ['q1'], lastResultAt: '2026-12-14T00:06:00Z' },
+  });
+  const progress = evaluateWizardProgress(complete);
+  assert.equal(progress.complete, true);
+  assert.equal(progress.completedCount, 5);
+});
+
+test('approve envelope SHA-256 verification and concurrent recall queue operate safely', async () => {
+  const payload = 'Deploy Worker: demo';
+  const digest = await computeSha256Hex(payload);
+  assert.equal(digest.length, 64);
+  assert.equal((await verifyApprovalEnvelope({ payload, digest_sha256: digest })).verified, true);
+  assert.equal((await verifyApprovalEnvelope({ payload: `${payload}!`, digest_sha256: digest })).verified, false);
+
+  const commits = [];
+  const undos = [];
+  const queue = createRecallQueue({ intervalMs: 5000, countdownSeconds: 10 });
+  queue.arm({ id: 'op-1', label: 'First', onCommit: () => commits.push('op-1'), onUndo: () => undos.push('op-1') });
+  queue.arm({ id: 'op-2', label: 'Second', onCommit: () => commits.push('op-2'), onUndo: () => undos.push('op-2') });
+  queue.arm({ id: 'op-1', label: 'First replaced', onCommit: () => commits.push('op-1b'), onUndo: () => undos.push('op-1b') });
+  assert.equal(queue.count(), 2);
+  assert.equal(queue.current()?.id, 'op-1');
+  assert.equal(queue.undoLatest(), true);
+  assert.deepEqual(undos, ['op-1b']);
+  queue.flushAll();
+  assert.deepEqual(commits, ['op-2']);
+  assert.deepEqual(reconcileHydratedQueue([{ id: 'op-2' }, { id: 'stale' }], [{ id: 'fresh' }], ['op-2']), [
+    { id: 'op-2' },
+    { id: 'fresh' },
+  ]);
+  queue.cancelAll();
+});
+
+test('quests, persistence, AI client cards, and disconnectAll behave deterministically', async () => {
+  const engine = createQuestEngine([{ id: 'q1', xp: 150 }, { id: 'q2', xp: 50 }]);
+  assert.throws(() => engine.completeQuest('q1', ''), TypeError);
+  const res = engine.completeQuest('q1', 'verified:200', '2026-12-14T00:00:00Z');
+  assert.equal(res.xp, 150);
+  assert.equal(res.level, levelFromXp(150));
+  engine.setDemoMode(true);
+  engine.setMuted(true);
+  assert.equal(engine.snapshot().muted, true);
+
+  let savedJson = JSON.stringify({
+    schemaVersion: 1,
+    __proto__: { polluted: true },
+    count: 2,
+  });
+  const persist = createStatePersistence(
+    {
+      stateLoad: async () => savedJson,
+      stateSave: async (json) => {
+        savedJson = json;
+      },
+    },
+    { schemaVersion: 2, defaults: { count: 0 }, migrate: (old) => ({ count: Number(old.count || 0) + 1 }) },
+  );
+  const loaded = await persist.load();
+  assert.equal(loaded.schemaVersion, 2);
+  assert.equal(loaded.count, 3);
+  assert.equal(Object.hasOwn(sanitizePlainData(JSON.parse('{"__proto__":{"x":1}}')), '__proto__'), false);
+
+  const appConfig = { slug: 'guildalf', name: 'Guildalf', mcpUrl: 'https://guildalf.workers.dev/mcp' };
+  const storeCards = buildClientCards({ clientIds: ['claude', 'zed'], appConfig, distribution: 'store' });
+  assert.equal(storeCards.every((c) => c.canWriteConfigFile === false && c.canSavePanel === true), true);
+  const linuxCards = buildClientCards({ clientIds: ['claude', 'm365-copilot'], appConfig, distribution: 'linux' });
+  assert.equal(linuxCards[0].canWriteConfigFile, true);
+  assert.equal(linuxCards[1].canWriteConfigFile, false);
+
+  const removed = [];
+  const dc = await disconnectAll(
+    {
+      cfRemove: async (p) => removed.push(p),
+      cfDisconnect: async () => removed.push('cf'),
+      ghDisconnect: async () => removed.push('gh'),
+      secretClearAll: async () => removed.push('secrets'),
+    },
+    { removeWorker: true, accountId: 'acc', scriptName: 'guildalf-mcp' },
+  );
+  assert.equal(dc.ok, true);
+  assert.equal(removed.length, 4);
+});

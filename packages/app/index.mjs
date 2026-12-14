@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+// Barrel export for @colorado-startups/character-kit/app (pure Web Standards ESM).
+
+export { COMMAND_NAMES, createCharacterKitIpc, PLUGIN_PREFIX } from './ipc.mjs';
+export { canAccessWizardStep, createWizardState, evaluateWizardProgress, isStepComplete, WIZARD_STEPS } from './wizard.mjs';
+export { computeSha256Hex, createRecallQueue, reconcileHydratedQueue, verifyApprovalEnvelope } from './approve.mjs';
+export { createQuestEngine, levelFromXp } from './quests.mjs';
+export { createStatePersistence, sanitizePlainData } from './persist.mjs';
+export { buildClientCards, DISTRIBUTIONS } from './ai-clients.mjs';
+export { disconnectAll } from './disconnect.mjs';

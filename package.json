@@ -21,6 +21,14 @@
     "./conformance": {
       "types": "./conformance/index.d.ts",
       "default": "./conformance/mcp.mjs"
+    },
+    "./app": {
+      "types": "./packages/app/index.d.ts",
+      "default": "./packages/app/index.mjs"
+    },
+    "./connect": {
+      "types": "./packages/connect/index.d.ts",
+      "default": "./packages/connect/index.mjs"
     }
   },
   "files": [
