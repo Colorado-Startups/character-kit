@@ -1,0 +1,2 @@
+# Each construct stays on one line while it fits in 100 columns, so the layout is predictable in review.
+use_small_heuristics = "Max"

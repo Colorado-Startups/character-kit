@@ -22,3 +22,15 @@ jobs:
     with:
       node-version: "26"
       short: node --test "tools/*.test.mjs"
+      standard-paths: |
+        Cargo.toml
+        Cargo.lock
+        rust-toolchain.toml
+        rustfmt.toml
+        crates/**
+      standard: |
+        rustup show active-toolchain
+        cargo fmt --all -- --check
+        cargo clippy --workspace --all-targets --locked -- -D warnings
+        cargo test --workspace --locked
+      timeout: 20

@@ -11,9 +11,9 @@ flowchart LR
 | --- | --- |
 | What this repo is | The shared base of the Colorado Startups character apps: setup UI, native shell, Worker base and build workflows |
 | What enters | A part two or more apps need. Plumbing only: no game content, art or store identity |
-| Build and test | No build step yet. `node --test "tools/*.test.mjs"` runs the tool tests. Suites run in CI through the shared CI standard; locally, run one test file at a time |
+| Build and test | `node --test "tools/*.test.mjs"` runs the tool tests. The Rust workspace runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. Full suites run in CI through the shared CI standard; locally, run one test file at a time |
 | Shipping | Branch, commit with `-s` (DCO), push the branch and open a pull request. Never push to `main` |
-| Tracking | Each planned step is an issue before work starts. A pull request has `Closes #n` on a line of its own |
+| Tracking | Features and roadmap milestones live as visual cards on Project Board #43 (`Card: PVTI_id`). Bugs, errors, quick fixes, and verification spikes live as Issues (`Closes #n`) |
 | Public repo | No private name, path, account id or key name in any file, issue or pull request |
 | App values | Client IDs, bundle IDs and account ids are app config. They never enter this repo, not even as examples |
 | Secrets | Never print, copy or commit a key value. Use each CLI's own login. Commands name environment variables, never values |
