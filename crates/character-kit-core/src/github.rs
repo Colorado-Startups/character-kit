@@ -269,6 +269,11 @@ fn validate_client_id(client_id: &str) -> Result<&str, GitHubError> {
     {
         return Err(GitHubError::BadInput(String::from("Invalid GitHub App client ID")));
     }
+    if trimmed.starts_with("Ov") {
+        return Err(GitHubError::BadInput(String::from(
+            "Classic GitHub OAuth App client IDs (Ov...) are not supported; register a fine-grained GitHub App (Iv...) with Device Flow enabled",
+        )));
+    }
     Ok(trimmed)
 }
 
@@ -343,18 +348,43 @@ pub fn validate_branch_name(branch: &str) -> Result<String, GitHubError> {
         || branch.starts_with('/')
         || branch.ends_with('/')
         || branch.starts_with('-')
-        || branch.starts_with(':')
+        || branch.ends_with('.')
         || branch.contains("..")
         || branch.contains("//")
+        || branch.contains("@{")
+        || branch
+            .split('/')
+            .any(|seg| seg.is_empty() || seg.starts_with('.') || seg.ends_with(".lock"))
         || branch.chars().any(|c| {
             c.is_whitespace()
                 || c.is_control()
-                || matches!(c, '"' | '\'' | '\\' | '#' | '[' | ']' | ',' | '?' | '*')
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | '"' | '\'')
         })
     {
         return Err(GitHubError::BadInput(String::from("Invalid Git branch name")));
     }
     Ok(branch.to_owned())
+}
+
+fn encode_ref_path(branch: &str) -> String {
+    let mut url = url::Url::parse("https://api.github.com").expect("static URL");
+    if let Ok(mut segs) = url.path_segments_mut() {
+        for seg in branch.split('/') {
+            segs.push(seg);
+        }
+    }
+    url.path().trim_start_matches('/').to_owned()
+}
+
+fn escape_actions_glob(branch: &str) -> String {
+    let mut escaped = String::with_capacity(branch.len());
+    for ch in branch.chars() {
+        if matches!(ch, '+' | '!' | ']' | '*' | '?' | '[' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 /// Formats validated branch names as a safe YAML bracketed quoted sequence (`["main"]`).
@@ -365,7 +395,9 @@ pub fn format_workflow_branch_filter(branches: &[&str]) -> Result<String, GitHub
     let mut quoted = Vec::with_capacity(branches.len());
     for raw in branches {
         let clean = validate_branch_name(raw)?;
-        quoted.push(format!("\"{clean}\""));
+        let encoded = serde_json::to_string(&escape_actions_glob(&clean))
+            .map_err(|e| GitHubError::BadInput(e.to_string()))?;
+        quoted.push(encoded);
     }
     Ok(format!("[{}]", quoted.join(", ")))
 }
@@ -589,12 +621,58 @@ impl<'a> Api<'a> {
         Ok(login.to_owned())
     }
 
+    async fn list_installation_orgs(&self) -> Result<Vec<OrgEntry>, GitHubError> {
+        let mut orgs = Vec::new();
+        let mut seen = HashSet::new();
+        for page in 1..=MAX_ORG_PAGES {
+            let path = format!("/user/installations?per_page=100&page={page}");
+            let (status, val) = self.json_call(reqwest::Method::GET, &path, None).await?;
+            if status >= 400 {
+                return Err(self.http_err(status, &val));
+            }
+            let Some(batch) = val["installations"].as_array() else {
+                return Err(GitHubError::InvalidResponse(String::from(
+                    "Invalid /user/installations payload",
+                )));
+            };
+            for inst in batch {
+                let account = &inst["account"];
+                if account["type"].as_str() == Some("Organization")
+                    && let Some(login) = account["login"].as_str().filter(|s| !s.is_empty())
+                    && seen.insert(login.to_owned())
+                {
+                    let description = account["description"].as_str().map(ToOwned::to_owned);
+                    orgs.push(OrgEntry { login: login.to_owned(), description });
+                }
+            }
+            if batch.len() < 100 {
+                break;
+            }
+        }
+        Ok(orgs)
+    }
+
     /// Lists organizations accessible to the viewer, paginating up to 50 pages.
+    ///
+    /// GitHub App user access tokens (`ghu_...`) discover accessible organizations via
+    /// `/user/installations`; other tokens query `/user/orgs` first and fall back to
+    /// `/user/installations` when empty or HTTP 403.
     pub async fn list_orgs(&self) -> Result<Vec<OrgEntry>, GitHubError> {
+        if self.bearer.starts_with("ghu_") {
+            return self.list_installation_orgs().await;
+        }
         let mut orgs = Vec::new();
         for page in 1..=MAX_ORG_PAGES {
             let path = format!("/user/orgs?per_page=100&page={page}");
             let (status, val) = self.json_call(reqwest::Method::GET, &path, None).await?;
+            if status == 403 && page == 1 {
+                let orig_err = self.http_err(status, &val);
+                return match self.list_installation_orgs().await {
+                    Ok(found) => Ok(found),
+                    Err(GitHubError::Expired) => Err(GitHubError::Expired),
+                    Err(_) => Err(orig_err),
+                };
+            }
             if status >= 400 {
                 return Err(self.http_err(status, &val));
             }
@@ -605,6 +683,14 @@ impl<'a> Api<'a> {
             orgs.extend(batch);
             if count < 100 {
                 break;
+            }
+        }
+        if orgs.is_empty() {
+            match self.list_installation_orgs().await {
+                Ok(found) => return Ok(found),
+                Err(GitHubError::Expired) => return Err(GitHubError::Expired),
+                Err(GitHubError::Http { status: 403 | 404, .. }) => return Ok(Vec::new()),
+                Err(err) => return Err(err),
             }
         }
         Ok(orgs)
@@ -691,11 +777,12 @@ impl<'a> Api<'a> {
             }));
         }
 
+        let encoded_branch = encode_ref_path(&clean_branch);
         let base_prefix = format!("/repos/{clean_owner}/{clean_repo}/git");
         let (s1, v1) = self
             .json_call(
                 reqwest::Method::GET,
-                &format!("{base_prefix}/ref/heads/{clean_branch}"),
+                &format!("{base_prefix}/ref/heads/{encoded_branch}"),
                 None,
             )
             .await?;
@@ -755,7 +842,7 @@ impl<'a> Api<'a> {
         let (s5, v5) = self
             .json_call(
                 reqwest::Method::PATCH,
-                &format!("{base_prefix}/refs/heads/{clean_branch}"),
+                &format!("{base_prefix}/refs/heads/{encoded_branch}"),
                 Some(&ref_payload),
             )
             .await?;
@@ -780,9 +867,11 @@ impl<'a> Api<'a> {
         if clean_base == clean_target {
             return Ok(());
         }
+        let encoded_base = encode_ref_path(&clean_base);
+        let encoded_target = encode_ref_path(&clean_target);
         let prefix = format!("/repos/{clean_owner}/{clean_repo}/git");
         let (s_check, v_check) = self
-            .json_call(reqwest::Method::GET, &format!("{prefix}/ref/heads/{clean_target}"), None)
+            .json_call(reqwest::Method::GET, &format!("{prefix}/ref/heads/{encoded_target}"), None)
             .await?;
         if s_check < 400 {
             return Ok(());
@@ -791,7 +880,7 @@ impl<'a> Api<'a> {
             return Err(self.http_err(s_check, &v_check));
         }
         let (s_base, v_base) = self
-            .json_call(reqwest::Method::GET, &format!("{prefix}/ref/heads/{clean_base}"), None)
+            .json_call(reqwest::Method::GET, &format!("{prefix}/ref/heads/{encoded_base}"), None)
             .await?;
         if s_base >= 400 {
             return Err(self.http_err(s_base, &v_base));
@@ -982,10 +1071,119 @@ mod tests {
             format_workflow_branch_filter(&["main", "release/v1"]).unwrap(),
             r#"["main", "release/v1"]"#
         );
-        for bad in ["main\nevil", "main\"evil", "branch space", "-flag", "a..b"] {
+        assert_eq!(format_workflow_branch_filter(&["release#1"]).unwrap(), r#"["release#1"]"#);
+        assert_eq!(
+            format_workflow_branch_filter(&["release+stable"]).unwrap(),
+            r#"["release\\+stable"]"#
+        );
+        assert_eq!(format_workflow_branch_filter(&["!hotfix"]).unwrap(), r#"["\\!hotfix"]"#);
+        assert_eq!(
+            format_workflow_branch_filter(&["1.0", "null", "release/été"]).unwrap(),
+            r#"["1.0", "null", "release/été"]"#
+        );
+        assert_eq!(format_workflow_branch_filter(&["@"]).unwrap(), r#"["@"]"#);
+        assert_eq!(encode_ref_path("release#1"), "release%231");
+        assert_eq!(encode_ref_path("main%23"), "main%2523");
+        for bad in [
+            "main\nevil",
+            "main\"evil",
+            "branch space",
+            "-flag",
+            "a..b",
+            "a//b",
+            "refs@{0}",
+            "bad.lock",
+            ".hidden",
+            "a/.hidden",
+            "trail.",
+            "bad~1",
+            "bad^1",
+            "bad:1",
+            "bad?1",
+            "bad*1",
+            "bad[1",
+            "bad\\1",
+        ] {
             assert!(format_workflow_branch_filter(&[bad]).is_err(), "{bad} should fail");
         }
         assert!(format_workflow_branch_filter(&[]).is_err());
+    }
+
+    #[test]
+    fn client_id_rejects_classic_oauth_apps() {
+        assert_eq!(validate_client_id("Iv1.testclient").unwrap(), "Iv1.testclient");
+        assert_eq!(validate_client_id("Iv23liLiveApp123").unwrap(), "Iv23liLiveApp123");
+        for bad in ["Ov23liTestClassicOauth", "Ov123", "APP_GH_CLIENT_ID_PENDING", ""] {
+            assert!(validate_client_id(bad).is_err(), "{bad} should fail");
+        }
+    }
+
+    #[test]
+    fn list_orgs_supports_github_app_installations_and_fallbacks() {
+        run(async {
+            let mut page1 = String::from(r#"{"installations":["#);
+            for i in 0..100 {
+                if i > 0 {
+                    page1.push(',');
+                }
+                if i == 0 {
+                    page1.push_str(r#"{"account":{"login":"personal-user","type":"User"}}"#);
+                } else {
+                    page1.push_str(&format!(
+                        r#"{{"account":{{"login":"inst-org-{i}","type":"Organization"}}}}"#
+                    ));
+                }
+            }
+            page1.push_str("]}");
+
+            let (base, seen) = serve_mock(vec![
+                // ghu_ token -> paginated /user/installations (page 1 = 100, page 2 = 2 incl. duplicate)
+                MockReply::json("200 OK", &page1),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"installations":[{"account":{"login":"inst-org-1","type":"Organization"}},{"account":{"login":"inst-org-100","type":"Organization"}}]}"#,
+                ),
+                // non-ghu_ token -> /user/orgs 200 [] -> /user/installations returns org
+                MockReply::json("200 OK", "[]"),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"installations":[{"account":{"login":"fallback-org","type":"Organization"}}]}"#,
+                ),
+                // non-ghu_ token -> /user/orgs 200 [] -> /user/installations 403 -> Ok([])
+                MockReply::json("200 OK", "[]"),
+                MockReply::json("403 Forbidden", r#"{"message":"Resource not accessible"}"#),
+                // non-ghu_ token -> /user/orgs 403 -> /user/installations 404 -> original 403 error
+                MockReply::json("403 Forbidden", r#"{"message":"Missing org scope"}"#),
+                MockReply::json("404 Not Found", r#"{"message":"Not Found"}"#),
+            ])
+            .await;
+
+            let http = reqwest::Client::new();
+            let ghu_api = Api::with_base(&http, &base, "ghu_test_token");
+            let ghu_orgs = ghu_api.list_orgs().await.unwrap();
+            assert_eq!(ghu_orgs.len(), 100);
+            assert_eq!(ghu_orgs[0].login, "inst-org-1");
+            assert_eq!(ghu_orgs[99].login, "inst-org-100");
+
+            let other_api = Api::with_base(&http, &base, "tok_fallback");
+            let fallback_orgs = other_api.list_orgs().await.unwrap();
+            assert_eq!(
+                fallback_orgs,
+                vec![OrgEntry { login: String::from("fallback-org"), description: None }]
+            );
+
+            let empty_orgs = other_api.list_orgs().await.unwrap();
+            assert!(empty_orgs.is_empty());
+
+            let err = other_api.list_orgs().await.unwrap_err();
+            assert!(matches!(err, GitHubError::Http { status: 403, .. }));
+
+            let reqs = seen.lock().unwrap();
+            assert_eq!(reqs[0].method_path, "GET /user/installations?per_page=100&page=1");
+            assert_eq!(reqs[1].method_path, "GET /user/installations?per_page=100&page=2");
+            assert_eq!(reqs[2].method_path, "GET /user/orgs?per_page=100&page=1");
+            assert_eq!(reqs[3].method_path, "GET /user/installations?per_page=100&page=1");
+        });
     }
 
     #[test]
@@ -1211,6 +1409,44 @@ mod tests {
             assert_eq!(reqs[2].method_path, "POST /repos/org-a/site-one/git/refs");
             assert!(reqs[2].body.contains(r#""ref":"refs/heads/preview""#));
             assert!(reqs[2].body.contains(r#""sha":"basecommit999""#));
+        });
+    }
+
+    #[test]
+    fn ensure_branch_and_seed_percent_encode_hash_in_ref_paths() {
+        run(async {
+            let (base, seen) = serve_mock(vec![
+                MockReply::json("404 Not Found", r#"{"message":"Reference does not exist"}"#),
+                MockReply::json("200 OK", r#"{"object":{"sha":"basecommit999"}}"#),
+                MockReply::json("201 Created", r#"{"ref":"refs/heads/release#1"}"#),
+                MockReply::json("200 OK", r#"{"object":{"sha":"basecommit999"}}"#),
+                MockReply::json("200 OK", r#"{"tree":{"sha":"basetree111"}}"#),
+                MockReply::json("201 Created", r#"{"sha":"newtree222"}"#),
+                MockReply::json("201 Created", r#"{"sha":"newcommit333"}"#),
+                MockReply::json("200 OK", r#"{"object":{"sha":"newcommit333"}}"#),
+            ])
+            .await;
+            let http = reqwest::Client::new();
+            let api = Api::with_base(&http, &base, "tok-1");
+            api.ensure_branch("org-a", "site-one", "main", "release#1").await.unwrap();
+            let sha = api
+                .seed_files_single_commit(
+                    "org-a",
+                    "site-one",
+                    "release#1",
+                    "Seed hash branch",
+                    &[SeedFile { path: String::from("README.md"), content: String::from("# Hi") }],
+                )
+                .await
+                .unwrap();
+            assert_eq!(sha, "newcommit333");
+            let reqs = seen.lock().unwrap();
+            assert_eq!(reqs[0].method_path, "GET /repos/org-a/site-one/git/ref/heads/release%231");
+            assert_eq!(reqs[3].method_path, "GET /repos/org-a/site-one/git/ref/heads/release%231");
+            assert_eq!(
+                reqs[7].method_path,
+                "PATCH /repos/org-a/site-one/git/refs/heads/release%231"
+            );
         });
     }
 }
