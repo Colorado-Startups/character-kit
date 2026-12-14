@@ -36,6 +36,20 @@ function matchesSchemaType(value, expected) {
   }
 }
 
+function jsonDeepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, idx) => jsonDeepEqual(item, b[idx]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    return keysA.length === keysB.length && keysA.every((k) => Object.hasOwn(b, k) && jsonDeepEqual(a[k], b[k]));
+  }
+  return false;
+}
+
 function validateAgainstSchema(schema, value, path = 'arguments') {
   if (!isPlainObject(schema)) return null;
   if (schema.type !== undefined) {
@@ -44,15 +58,19 @@ function validateAgainstSchema(schema, value, path = 'arguments') {
       return `${path} must be ${allowedTypes.join(' or ')}`;
     }
   }
-  if (Array.isArray(schema.enum) && !schema.enum.some((v) => Object.is(v, value))) {
+  if (Array.isArray(schema.enum) && !schema.enum.some((v) => jsonDeepEqual(v, value))) {
     return `${path} must match one of the allowed enum values`;
   }
   if (typeof value === 'string') {
-    if (typeof schema.minLength === 'number' && value.length < schema.minLength) {
-      return `${path} length must be >= ${schema.minLength}`;
-    }
-    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) {
-      return `${path} length must be <= ${schema.maxLength}`;
+    if (typeof schema.minLength === 'number' || typeof schema.maxLength === 'number') {
+      let cpLen = 0;
+      for (const _cp of value) cpLen += 1;
+      if (typeof schema.minLength === 'number' && cpLen < schema.minLength) {
+        return `${path} length must be >= ${schema.minLength}`;
+      }
+      if (typeof schema.maxLength === 'number' && cpLen > schema.maxLength) {
+        return `${path} length must be <= ${schema.maxLength}`;
+      }
     }
   }
   if (typeof value === 'number') {
@@ -238,11 +256,24 @@ export function createMcpWorkerHandler(config) {
       return jsonResponse(prm, 200, {}, respSecurity);
     }
 
-    if (url.pathname === '/.well-known/oauth-authorization-server') {
+    const asMeta = authGate.authorizationServerMetadata(origin);
+    let expectedAsWellKnown = '/.well-known/oauth-authorization-server';
+    if (asMeta) {
+      try {
+        const issuerUrl = new URL(asMeta.issuer);
+        let issuerPath = issuerUrl.pathname;
+        while (issuerPath.endsWith('/')) issuerPath = issuerPath.slice(0, -1);
+        expectedAsWellKnown = issuerPath
+          ? `/.well-known/oauth-authorization-server${issuerPath}`
+          : '/.well-known/oauth-authorization-server';
+      } catch {
+        expectedAsWellKnown = '/.well-known/oauth-authorization-server';
+      }
+    }
+    if (url.pathname === '/.well-known/oauth-authorization-server' || (asMeta && url.pathname === expectedAsWellKnown)) {
       if (method !== 'GET' && method !== 'HEAD') {
         return jsonResponse({ error: 'method_not_allowed' }, 405, { allow: 'GET, HEAD' }, respSecurity);
       }
-      const asMeta = authGate.authorizationServerMetadata(origin);
       if (!asMeta) {
         return jsonResponse({ error: 'oauth_not_configured' }, 404, {}, respSecurity);
       }
@@ -318,7 +349,8 @@ export function createMcpWorkerHandler(config) {
 
     if (method === 'GET' || method === 'HEAD') {
       const accept = String(request.headers.get('accept') || '').toLowerCase();
-      if (method === 'GET' && accept.includes('text/event-stream') && !accept.includes('application/json')) {
+      const wantsSse = accept.split(',').some((part) => part.split(';')[0].trim() === 'text/event-stream');
+      if (method === 'GET' && wantsSse) {
         return jsonResponse(
           { error: 'method_not_allowed', detail: 'Server does not offer GET SSE streams' },
           405,
@@ -449,12 +481,17 @@ export function createMcpWorkerHandler(config) {
           }
           const staticRes = resourceMap.get(uri);
           if (typeof config.readResource === 'function') {
-            const loaded = await config.readResource(uri, { ...runtimeCtx, request, url, resource: staticRes || null });
-            if (!loaded) {
-              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown resource: ${uri}` } } };
+            try {
+              const loaded = await config.readResource(uri, { ...runtimeCtx, request, url, resource: staticRes || null });
+              if (!loaded) {
+                return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown resource: ${uri}` } } };
+              }
+              const contents = Array.isArray(loaded.contents) ? loaded.contents : [loaded];
+              return { status: 200, payload: { jsonrpc: '2.0', id, result: { contents } } };
+            } catch (err) {
+              const message = err instanceof Error && err.message ? err.message : 'Internal error';
+              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INTERNAL_ERROR, message } } };
             }
-            const contents = Array.isArray(loaded.contents) ? loaded.contents : [loaded];
-            return { status: 200, payload: { jsonrpc: '2.0', id, result: { contents } } };
           }
           if (!staticRes || (staticRes.text === undefined && staticRes.blob === undefined)) {
             return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown resource: ${uri}` } } };
@@ -492,11 +529,16 @@ export function createMcpWorkerHandler(config) {
           }
           const staticPrompt = promptMap.get(name);
           if (typeof config.getPrompt === 'function') {
-            const loaded = await config.getPrompt(name, args, { ...runtimeCtx, request, url, prompt: staticPrompt || null });
-            if (!loaded) {
-              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown prompt: ${name}` } } };
+            try {
+              const loaded = await config.getPrompt(name, args, { ...runtimeCtx, request, url, prompt: staticPrompt || null });
+              if (!loaded) {
+                return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown prompt: ${name}` } } };
+              }
+              return { status: 200, payload: { jsonrpc: '2.0', id, result: loaded } };
+            } catch (err) {
+              const message = err instanceof Error && err.message ? err.message : 'Internal error';
+              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INTERNAL_ERROR, message } } };
             }
-            return { status: 200, payload: { jsonrpc: '2.0', id, result: loaded } };
           }
           if (!staticPrompt || !Array.isArray(staticPrompt.messages)) {
             return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown prompt: ${name}` } } };

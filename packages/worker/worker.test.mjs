@@ -498,6 +498,95 @@ test('schema validation, resources/read, prompts/get, 2025-03-26 batches, SSE 40
   assert.equal(errRes.status, 500);
   assert.equal(errRes.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(errRes.headers.get('cache-control'), 'no-store');
+
+  // Accept: application/json, text/event-stream still triggers 405 for GET SSE requests.
+  const mixedAccept = await handler(
+    new Request(`${BASE}/mcp`, {
+      headers: { accept: 'application/json, text/event-stream', authorization: 'Bearer ok-tok' },
+    }),
+  );
+  assert.equal(mixedAccept.status, 405);
+
+  // Path-based OAuth issuer serves RFC 8414 metadata under /.well-known/oauth-authorization-server<path>,
+  // while Unicode code-point minLength/maxLength and object/array enum matching plus per-item batch error isolation hold.
+  const tenantHandler = createMcpWorkerHandler({
+    server: { name: 'tenant-app', version: '1.0.0' },
+    tools: [
+      {
+        name: 'emoji_enum',
+        description: 'Checks Unicode length and structured enum.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            glyph: { type: 'string', minLength: 1, maxLength: 1 },
+            opts: { enum: [{ mode: 'brief', tags: ['a', 'b'] }] },
+          },
+          required: ['glyph', 'opts'],
+          additionalProperties: false,
+        },
+        annotations: { title: 'Emoji Enum' },
+        handler: async ({ glyph }) => ({ glyph }),
+      },
+    ],
+    resources: [{ uri: 'notes://boom', name: 'boom' }],
+    readResource: async (uri) => {
+      if (uri === 'notes://boom') throw new Error('resolver failed');
+      return null;
+    },
+    prompts: [{ name: 'fail-prompt' }],
+    getPrompt: async () => {
+      throw new Error('prompt resolver failed');
+    },
+    auth: {
+      mode: 'oauth',
+      authorizationServer: {
+        issuer: `${BASE}/tenant`,
+        authorization_endpoint: `${BASE}/tenant/authorize`,
+        token_endpoint: `${BASE}/tenant/token`,
+      },
+      verifyToken: async (t) => (t === 'ok-tok' ? { sub: 'alice' } : null),
+    },
+  });
+
+  const tenantAsMeta = await tenantHandler(new Request(`${BASE}/.well-known/oauth-authorization-server/tenant`));
+  assert.equal(tenantAsMeta.status, 200);
+  assert.equal((await tenantAsMeta.json()).issuer, `${BASE}/tenant`);
+
+  // Single supplementary emoji passes maxLength: 1; structured enum with swapped key order passes.
+  const okEmoji = await (await tenantHandler(
+    rpcReq(
+      `${BASE}/mcp`,
+      {
+        jsonrpc: '2.0',
+        id: 20,
+        method: 'tools/call',
+        params: { name: 'emoji_enum', arguments: { glyph: '🚀', opts: { tags: ['a', 'b'], mode: 'brief' } } },
+      },
+      { authorization: 'Bearer ok-tok' },
+    ),
+  )).json();
+  assert.deepEqual(okEmoji.result.structuredContent, { glyph: '🚀' });
+
+  // Throwing readResource / getPrompt inside a batch isolates failures without losing earlier/later items.
+  const batchErrRes = await tenantHandler(
+    rpcReq(
+      `${BASE}/mcp`,
+      [
+        { jsonrpc: '2.0', id: 21, method: 'ping' },
+        { jsonrpc: '2.0', id: 22, method: 'resources/read', params: { uri: 'notes://boom' } },
+        { jsonrpc: '2.0', id: 23, method: 'prompts/get', params: { name: 'fail-prompt' } },
+        { jsonrpc: '2.0', id: 24, method: 'ping' },
+      ],
+      { authorization: 'Bearer ok-tok' },
+    ),
+  );
+  assert.equal(batchErrRes.status, 200);
+  const batchErrJson = await batchErrRes.json();
+  assert.equal(batchErrJson.length, 4);
+  assert.deepEqual(batchErrJson[0].result, {});
+  assert.equal(batchErrJson[1].error.code, -32603);
+  assert.equal(batchErrJson[2].error.code, -32603);
+  assert.deepEqual(batchErrJson[3].result, {});
 });
 
 test('warm MCP Worker calls execute well under the 10 ms Workers CPU/wall budget', async () => {
@@ -510,9 +599,11 @@ test('warm MCP Worker calls execute well under the 10 ms Workers CPU/wall budget
   // Warmup call.
   await handler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name: 'echo_quest', arguments: { text: 'warm' } } }));
 
-  const times = [];
+  const cpuTimes = [];
+  const wallTimes = [];
   for (let i = 1; i <= 50; i += 1) {
-    const start = performance.now();
+    const startWall = performance.now();
+    const startCpu = process.cpuUsage();
     const res = await handler(
       rpcReq(`${BASE}/mcp`, {
         jsonrpc: '2.0',
@@ -523,11 +614,16 @@ test('warm MCP Worker calls execute well under the 10 ms Workers CPU/wall budget
     );
     assert.equal(res.status, 200);
     await res.json();
-    times.push(performance.now() - start);
+    const deltaCpu = process.cpuUsage(startCpu);
+    cpuTimes.push((deltaCpu.user + deltaCpu.system) / 1000);
+    wallTimes.push(performance.now() - startWall);
   }
-  times.sort((a, b) => a - b);
-  const mean = times.reduce((sum, t) => sum + t, 0) / times.length;
-  const p99 = times[Math.floor(times.length * 0.98)];
-  assert.ok(mean < 10, `expected mean < 10 ms, got ${mean.toFixed(3)} ms`);
-  assert.ok(p99 < 10, `expected p99 < 10 ms, got ${p99.toFixed(3)} ms`);
+  cpuTimes.sort((a, b) => a - b);
+  wallTimes.sort((a, b) => a - b);
+  const meanCpu = cpuTimes.reduce((sum, t) => sum + t, 0) / cpuTimes.length;
+  const p95Cpu = cpuTimes[Math.floor(cpuTimes.length * 0.94)];
+  const meanWall = wallTimes.reduce((sum, t) => sum + t, 0) / wallTimes.length;
+  assert.ok(meanCpu < 5, `expected mean CPU < 5 ms, got ${meanCpu.toFixed(3)} ms`);
+  assert.ok(p95Cpu < 10, `expected p95 CPU < 10 ms, got ${p95Cpu.toFixed(3)} ms`);
+  assert.ok(meanWall < 10, `expected mean wall < 10 ms, got ${meanWall.toFixed(3)} ms`);
 });

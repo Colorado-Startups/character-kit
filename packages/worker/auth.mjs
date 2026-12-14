@@ -91,13 +91,21 @@ function hasValidAuthServerEndpoints(asMeta) {
   );
 }
 
+function stripTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function originOfServer(raw) {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
   try {
     return new URL(trimmed).origin;
   } catch {
-    return trimmed.replace(/\/+$/, '').toLowerCase();
+    return stripTrailingSlashes(trimmed).toLowerCase();
   }
 }
 
