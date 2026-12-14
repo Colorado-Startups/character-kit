@@ -97,6 +97,10 @@ export interface McpWorkerHandlerConfig {
 
 export const AUTH_MODES: ReadonlySet<AuthMode>;
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[];
+export const LATEST_PROTOCOL_VERSION: '2026-07-28';
+export const DEFAULT_PROTOCOL_VERSION: string;
+export const LEGACY_PROTOCOL_VERSION: '2025-06-18';
+export const DUAL_SPEC_PROTOCOL_VERSIONS: readonly string[];
 export const DEFAULT_CSP: string;
 export const DEFAULT_MAX_BODY_BYTES: number;
 
