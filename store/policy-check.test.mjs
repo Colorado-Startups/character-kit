@@ -81,7 +81,7 @@ test('validateStoreApp accepts sample-app in non-store mode and blocks version, 
     const bad = validateStoreApp(dir);
     assert.equal(bad.ok, false);
     assert.ok(bad.errors.some((e) => e.includes('MSIX requirement')));
-    assert.ok(bad.errors.some((e) => e.includes('must match Cargo target')));
+    assert.ok(bad.errors.some((e) => e.includes('must match built Cargo target')));
     assert.ok(bad.errors.some((e) => e.includes('app-sandbox')));
     assert.ok(bad.errors.some((e) => e.includes('forbidden permission "allow-secret-get"')));
   } finally {
@@ -89,21 +89,41 @@ test('validateStoreApp accepts sample-app in non-store mode and blocks version, 
   }
 });
 
-test('validateStoreApp rejects unexpanded template placeholders and missing MSIX logos, and supports [[bin]] renames', () => {
+test('validateStoreApp rejects unexpanded template placeholders and missing MSIX logos, and handles Cargo comments and required-features', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ck-store-bin-'));
   try {
     buildFixtureStoreApp(dir);
     const srcTauri = join(dir, 'src-tauri');
 
-    // Renamed [[bin]] target matching AppxManifest Executable passes cleanly.
+    // Trailing comment on [package] header still catches Executable mismatches.
     const cargoPath = join(srcTauri, 'Cargo.toml');
-    writeFileSync(cargoPath, `${readFileSync(cargoPath, 'utf8')}\n[[bin]]\nname = "custom-bin"\n`);
+    const origCargo = readFileSync(cargoPath, 'utf8');
+    writeFileSync(cargoPath, origCargo.replace('[package]', '[package] # Store shell'));
     const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
-    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('sample-character.exe', 'custom-bin.exe'));
+    const origXml = readFileSync(xmlPath, 'utf8');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'wrong.exe'));
+    const commentMismatch = validateStoreApp(dir);
+    assert.equal(commentMismatch.ok, false);
+    assert.ok(commentMismatch.errors.some((e) => e.includes('must match built Cargo target')));
+
+    // Non-default feature-gated [[bin]] target cannot satisfy Store Executable; default feature enables it.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[[bin]]\nname = "diagnostics"\nrequired-features = ["diagnostics"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'diagnostics.exe'));
+    const unbuiltRes = validateStoreApp(dir);
+    assert.equal(unbuiltRes.ok, false);
+    assert.ok(unbuiltRes.errors.some((e) => e.includes('must match built Cargo target')));
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[features]\ndefault = ["diagnostics"]\ndiagnostics = []\n\n[[bin]]\nname = "diagnostics"\nrequired-features = ["diagnostics"]\n`
+    );
     assert.equal(validateStoreApp(dir).ok, true);
 
     // Unsubstituted build-time placeholder and missing StoreLogo fail cleanly.
-    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('Sample Character', '{{DISPLAY_NAME}}'));
+    writeFileSync(xmlPath, origXml.replace('Sample Character', '{{DISPLAY_NAME}}'));
     rmSync(join(srcTauri, 'icons', 'StoreLogo.png'));
     const failRes = validateStoreApp(dir);
     assert.equal(failRes.ok, false);
