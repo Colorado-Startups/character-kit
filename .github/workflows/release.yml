@@ -1,0 +1,154 @@
+name: release
+
+# Verifies Character Kit workspace integrity and OSV lockfiles before creating a GitHub Release on v* tags.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: Install Linux Tauri libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+
+      - name: Run workspace Rust and Node test suites
+        run: |
+          rustup show active-toolchain
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          cargo check --locked --manifest-path sample-app/src-tauri/Cargo.toml
+          node --test "tools/*.test.mjs"
+
+      - name: Install SHA256-verified osv-scanner
+        env:
+          OSV_URL: https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_amd64
+          OSV_SHA256: 160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/osv-scanner" "$OSV_URL"
+          echo "$OSV_SHA256  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+
+      - name: Audit Cargo lockfiles with fail-closed unmaintained-notice classification
+        run: |
+          set -euo pipefail
+          touch "$RUNNER_TEMP/osv-empty.toml"
+          idx=0
+          for lock in Cargo.lock sample-app/src-tauri/Cargo.lock; do
+            idx=$((idx + 1))
+            rc=0
+            "$RUNNER_TEMP/osv-scanner" scan source \
+              --config "$RUNNER_TEMP/osv-empty.toml" \
+              --format json --all-packages \
+              --output-file "$RUNNER_TEMP/osv-${idx}.json" \
+              -L "$lock" > /dev/null 2>&1 || rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+              echo "::error::osv-scanner failed unexpectedly on $lock with exit code $rc"
+              exit 1
+            fi
+          done
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import json, os, pathlib, sys
+
+          tmp = pathlib.Path(sys.argv[1])
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          findings = []
+          notices = []
+
+          def is_unmaintained_vuln(v):
+              vid = v.get("id", "")
+              if vid.upper().startswith(("CVE-", "GHSA-")):
+                  return False
+              if v.get("severity") or v.get("database_specific", {}).get("severity"):
+                  return False
+              db_info = v.get("database_specific", {}).get("informational")
+              if db_info == "unmaintained":
+                  return True
+              if db_info:
+                  return False
+              affected = v.get("affected") or []
+              return bool(affected) and all(
+                  a.get("database_specific", {}).get("informational") == "unmaintained"
+                  for a in affected
+              )
+
+          for p in sorted(tmp.glob("osv-*.json")):
+              data = json.loads(p.read_text())
+              results = data.get("results") or []
+              if not results:
+                  raise SystemExit(f"Empty scan results in {p.name}")
+              for res in results:
+                  for pkg in res.get("packages") or []:
+                      vulns = {v["id"]: v for v in pkg.get("vulnerabilities") or []}
+                      for grp in pkg.get("groups") or []:
+                          ids = grp.get("ids") or []
+                          aliases = grp.get("aliases") or []
+                          matched = [vulns[i] for i in ids if i in vulns]
+                          pure_notice = (
+                              not grp.get("max_severity")
+                              and bool(ids)
+                              and len(matched) == len(ids)
+                              and not any(x.upper().startswith(("CVE-", "GHSA-")) for x in ids + aliases)
+                              and all(is_unmaintained_vuln(v) for v in matched)
+                          )
+                          entry = f"{pkg['package']['name']} {pkg['package'].get('version', '')}: {', '.join(ids)}"
+                          if pure_notice:
+                              notices.append(entry)
+                          else:
+                              findings.append(entry)
+
+          lines = ["## Dependency Audit", f"- Security vulnerabilities: **{len(findings)}**", f"- Upstream unmaintained notices: **{len(notices)}**"]
+          for n in notices[:20]:
+              lines.append(f"  - notice: `{n}`")
+          for f in findings:
+              lines.append(f"  - FAIL: `{f}`")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(text)
+          if findings:
+              raise SystemExit(1)
+          PY
+
+  publish:
+    needs: verify
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release for tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then
+            prerelease+=(--prerelease)
+          fi
+          gh release create "$TAG" --verify-tag --repo "$REPO" --title "character-kit $TAG" "${prerelease[@]}" --generate-notes
