@@ -33,6 +33,16 @@ export interface ServerJsonConfig {
   tools?: PackToolDefinition[];
 }
 
+export interface McpbServerConfig {
+  type: 'node' | 'python' | 'binary';
+  entry_point: string;
+  mcp_config: {
+    command: string;
+    args?: string[];
+    env?: Record<string, string>;
+  };
+}
+
 export interface McpbConfig {
   id: string;
   displayName?: string;
@@ -42,14 +52,27 @@ export interface McpbConfig {
   license?: string;
   homepage?: string;
   documentation?: string;
-  mcpUrl?: string;
   author?: {
     name?: string;
     url?: string;
   };
-  server?: Record<string, unknown>;
+  server: McpbServerConfig;
   tools?: PackToolDefinition[];
   files?: ZipEntry[];
+}
+
+export interface OpenAiOAuthConfig {
+  client: {
+    mode: 'dcr' | 'provided' | 'cimd';
+    clientId?: string;
+    tokenEndpointAuthMethod?: string;
+  };
+  authorizationUrl: string;
+  tokenUrl: string;
+  authorizationServerBase?: string;
+  resource?: string;
+  baseScopes?: string[];
+  defaultScopes?: string[];
 }
 
 export interface OpenAiPluginConfig {
@@ -72,6 +95,7 @@ export interface OpenAiPluginConfig {
   termsUrl?: string;
   mcpUrl: string;
   authType?: 'none' | 'oauth';
+  oauth?: OpenAiOAuthConfig;
   defaultPrompt?: string[];
   composerIconPath?: string;
   logoPath?: string;

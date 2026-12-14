@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // CLI entrypoint for generating server.json, .mcpb, --openai-zip, and M365 Copilot packages.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, dirname, join, relative, resolve } from 'node:path';
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   assertSafePublicUrl,
@@ -68,17 +68,22 @@ export function parsePackCli(argv) {
 
 function readAssetEntries(baseDir, items) {
   if (!Array.isArray(items)) return [];
+  const realBase = realpathSync(baseDir);
   return items.map((item) => {
     if (typeof item?.content === 'string' || item?.content instanceof Uint8Array) {
       return { path: item.path, content: item.content };
     }
     if (typeof item?.source === 'string') {
       const absSource = resolve(baseDir, item.source);
-      const rel = relative(baseDir, absSource);
-      if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+      const realSource = realpathSync(absSource);
+      const rel = relative(realBase, realSource);
+      if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
         throw new Error(`Asset source escapes config directory: ${item.source}`);
       }
-      return { path: item.path, content: readFileSync(absSource) };
+      if (!statSync(realSource).isFile()) {
+        throw new Error(`Asset source is not a regular file: ${item.source}`);
+      }
+      return { path: item.path, content: readFileSync(realSource) };
     }
     throw new TypeError(`Asset entry "${item?.path}" needs content or source`);
   });

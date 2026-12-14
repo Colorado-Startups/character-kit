@@ -122,6 +122,32 @@ function jsonText(obj) {
   return `${JSON.stringify(obj, null, 2)}\n`;
 }
 
+function expandUrlTemplateForCheck(url, label) {
+  let out = '';
+  let i = 0;
+  while (i < url.length) {
+    const ch = url[i];
+    if (ch === '{') {
+      const close = url.indexOf('}', i + 1);
+      if (close === -1) {
+        throw new TypeError(`${label} has an unclosed placeholder`);
+      }
+      const name = url.slice(i + 1, close);
+      if (!name || name.includes('{') || !/^[A-Za-z0-9_.-]+$/.test(name)) {
+        throw new TypeError(`${label} has an invalid placeholder: {${name}}`);
+      }
+      out += 'var';
+      i = close + 1;
+    } else if (ch === '}') {
+      throw new TypeError(`${label} has an unmatched closing brace`);
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return assertSafePublicUrl(out, label, { allowLocalhostHttp: false });
+}
+
 export function buildServerJson(config) {
   if (!isPlainObject(config)) {
     throw new TypeError('config must be an object');
@@ -145,10 +171,10 @@ export function buildServerJson(config) {
     }
     const type = requireNonEmptyString(remote.type || 'streamable-http', `remotes[${idx}].type`);
     const url = requireNonEmptyString(remote.url, `remotes[${idx}].url`);
-    if (!url.includes('{')) {
+    if (!url.includes('{') && !url.includes('}')) {
       assertSafePublicUrl(url, `remotes[${idx}].url`, { allowLocalhostHttp: false });
-    } else if (!url.startsWith('https://')) {
-      throw new TypeError(`remotes[${idx}].url template must use https://`);
+    } else {
+      expandUrlTemplateForCheck(url, `remotes[${idx}].url`);
     }
     return {
       type,
@@ -172,6 +198,34 @@ export function buildServerJson(config) {
   };
 }
 
+const MCPB_SERVER_TYPES = new Set(['node', 'python', 'binary']);
+
+function validateMcpbServer(server) {
+  if (!isPlainObject(server)) {
+    throw new TypeError('MCPB 0.3 requires a server object (type, entry_point, mcp_config)');
+  }
+  const type = requireNonEmptyString(server.type, 'server.type');
+  if (!MCPB_SERVER_TYPES.has(type)) {
+    throw new TypeError(`MCPB server.type must be node, python, or binary (got ${type})`);
+  }
+  const entryPoint = requireNonEmptyString(server.entry_point, 'server.entry_point');
+  if (!isPlainObject(server.mcp_config)) {
+    throw new TypeError('MCPB server.mcp_config must be an object with command');
+  }
+  const command = requireNonEmptyString(server.mcp_config.command, 'server.mcp_config.command');
+  const args = Array.isArray(server.mcp_config.args) ? server.mcp_config.args.map(String) : undefined;
+  const env = isPlainObject(server.mcp_config.env) ? server.mcp_config.env : undefined;
+  return {
+    type,
+    entry_point: entryPoint,
+    mcp_config: {
+      command,
+      ...(args ? { args } : {}),
+      ...(env ? { env } : {}),
+    },
+  };
+}
+
 export function buildMcpbBundle(config) {
   if (!isPlainObject(config)) {
     throw new TypeError('config must be an object');
@@ -184,7 +238,7 @@ export function buildMcpbBundle(config) {
   const tools = Array.isArray(config.tools) ? validateToolAnnotations(config.tools) : [];
   const homepage = config.homepage ? assertSafePublicUrl(config.homepage, 'homepage').toString() : undefined;
   const documentation = config.documentation ? assertSafePublicUrl(config.documentation, 'documentation').toString() : undefined;
-  const mcpUrl = config.mcpUrl ? assertSafePublicUrl(config.mcpUrl, 'mcpUrl').toString() : undefined;
+  const server = validateMcpbServer(config.server);
 
   const manifest = {
     manifest_version: '0.3',
@@ -199,12 +253,7 @@ export function buildMcpbBundle(config) {
     ...(homepage ? { homepage } : {}),
     ...(documentation ? { documentation } : {}),
     license: requireNonEmptyString(config.license || 'Apache-2.0', 'license'),
-    ...(isPlainObject(config.server) ? { server: config.server } : mcpUrl ? {
-      server: {
-        type: 'streamable-http',
-        url: mcpUrl,
-      },
-    } : {}),
+    server,
     ...(tools.length > 0 ? {
       tools: tools.map((t) => ({ name: t.name, title: t.annotations.title, description: t.description })),
     } : {}),
@@ -218,6 +267,47 @@ export function buildMcpbBundle(config) {
     manifest,
     entries,
     zip: buildZip(entries),
+  };
+}
+
+const OPENAI_CLIENT_MODES = new Set(['dcr', 'provided', 'cimd']);
+
+function buildOpenAiOAuthAuth(oauth) {
+  if (!isPlainObject(oauth)) {
+    throw new TypeError('OpenAI oauth authType requires an oauth configuration object');
+  }
+  if ('clientSecret' in oauth || 'client_secret' in oauth || 'clientSecret' in (oauth.client || {}) || 'client_secret' in (oauth.client || {})) {
+    throw new TypeError('OpenAI plugin bundle must never contain client secrets');
+  }
+  if (!isPlainObject(oauth.client)) {
+    throw new TypeError('oauth.client object is required (mode: dcr | provided | cimd)');
+  }
+  const clientMode = requireNonEmptyString(oauth.client.mode, 'oauth.client.mode');
+  if (!OPENAI_CLIENT_MODES.has(clientMode)) {
+    throw new TypeError(`oauth.client.mode must be dcr, provided, or cimd (got ${clientMode})`);
+  }
+  const client = {
+    mode: clientMode,
+    ...(clientMode === 'provided'
+      ? { clientId: requireNonEmptyString(oauth.client.clientId, 'oauth.client.clientId') }
+      : oauth.client.clientId ? { clientId: requireNonEmptyString(oauth.client.clientId, 'oauth.client.clientId') } : {}),
+    ...(oauth.client.tokenEndpointAuthMethod
+      ? { tokenEndpointAuthMethod: requireNonEmptyString(oauth.client.tokenEndpointAuthMethod, 'oauth.client.tokenEndpointAuthMethod') }
+      : {}),
+  };
+  const authorizationUrl = assertSafePublicUrl(oauth.authorizationUrl, 'oauth.authorizationUrl').toString();
+  const tokenUrl = assertSafePublicUrl(oauth.tokenUrl, 'oauth.tokenUrl').toString();
+  return {
+    type: 'oauth',
+    client,
+    authorizationUrl,
+    tokenUrl,
+    ...(oauth.authorizationServerBase
+      ? { authorizationServerBase: assertSafePublicUrl(oauth.authorizationServerBase, 'oauth.authorizationServerBase').toString() }
+      : {}),
+    ...(oauth.resource ? { resource: assertSafePublicUrl(oauth.resource, 'oauth.resource').toString() } : {}),
+    ...(Array.isArray(oauth.baseScopes) ? { baseScopes: oauth.baseScopes.map(String) } : {}),
+    ...(Array.isArray(oauth.defaultScopes) ? { defaultScopes: oauth.defaultScopes.map(String) } : {}),
   };
 }
 
@@ -235,13 +325,19 @@ export function buildOpenAiPluginBundle(config) {
   const privacyPolicyURL = assertSafePublicUrl(config.privacyPolicyURL, 'privacyPolicyURL').toString();
   const termsOfServiceURL = assertSafePublicUrl(config.termsOfServiceURL || config.termsUrl, 'termsOfServiceURL').toString();
   const mcpUrl = assertSafePublicUrl(config.mcpUrl, 'mcpUrl').toString();
+  const pluginSchema = config.pluginSchema
+    ? assertSafePublicUrl(config.pluginSchema, 'pluginSchema').toString()
+    : 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json';
+  const mcpSchema = config.mcpSchema
+    ? assertSafePublicUrl(config.mcpSchema, 'mcpSchema').toString()
+    : 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json';
 
   if (Array.isArray(config.tools)) {
     validateToolAnnotations(config.tools);
   }
 
   const pluginJson = {
-    $schema: config.pluginSchema || 'https://agent-plugins.org/schemas/v1/plugin.schema.json',
+    $schema: pluginSchema,
     name: id,
     version,
     description: shortDescription,
@@ -268,12 +364,12 @@ export function buildOpenAiPluginBundle(config) {
     },
   };
 
-  const authMode = config.authType === 'oauth' ? { type: 'oauth' } : { type: 'none' };
+  const authMode = config.authType === 'oauth' ? buildOpenAiOAuthAuth(config.oauth) : { type: 'none' };
   const mcpJson = {
-    $schema: config.mcpSchema || 'https://agent-plugins.org/schemas/v1/mcp.schema.json',
+    $schema: mcpSchema,
     mcpServers: {
       [id]: {
-        type: 'http',
+        type: 'streamable-http',
         url: mcpUrl,
         extensions: {
           'com.openai': {
@@ -354,8 +450,8 @@ export function buildM365Bundle(config) {
   };
 
   const aiPluginJson = {
-    $schema: 'https://aka.ms/json-schemas/copilot-extensions/v2.2/plugin.schema.json',
-    schema_version: 'v2.2',
+    $schema: 'https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json',
+    schema_version: 'v2.4',
     name_for_human: name,
     description_for_human: shortDescription,
     description_for_model: longDescription,

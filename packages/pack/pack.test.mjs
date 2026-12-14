@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -53,6 +53,8 @@ test('buildZip produces deterministic reproducible archives and blocks path trav
   assert.throws(() => normalizeZipPath('/etc/passwd'), TypeError);
   assert.throws(() => normalizeZipPath('dir\\file.txt'), TypeError);
   assert.throws(() => normalizeZipPath('bad\0path'), TypeError);
+  assert.throws(() => normalizeZipPath('a'.repeat(65536)), RangeError);
+  assert.throws(() => buildZip([]), TypeError);
   assert.throws(() => buildZip([{ path: 'dup.txt', content: '1' }, { path: 'dup.txt', content: '2' }]), TypeError);
 });
 
@@ -85,22 +87,64 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
     version: '1.0.0',
     websiteUrl: 'https://demo.coloradostartups.org/',
     repository: { url: 'https://github.com/Colorado-Startups/demo' },
-    remotes: [{ url: 'https://demo.coloradostartups.org/mcp' }],
+    remotes: [{ url: 'https://{mcp_host}/mcp', variables: { mcp_host: { isRequired: true } } }],
     tools: sampleTools(),
   });
   assert.equal(server.$schema, SERVER_SCHEMA_URL);
   assert.equal(server.websiteUrl, 'https://demo.coloradostartups.org');
   assert.equal(server.remotes[0].type, 'streamable-http');
+  assert.equal(server.remotes[0].url, 'https://{mcp_host}/mcp');
 
+  // Templated remotes still enforce embedded-credential, PRC-domain, and placeholder validation.
+  assert.throws(
+    () => buildServerJson({
+      name: 'bad-cred',
+      title: 'Bad',
+      description: 'Bad',
+      version: '1.0.0',
+      websiteUrl: 'https://example.org',
+      repository: { url: 'https://github.com/example/bad' },
+      remotes: [{ url: 'https://user:pass@api.deepseek.com/{tenant}/mcp' }],
+    }),
+    /credentials/,
+  );
+  assert.throws(
+    () => buildServerJson({
+      name: 'bad-prc',
+      title: 'Bad',
+      description: 'Bad',
+      version: '1.0.0',
+      websiteUrl: 'https://example.org',
+      repository: { url: 'https://github.com/example/bad' },
+      remotes: [{ url: 'https://mcp.example.cn/{tenant}/mcp' }],
+    }),
+    /PRC-hosted/,
+  );
+
+  // MCPB 0.3 requires local stdio server runtime config and rejects missing server.
+  assert.throws(
+    () => buildMcpbBundle({
+      id: 'bad-mcpb',
+      displayName: 'Bad',
+      version: '1.0.0',
+      description: 'Missing server',
+    }),
+    /MCPB 0\.3 requires/,
+  );
   const mcpb = buildMcpbBundle({
     id: 'demo-app',
     displayName: 'Demo App',
     version: '1.0.0',
     description: 'Fictional MCPB bundle.',
-    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    server: {
+      type: 'node',
+      entry_point: 'dist/index.js',
+      mcp_config: { command: 'node', args: ['dist/index.js'] },
+    },
     tools: sampleTools(),
   });
   assert.equal(mcpb.manifest.manifest_version, '0.3');
+  assert.equal(mcpb.manifest.server.type, 'node');
   assert.equal(mcpb.manifest.tools[0].title, 'List Community Halls');
   assert.ok(mcpb.zip.length > 0);
 
@@ -117,9 +161,48 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
     skillMarkdown: '# Demo Skill\n',
     tools: sampleTools(),
   });
+  assert.equal(openai.pluginJson.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+  assert.equal(openai.mcpJson.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
   assert.equal(openai.pluginJson.extensions['com.openai'].interface.termsOfServiceURL, 'https://coloradostartups.org/terms/');
+  assert.equal(openai.mcpJson.mcpServers['demo-app'].type, 'streamable-http');
   assert.deepEqual(openai.mcpJson.mcpServers['demo-app'].extensions['com.openai'].auth, { type: 'none' });
   assert.ok(openai.entries.some((e) => e.path === 'skills/demo-app/SKILL.md'));
+
+  // OpenAI OAuth bundle requires explicit URLs + client mode and refuses client secrets.
+  const openaiOauth = buildOpenAiPluginBundle({
+    id: 'demo-oauth',
+    displayName: 'Demo OAuth',
+    shortDescription: 'OAuth OpenAI plugin',
+    version: '1.0.0',
+    websiteURL: 'https://demo.coloradostartups.org',
+    supportURL: 'https://coloradostartups.org/contact/',
+    privacyPolicyURL: 'https://coloradostartups.org/privacy/',
+    termsOfServiceURL: 'https://coloradostartups.org/terms/',
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    authType: 'oauth',
+    oauth: {
+      client: { mode: 'dcr' },
+      authorizationUrl: 'https://demo.coloradostartups.org/authorize',
+      tokenUrl: 'https://demo.coloradostartups.org/token',
+      baseScopes: ['demo:read'],
+    },
+  });
+  assert.equal(openaiOauth.mcpJson.mcpServers['demo-oauth'].extensions['com.openai'].auth.authorizationUrl, 'https://demo.coloradostartups.org/authorize');
+  assert.throws(
+    () => buildOpenAiPluginBundle({
+      id: 'bad-oauth',
+      displayName: 'Bad OAuth',
+      shortDescription: 'Missing oauth metadata',
+      version: '1.0.0',
+      websiteURL: 'https://demo.coloradostartups.org',
+      supportURL: 'https://coloradostartups.org/contact/',
+      privacyPolicyURL: 'https://coloradostartups.org/privacy/',
+      termsOfServiceURL: 'https://coloradostartups.org/terms/',
+      mcpUrl: 'https://demo.coloradostartups.org/mcp',
+      authType: 'oauth',
+    }),
+    /requires an oauth configuration/,
+  );
 
   const m365 = buildM365Bundle({
     id: 'demo-app',
@@ -136,14 +219,18 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
   });
   assert.equal(m365.manifestJson.manifestVersion, '1.19');
   assert.equal(m365.declarativeAgentJson.version, 'v1.3');
+  assert.equal(m365.aiPluginJson.$schema, 'https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json');
+  assert.equal(m365.aiPluginJson.schema_version, 'v2.4');
   assert.equal(m365.aiPluginJson.runtimes[0].auth.type, 'OAuthPluginVault');
   assert.equal(m365.aiPluginJson.runtimes[0].auth.client_secret, undefined);
 });
 
-test('runPackCli writes requested outputs, enforces asset confinement, and verifies ZIP readability', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'character-kit-pack-'));
+test('runPackCli writes requested outputs, blocks symlinks and path escapes, and verifies ZIP readability', () => {
+  const outer = mkdtempSync(join(tmpdir(), 'character-kit-pack-outer-'));
+  const dir = join(outer, 'work');
   try {
     mkdirSync(join(dir, 'assets'), { recursive: true });
+    writeFileSync(join(outer, 'secret.txt'), 'TOP-SECRET-OUTSIDE');
     writeFileSync(join(dir, 'assets', 'icon-48.png'), 'png48');
     const cfg = {
       slug: 'demo',
@@ -162,6 +249,7 @@ test('runPackCli writes requested outputs, enforces asset confinement, and verif
       repository: { url: 'https://github.com/Colorado-Startups/demo' },
       remotes: [{ url: 'https://demo.coloradostartups.org/mcp' }],
       mcpUrl: 'https://demo.coloradostartups.org/mcp',
+      server: { type: 'node', entry_point: 'dist/index.js', mcp_config: { command: 'node', args: ['dist/index.js'] } },
       tools: sampleTools(),
       openai: {
         id: 'demo',
@@ -208,10 +296,15 @@ test('runPackCli writes requested outputs, enforces asset confinement, and verif
     assert.throws(() => parsePackCli(['--unknown']), /Unknown flag/);
     assert.throws(() => parsePackCli(['--config', cfgPath, '--openai-zip', '--terms-url', 'http://bad.example']), /https:\/\//);
 
-    // Asset escape attempt outside config directory must fail.
+    // Asset escape via .. must fail.
     writeFileSync(cfgPath, JSON.stringify({ ...cfg, openai: { ...cfg.openai, assets: [{ path: 'assets/evil.png', source: '../secret.txt' }] } }));
     assert.throws(() => runPackCli(['--config', cfgPath, '--openai-zip', '--terms-url', 'https://example.com/t'], dir), /escapes config directory/);
+
+    // Symlink inside assets/ pointing outside configDir must fail too.
+    symlinkSync(join(outer, 'secret.txt'), join(dir, 'assets', 'leak.txt'));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, openai: { ...cfg.openai, assets: [{ path: 'assets/leak.txt', source: 'assets/leak.txt' }] } }));
+    assert.throws(() => runPackCli(['--config', cfgPath, '--openai-zip', '--terms-url', 'https://example.com/t'], dir), /escapes config directory/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(outer, { recursive: true, force: true });
   }
 });
