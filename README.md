@@ -49,6 +49,7 @@ flowchart TB
 | Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` | ✅ done (`Phase 2`, Guildalf canary PR open) |
 | Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ done (`Phase 3` + 5-step conformance) |
 | Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ done (`1c`, Linken canary merged) |
+| Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ done (`Phase 5`) |
 
 ## What enters the kit
 

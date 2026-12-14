@@ -29,11 +29,16 @@
     "./connect": {
       "types": "./packages/connect/index.d.ts",
       "default": "./packages/connect/index.mjs"
+    },
+    "./pin": {
+      "types": "./pin/index.d.ts",
+      "default": "./pin/index.mjs"
     }
   },
   "files": [
     "conformance/",
     "packages/",
+    "pin/",
     "registry/",
     "store/",
     "LICENSE",
