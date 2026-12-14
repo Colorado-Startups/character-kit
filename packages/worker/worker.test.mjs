@@ -10,9 +10,13 @@ import {
   createRateLimiter,
   createServerCardHandler,
   DEFAULT_CSP,
+  DEFAULT_PROTOCOL_VERSION,
+  DUAL_SPEC_PROTOCOL_VERSIONS,
   escapeHtml,
   etagMatches,
   formatSessionCookie,
+  LATEST_PROTOCOL_VERSION,
+  LEGACY_PROTOCOL_VERSION,
   makeServerCardEtag,
   parseCookies,
   readBoundedBody,
@@ -783,4 +787,12 @@ test('buildServerCard and createServerCardHandler serve SEP-2127 cards with ETag
       ],
     },
   }), TypeError);
+});
+
+test('dual-spec protocol version constants preserve backwards-compatible ordering', () => {
+  assert.equal(LATEST_PROTOCOL_VERSION, '2026-07-28');
+  assert.equal(DEFAULT_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS[0]);
+  assert.equal(LEGACY_PROTOCOL_VERSION, '2025-06-18');
+  assert.equal(DUAL_SPEC_PROTOCOL_VERSIONS[0], '2026-07-28');
+  assert.deepEqual(DUAL_SPEC_PROTOCOL_VERSIONS.slice(1), SUPPORTED_PROTOCOL_VERSIONS);
 });
