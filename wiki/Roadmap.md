@@ -27,8 +27,8 @@ flowchart LR
 | `#4` | **1c. Store CI & Canary** | `store-build.yml`, `linux-build.yml`, Spike `#3` | ✅ PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml@36b71dfc`), `v1.1.1` (`49aae77`) |
 | `#5` | **3. Worker Base (Parallel)** | `/mcp`, Pack, Registry & Conformance | ✅ PRs `#27`-`#30` merged: SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; npm OIDC Trusted Publishing queued in Owner's Queue (`Q5`) |
-| `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` `v1.1.1` | ✅ `9/9` Store apps migrated onto `character-kit-core` `v1.1.1` & shared `store-build.yml` (`7` at `36b71dfc`, `2` at `v1.1.1`; `9/9` per-command ACLs, `0/9` web Worker overrides, `0/9` classic scopes, `5` crons) |
-| `#8` | **5. 9 Linux OSS Shells** | `legallas`, `assistwen`, `linken` + hubs | ✅ Public PRs `legallas#235`, `assistwen#59`, `linken#282` merged (`9/9` engines with free Linux shell; `12/18` repos on kit Rust crates; `16/18` on `ci-standard.yml`) |
+| `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` `v1.1.1` | ✅ `9/9` Store apps migrated (`7` at `36b71dfc`, `2` at `v1.1.1`). All `9/9` enforce per-command ACLs, `0/9` web Worker overrides, `0/9` classic scopes, and `5` crons total |
+| `#8` | **5. 9 Linux OSS Shells** | `legallas`, `assistwen`, `linken` + pins | 🔄 `legallas#235`, `assistwen#59`, `linken#282` merged (`9/9` Linux engines, `12/18` repos on kit Rust crates, `16/18` on `ci-standard.yml`); `product.lock` & `6` JS engines follow `Q5` |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 

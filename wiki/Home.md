@@ -38,8 +38,8 @@ flowchart TB
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.1` (`49aae77`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` and `v1.1.1` merged; npm OIDC setup pending (`Q5`) |
-| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | All `9` Store apps migrated (`Linken`, `Calendriel`, `Assistwen`, `Guildalf`, `Resourzeus`, `Webseidon`, `Leaderbeard`, `Perkules`, `Legallas`) |
-| `#8` | Phase 5: `9/9` Free Linux OSS Shells & `product.lock` Schema | ✅ Done | Public [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux engines; `16/18` on `ci-standard.yml`) |
+| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | All `9` Store apps migrated (`Linken`, `Calendriel`, `Assistwen`, `Guildalf`, `Resourzeus`, `Webseidon`, `Leaderbeard`, `Perkules`, `Legallas`); `1` store repo defers `ci-standard.yml` |
+| `#8` | Phase 5: `9/9` Free Linux OSS Shells & `product.lock` Schema | 🔄 Linux Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux engines); `16/18` call `ci-standard.yml` (`legallas` + store repo deferred); `product.lock` & `6` JS engines follow `Q5` |
 
 ## Wiki Map
 
@@ -60,6 +60,7 @@ Read across `41` clones at `origin/main` on 2026-12-14 after Phases 1 to 5 rollo
 | Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` | `0` |
 | Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0` |
 | Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` |
+| Native command definitions and distinct names | `111, 67` | `114, 62` | one shared set |
 | Store apps with own sign-in listener | `8 of 9` | `7 of 9` | `0` |
 | Source files with own AI-client list | `51` in `15` repos | `51` in `15` repos | `1` source (via `Q5` npm OIDC) |
 | Product repos calling shared CI standard | not measured | `16 of 18` | `18 of 18` |
