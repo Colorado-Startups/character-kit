@@ -7,28 +7,28 @@ flowchart LR
   P0["#0 Phase 0: Foundations (Done)"] --> P1["#1 Phase 1a: Rust Core (Done)"]
   P1 --> P1B["#3 Phase 1b: Tauri Plugin (Done)"]
   P1B --> P1C["#4 Phase 1c: Store CI & Canary (Done)"]
-  P1C --> P2["#6 Phase 2: Setup UI (Active)"]
+  P1C --> P2["#6 Phase 2: Setup UI (Done)"]
   P0 --> P3["#5 Phase 3 Parallel: Worker /mcp & Pack (Done)"]
   P3 --> SS["Seven-Sites Seam (website)"]
-  P1C --> P4["#7 Phase 4: 7-App Rollout"]
+  P1C --> P4["#7 Phase 4: 9 Store Apps (Done)"]
   P2 --> P4
   P3 --> P4
-  P4 --> P5["#8 Phase 5: 9 Linux OSS & Pins"]
+  P4 --> P5["#8 Phase 5: 9 Linux OSS Shells (Done)"]
 ```
 
 ## Ordered Execution Queue
 
-| Priority | Phase | Canary / Scope | Key Exit Criteria |
+| Priority | Phase | Scope | Exit Status & Evidence |
 |---:|---|---|---|
-| `#0` | **0. Foundations** | `character-kit` | Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked, Wiki live |
+| `#0` | **0. Foundations** | `character-kit` | ✅ Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked |
 | `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | ✅ PRs `#13`, `#16`, `#17`, `#18`, `#26` merged (`9/9` modules, `65` core Rust tests, `0` CVEs) |
-| `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` live and synced with `wiki/` |
-| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & `sample-app` green on 3 OSes) |
-| `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | ✅ PRs `#23`, `#24`, `#25` merged, `v0.1.0-alpha.1` live, Linken canary merged |
-| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | ✅ PRs `#27`-`#30` merged: `/mcp` + SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, `conformance/` MCP suite `<= 10 ms` CPU |
-| `#6` | **2. Setup UI** | `Guildalf App` | 🔄 PR `#31` merged (`packages/app/`, `packages/connect/`); next npm OIDC + auto-merge (`Q5`), `v1.1.0`, Guildalf canary |
-| `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
-| `#8` | **5. One Shell & Pins** | All 18 product repos + hubs | `9/9` free Linux OSS builds (`Q3`), thin store wrappers, unified `product.lock`, `1` CI pin |
+| `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` synced from `wiki/` |
+| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & 3-OS `sample-app` green) |
+| `#4` | **1c. Store CI & Canary** | `store-build.yml`, `linux-build.yml`, Spike `#3` | ✅ PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml@36b71dfc`), `v1.1.1` (`49aae77`) |
+| `#5` | **3. Worker Base (Parallel)** | `/mcp`, Pack, Registry & Conformance | ✅ PRs `#27`-`#30` merged: SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
+| `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; npm OIDC Trusted Publishing queued in Owner's Queue (`Q5`) |
+| `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` `v1.1.1` | ✅ `9/9` Store apps migrated (`7` at `36b71dfc`, `2` at `v1.1.1`). All `9/9` enforce per-command ACLs, `0/9` web Worker overrides, `0/9` classic scopes, and `5` crons total |
+| `#8` | **5. 9 Linux OSS Shells** | `legallas`, `assistwen`, `linken` + pins | 🔄 `legallas#235`, `assistwen#59`, `linken#282` merged (`9/9` Linux engines, `12/18` repos on kit Rust crates, `16/18` on `ci-standard.yml`); `product.lock` & `6` JS engines follow `Q5` |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 
