@@ -36,6 +36,17 @@ fn require_approval_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<Stri
     Ok(label.to_owned())
 }
 
+fn connect_err_msg(err: oauth::ConnectError) -> String {
+    match err {
+        oauth::ConnectError::Denied => String::from("Sign-in permission was declined"),
+        oauth::ConnectError::Refused(msg)
+        | oauth::ConnectError::Network(msg)
+        | oauth::ConnectError::Local(msg) => msg,
+        oauth::ConnectError::TimedOut => String::from("Sign-in timed out before answering"),
+        oauth::ConnectError::Cancelled => String::from("Sign-in was cancelled"),
+    }
+}
+
 /// Request payload for `cf_deploy`. Worker code always comes from bundled `config.bundle_json`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,14 +177,14 @@ pub async fn cf_connect<R: Runtime>(
     let (generation, cancel_rx) = state.cf_slot.begin();
     let flow = Flow::begin(provider, &state.config.app_name).await.map_err(|e| {
         state.cf_slot.cancel();
-        e.to_string()
+        connect_err_msg(e)
     })?;
     if let Err(err) = app.opener().open_url(&flow.url, None::<&str>) {
         state.cf_slot.cancel();
         return Err(err.to_string());
     }
     let token =
-        flow.finish(&state.http, OAUTH_WAIT_TIMEOUT, cancel_rx).await.map_err(|e| e.to_string())?;
+        flow.finish(&state.http, OAUTH_WAIT_TIMEOUT, cancel_rx).await.map_err(connect_err_msg)?;
     if !state.cf_slot.is_current(generation) {
         return Err(String::from("Cloudflare sign-in was cancelled"));
     }
@@ -489,7 +500,7 @@ pub async fn oauth_loopback_start<R: Runtime>(
         generation
     };
 
-    let flow = Flow::begin(provider, &state.config.app_name).await.map_err(|e| e.to_string())?;
+    let flow = Flow::begin(provider, &state.config.app_name).await.map_err(connect_err_msg)?;
     let auth_url = flow.url.clone();
     if let Err(err) = app.opener().open_url(&auth_url, None::<&str>) {
         return Err(err.to_string());
@@ -529,7 +540,7 @@ pub async fn oauth_loopback_wait(
     };
 
     let token =
-        flow.finish(&state.http, OAUTH_WAIT_TIMEOUT, cancel_rx).await.map_err(|e| e.to_string())?;
+        flow.finish(&state.http, OAUTH_WAIT_TIMEOUT, cancel_rx).await.map_err(connect_err_msg)?;
     let current = {
         let map = state.oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
         map.get(&provider_id).is_some_and(|e| e.slot.is_current(generation))

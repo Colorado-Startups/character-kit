@@ -6,7 +6,7 @@ pub mod keyring_store;
 pub mod state;
 
 use tauri::{
-    Manager, Runtime, WindowEvent,
+    Manager, RunEvent, Runtime, WindowEvent,
     plugin::{Builder, TauriPlugin},
 };
 
@@ -21,12 +21,12 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
             app.manage(plugin_state);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            let label = window.label();
-            if commands::is_approval_window_label(label)
+        .on_event(|app, event| {
+            if let RunEvent::WindowEvent { label, event, .. } = event
+                && commands::is_approval_window_label(label)
                 && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed)
             {
-                window.app_handle().state::<PluginState>().approval.cancel(label);
+                app.state::<PluginState>().approval.cancel(label);
             }
         })
         .invoke_handler(tauri::generate_handler![
