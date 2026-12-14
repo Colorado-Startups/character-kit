@@ -32,10 +32,10 @@ flowchart TB
 | Order | Item | Status | Evidence |
 |---:|---|---|---|
 | `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done | PRs `#6`, `#7`, `#9`, `#10`, `#14`; MSIX `200`; MCP `1.29-2.14 ms` |
-| `#1` | Phase 1a: `character-kit-core` (`9/9` modules: `1a.1`-`1a.4`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18` (`60/60` Rust tests green) |
-| `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` live (`run 49203224888`), synced with `wiki/` |
-| `#3` | Phase 1b: `tauri-plugin-character-kit` & 3-OS `sample-app` | 🔄 Next | Shared Tauri commands, OS `keyring`, `build.rs` ACLs |
-| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ⏳ Queued | Tag `v1.0.0` after Linken passes |
+| `#1` | Phase 1a: `character-kit-core` (`9/9` modules: `1a.1`-`1a.4`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18` (`64` core Rust tests green) |
+| `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` live (`run 49209139306`), synced with `wiki/` |
+| `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `67` Rust + `3-OS` CI green |
+| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | 🔄 Next | Reusable store/Linux/release workflows + `v1.0.0` canary |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, OpenAI ZIP & Seven-Sites seam | ⏳ Parallel | Elevated to match active `website` Phase 3 seam |
 | `#6` | Phase 2: Setup UI (`@colorado-startups/character-kit`) & Guildalf canary | ⏳ Planned | Single `registry/ai-clients.json` + npm OIDC (`Q5`) |
 | `#7` | Phase 4: 5-step conformance & 7-app rollout (Wave 1 + Wave 2) | ⏳ Planned | `9/9` on skeleton & `<= 5` crons |
@@ -68,5 +68,6 @@ Read across 40 clones at `origin/main` on 2026-12-13.
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
 - **Phase 1a Complete**: [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13), [PR #16](https://github.com/Colorado-Startups/character-kit/pull/16), [PR #17](https://github.com/Colorado-Startups/character-kit/pull/17), [PR #18](https://github.com/Colorado-Startups/character-kit/pull/18)
+- **Phase 1b Complete**: [PR #20](https://github.com/Colorado-Startups/character-kit/pull/20) (`tauri-plugin-character-kit`), [PR #21](https://github.com/Colorado-Startups/character-kit/pull/21) (`sample-app` 3-OS CI)
 - **Bugs, Fixes & Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
 - **Repository Standard**: [README.md](https://github.com/Colorado-Startups/character-kit/blob/main/README.md)
