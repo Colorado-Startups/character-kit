@@ -225,7 +225,7 @@ impl PluginState {
         let label = ticket.label.clone();
 
         let approval_url = self.config.approval_path.trim().to_owned();
-        let win = WebviewWindowBuilder::new(&*app, &label, WebviewUrl::App(approval_url.into()))
+        let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(approval_url.into()))
             .title(title)
             .inner_size(520.0, 440.0)
             .resizable(false)
