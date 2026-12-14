@@ -254,15 +254,35 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     );
     assert.equal(validateStoreApp(dir).ok, false);
 
-    // 10. XML comments and namespace prefixes on Application are handled cleanly.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(all(windows, target_feature = "sse2", panic = "unwind"))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 10. XML comments (including commented placeholders/overlapping sequences) and namespace prefixes work cleanly.
     writeFileSync(cargoPath, origCargo);
     writeFileSync(
       xmlPath,
       origXml
-        .replace('<Applications>', '<!-- <Application Executable="stale.exe" /> --><Applications>')
+        .replace('<Applications>', '<!<!-- <Application Executable="old.exe" /> --><Applications>')
         .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
     );
     assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<!-- {{EXECUTABLE}} --><Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    writeFileSync(
+      xmlPath,
+      origXml.replace('Executable="sample-character.exe"', 'Executable="{{executable}}"')
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
 
     const prefixedXml = origXml
       .replace(
@@ -304,8 +324,8 @@ test('validateStoreApp enforces wildcard window isolation, prefixed approve perm
     assert.equal(validateStoreApp(dir).ok, true);
 
     const origDefault = JSON.parse(readFileSync(defaultCapPath, 'utf8'));
-    // Glob patterns beyond literal "*" that match approve-* (including numbered dialogs like *approve-?? and *-2) are blocked.
-    for (const badGlob of ['*-1', '*-2', '*approve-??', '?pprove-*', '[a]pprove-*', '**']) {
+    // Glob patterns beyond literal "*" that match approve-* (including numbered dialogs and literal ^ in Rust glob 0.3) are blocked.
+    for (const badGlob of ['*-1', '*-2', '*approve-??', '?pprove-*', '[a]pprove-*', '[^a]pprove-*', '**']) {
       writeFileSync(
         defaultCapPath,
         JSON.stringify({ ...origDefault, windows: [badGlob] })

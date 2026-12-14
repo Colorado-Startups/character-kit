@@ -102,7 +102,7 @@ function validateCsp(csp, errors) {
 function matchCharClass(pattern, idx, ch) {
   let i = idx + 1;
   let negate = false;
-  if (i < pattern.length && (pattern[i] === '!' || pattern[i] === '^')) {
+  if (i < pattern.length && pattern[i] === '!') {
     negate = true;
     i += 1;
   }
@@ -306,7 +306,7 @@ export function validateStoreApp(appDir, opts = {}) {
       errors.push('Missing windows/AppxManifest.xml');
     } else {
       const rawXml = readFileSync(manifestPath, 'utf8');
-      const xml = rawXml.replace(/<!--[\s\S]*?-->/g, '');
+      const xml = stripXmlComments(rawXml);
       for (const ph of STORE_REQUIRED_PLACEHOLDERS) {
         if (!xml.includes(ph)) {
           errors.push(`AppxManifest.xml missing placeholder ${ph}`);
@@ -321,12 +321,12 @@ export function validateStoreApp(appDir, opts = {}) {
       if (!/uap10:RuntimeBehavior="packagedClassicApp"/.test(xml) || !/uap10:TrustLevel="mediumIL"/.test(xml)) {
         errors.push('AppxManifest.xml Application must set packagedClassicApp and mediumIL');
       }
-      const substituted = xml
+      const substituted = rawXml
         .replaceAll('{{IDENTITY_NAME}}', 'Placeholder.App')
         .replaceAll('{{VERSION}}', '1.0.0.0')
         .replaceAll('{{PUBLISHER}}', 'CN=Placeholder')
         .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder');
-      if (/\{\{[A-Z_]+\}\}/.test(substituted)) {
+      if (/\{\{[A-Za-z0-9_]+\}\}/.test(substituted)) {
         errors.push('AppxManifest.xml retains unsubstituted {{...}} placeholder');
       }
       if (existsSync(cargoPath)) {
@@ -347,7 +347,7 @@ export function validateStoreApp(appDir, opts = {}) {
             const exeVal = String(appEl.attrs.Executable ?? '').trim();
             if (!exeVal) {
               errors.push('AppxManifest.xml Application missing non-empty Executable attribute');
-            } else if (!exeVal.includes('{{') && !validExes.includes(exeVal)) {
+            } else if (!validExes.includes(exeVal)) {
               errors.push(
                 `AppxManifest.xml Executable "${exeVal}" must match built Cargo target (${validExes.join(', ')})`
               );
@@ -395,6 +395,23 @@ function normalizeCargoPath(p) {
     .split('/')
     .filter((seg) => seg !== '' && seg !== '.')
     .join('/');
+}
+
+function stripXmlComments(rawXml) {
+  let out = '';
+  let i = 0;
+  while (i < rawXml.length) {
+    const start = rawXml.indexOf('<!--', i);
+    if (start === -1) {
+      out += rawXml.slice(i);
+      break;
+    }
+    out += rawXml.slice(i, start);
+    const end = rawXml.indexOf('-->', start + 4);
+    if (end === -1) break;
+    i = end + 3;
+  }
+  return out;
 }
 
 function extractXmlElements(cleanXml) {
@@ -506,11 +523,14 @@ function evalWindowsCfgKv(key, val) {
   if (key === 'target_os') return val === 'windows';
   if (key === 'target_family') return val === 'windows';
   if (key === 'target_env') return val === 'msvc';
+  if (key === 'target_abi') return val === '';
   if (key === 'target_arch') return val === 'x86_64';
   if (key === 'target_pointer_width') return val === '64';
   if (key === 'target_endian') return val === 'little';
   if (key === 'target_vendor') return val === 'pc';
-  if (key === 'target_has_atomic') return ['8', '16', '32', '64', 'ptr'].includes(val);
+  if (key === 'panic') return val === 'unwind';
+  if (key === 'target_has_atomic') return ['8', '16', '32', '64', '128', 'ptr'].includes(val);
+  if (key === 'target_feature') return ['cmpxchg16b', 'fxsr', 'sse', 'sse2', 'sse3'].includes(val);
   return false;
 }
 
