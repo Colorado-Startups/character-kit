@@ -8,6 +8,10 @@
     "./worker": {
       "types": "./packages/worker/index.d.ts",
       "default": "./packages/worker/index.mjs"
+    },
+    "./pack": {
+      "types": "./packages/pack/index.d.ts",
+      "default": "./packages/pack/index.mjs"
     }
   },
   "files": [
