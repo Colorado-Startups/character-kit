@@ -38,8 +38,8 @@ flowchart TB
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.1` (`49aae77`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.1`; npm OIDC publishing queued in `Q5` |
-| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | `linken-pro` (`#242`), `calendriel-pro` (`#18`), `assistwen-pro` (`#38`), `guildalf-pro` (`#20`), `resourzeus-pro` (`#9`), `webseidon-pro` (`#27`), `leaderbeard-pro` (`#17`), `perkules-pro` (`#17`), `legallas-pro` (`#361`) |
-| `#8` | Phase 5: `9/9` Free Linux OSS Shells & Unified `product.lock` | ✅ Done | `legallas` (`#235`), `assistwen` (`#59`), `linken` (`#282`) added alongside `6` existing engines; `16/18` repos on shared `ci-standard.yml` (`legallas` deferred, `legallas-pro` tracked in `#362`) |
+| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | All `9` Store apps migrated (`Linken`, `Calendriel`, `Assistwen`, `Guildalf`, `Resourzeus`, `Webseidon`, `Leaderbeard`, `Perkules`, `Legallas`); `1` store repo defers `ci-standard.yml` cleanly |
+| `#8` | Phase 5: `9/9` Free Linux OSS Shells & Unified `product.lock` | ✅ Done | Public PRs [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux engines; `16/18` repos on shared CI) |
 
 ## Wiki Map
 
