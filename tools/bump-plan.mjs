@@ -4,21 +4,32 @@
  *   - Cargo.toml git dependencies (`character-kit-core`, `tauri-plugin-character-kit`)
  *   - .github/workflows/*.yml reusable workflow SHA pins (`# vX.Y.Z`)
  *   - package.json dependency ranges for `@colorado-startups/character-kit`
+ * Optionally refreshes matching `Cargo.lock` and `package-lock.json` files using sanitized env.
  */
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const TAG_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
+const TAG_RE =
+  /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const SHA_RE = /^[0-9a-f]{40}$/;
 const KIT_CRATES = new Set(['character-kit-core', 'tauri-plugin-character-kit']);
-const KIT_REPO_RE = /\bgit\s*=\s*["']https:\/\/github\.com\/Colorado-Startups\/character-kit(?:\.git)?["']/;
+const KIT_REPO_RE = /\bgit\s*=\s*["']https:\/\/github\.com\/colorado-startups\/character-kit(?:\.git)?["']/i;
 const WORKFLOW_PIN_RE =
-  /(Colorado-Startups\/character-kit\/\.github\/workflows\/[A-Za-z0-9_.-]+\.yml)@[0-9a-f]{40}(?:[ \t]*#[^\r\n]*)?/g;
+  /((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@[0-9a-f]{40}\2)([ \t]*#[^\r\n]*)?/g;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'gen']);
 const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 const NPM_PACKAGE = '@colorado-startups/character-kit';
+const SENSITIVE_ENV_KEYS = [
+  'KIT_BUMP_TOKEN',
+  'KIT_BUMP_REPOS',
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'NODE_AUTH_TOKEN',
+  'NPM_TOKEN',
+];
 
 /** Validates a semantic version release tag such as `v1.0.0` or `v0.1.0-alpha.1`. */
 export function validateTag(tag) {
@@ -36,6 +47,24 @@ export function validateSha(sha) {
     throw new Error(`Invalid commit SHA "${sha}": expected 40 lowercase hex characters`);
   }
   return clean;
+}
+
+/** Returns a copy of `env` stripped of git/token credentials for lockfile resolution subprocesses. */
+export function sanitizeSubprocessEnv(env = process.env) {
+  const clean = { ...env };
+  for (const key of SENSITIVE_ENV_KEYS) {
+    delete clean[key];
+  }
+  return clean;
+}
+
+function unquoteTomlKey(raw) {
+  const t = raw.trim();
+  if (t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1);
+  if (t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).replaceAll('\\"', '"').replaceAll('\\\\', '\\');
+  }
+  return t;
 }
 
 function stripTomlComment(line) {
@@ -58,17 +87,21 @@ function stripTomlComment(line) {
 }
 
 function isDepsSectionHeader(sectionNoSpace) {
-  if (/^\[(?:workspace\.)?(?:build-|dev-)?dependencies\]$/.test(sectionNoSpace)) {
-    return { kind: 'table', crateKey: '' };
-  }
-  if (/^\[target\.[^\]]+\.(?:build-|dev-)?dependencies\]$/.test(sectionNoSpace)) {
+  if (
+    /^\[(?:workspace\.)?(?:build-|dev-)?dependencies\]$/.test(sectionNoSpace) ||
+    /^\[target\.(?:'[^']+'|"[^"]+"|[A-Za-z0-9_.-]+)\.(?:build-|dev-)?dependencies\]$/.test(sectionNoSpace)
+  ) {
     return { kind: 'table', crateKey: '' };
   }
   const sub =
-    /^\[(?:workspace\.)?(?:build-|dev-)?dependencies\.([A-Za-z0-9_-]+)\]$/.exec(sectionNoSpace) ??
-    /^\[target\.[^\]]+\.(?:build-|dev-)?dependencies\.([A-Za-z0-9_-]+)\]$/.exec(sectionNoSpace);
+    /^\[(?:workspace\.)?(?:build-|dev-)?dependencies\.([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\]$/.exec(
+      sectionNoSpace
+    ) ??
+    /^\[target\.(?:'[^']+'|"[^"]+"|[A-Za-z0-9_.-]+)\.(?:build-|dev-)?dependencies\.([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\]$/.exec(
+      sectionNoSpace
+    );
   if (sub) {
-    return { kind: 'subtable', crateKey: sub[1] };
+    return { kind: 'subtable', crateKey: unquoteTomlKey(sub[1]) };
   }
   return { kind: 'other', crateKey: '' };
 }
@@ -137,9 +170,9 @@ export function rewriteCargoToml(content, tag) {
     }
 
     if (sectionInfo.kind === 'table') {
-      const assign = /^([A-Za-z0-9_-]+)\s*=\s*\{/.exec(code);
+      const assign = /^([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\s*=\s*\{/.exec(code);
       if (assign) {
-        const crateKey = assign[1];
+        const crateKey = unquoteTomlKey(assign[1]);
         const start = idx;
         let depth = braceDelta(lines[idx]);
         let end = idx + 1;
@@ -169,7 +202,12 @@ export function rewriteCargoToml(content, tag) {
 export function rewriteWorkflowPins(content, sha, tag) {
   const validSha = validateSha(sha);
   const validTag = validateTag(tag);
-  return content.replace(WORKFLOW_PIN_RE, (_, wfPath) => `${wfPath}@${validSha} # ${validTag}`);
+  return content.replace(WORKFLOW_PIN_RE, (full, _whole, quote, wfPath) => {
+    if (!wfPath.toLowerCase().startsWith('colorado-startups/character-kit/.github/workflows/')) {
+      return full;
+    }
+    return `${quote}${wfPath}@${validSha}${quote} # ${validTag}`;
+  });
 }
 
 /** Updates `@colorado-startups/character-kit` ranges in package.json while preserving untouched files byte-for-byte. */
@@ -214,8 +252,106 @@ function walkRepoFiles(rootDir, currentDir = rootDir, out = []) {
   return out;
 }
 
-/** Applies character-kit Cargo, workflow SHA, and npm bumps across `repoDir`. */
-export function applyBumpPlan(repoDir, { tag, sha, write = false }) {
+function findAncestorLockDir(startDir, rootDir, lockName) {
+  let cur = resolve(startDir);
+  const root = resolve(rootDir);
+  while (true) {
+    const candidate = join(cur, lockName);
+    if (existsSync(candidate) && !lstatSync(candidate).isSymbolicLink()) {
+      return cur;
+    }
+    if (cur === root) break;
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+function defaultRunCommand(cmd, args, opts) {
+  execFileSync(cmd, args, { ...opts, stdio: 'pipe' });
+}
+
+function detectKitCratesInLock(lockText) {
+  const pkgs = new Set();
+  let curName = '';
+  let curSource = '';
+  const flush = () => {
+    if (curName && /github\.com\/colorado-startups\/character-kit/i.test(curSource)) {
+      pkgs.add(curName);
+    }
+    curName = '';
+    curSource = '';
+  };
+  for (const line of lockText.split(/\r?\n/)) {
+    const t = line.trim();
+    if (t === '[[package]]') {
+      flush();
+      continue;
+    }
+    const nm = /^name\s*=\s*["']([^"']+)["']$/.exec(t);
+    if (nm) curName = nm[1];
+    const src = /^source\s*=\s*["']([^"']+)["']$/.exec(t);
+    if (src) curSource = src[1];
+  }
+  flush();
+  for (const crate of KIT_CRATES) pkgs.add(crate);
+  return [...pkgs];
+}
+
+function refreshAffectedLockfiles(absDir, changedFiles, runCommand) {
+  const cleanEnv = sanitizeSubprocessEnv();
+  const extraChanged = [];
+  const cargoDirs = new Set();
+  const npmDirs = new Set();
+
+  for (const rel of changedFiles) {
+    const full = join(absDir, rel);
+    if (rel === 'Cargo.toml' || rel.endsWith('/Cargo.toml')) {
+      const lockDir = findAncestorLockDir(dirname(full), absDir, 'Cargo.lock');
+      if (lockDir) cargoDirs.add(lockDir);
+    } else if (rel === 'package.json' || rel.endsWith('/package.json')) {
+      const lockDir = findAncestorLockDir(dirname(full), absDir, 'package-lock.json');
+      if (lockDir) npmDirs.add(lockDir);
+    }
+  }
+
+  for (const lockDir of cargoDirs) {
+    const lockPath = join(lockDir, 'Cargo.lock');
+    const prev = readFileSync(lockPath, 'utf8');
+    const pkgs = detectKitCratesInLock(prev);
+    const args = ['update', '--manifest-path', join(lockDir, 'Cargo.toml')];
+    for (const pkg of pkgs) {
+      args.push('-p', pkg);
+    }
+    runCommand('cargo', args, { cwd: lockDir, env: cleanEnv });
+    const next = readFileSync(lockPath, 'utf8');
+    if (next !== prev) {
+      extraChanged.push(relative(absDir, lockPath).replaceAll('\\', '/'));
+    }
+  }
+
+  for (const lockDir of npmDirs) {
+    const lockPath = join(lockDir, 'package-lock.json');
+    const prev = readFileSync(lockPath, 'utf8');
+    runCommand('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {
+      cwd: lockDir,
+      env: cleanEnv,
+    });
+    const next = readFileSync(lockPath, 'utf8');
+    if (next !== prev) {
+      extraChanged.push(relative(absDir, lockPath).replaceAll('\\', '/'));
+    }
+  }
+
+  return extraChanged;
+}
+
+/** Applies character-kit Cargo, workflow SHA, npm bumps, and optional lockfile refreshes across `repoDir`. */
+export function applyBumpPlan(
+  repoDir,
+  { tag, sha, write = false, refreshLocks = false, runCommand = defaultRunCommand }
+) {
   const validTag = validateTag(tag);
   const validSha = validateSha(sha);
   const absDir = resolve(repoDir);
@@ -239,6 +375,12 @@ export function applyBumpPlan(repoDir, { tag, sha, write = false }) {
     }
   }
 
+  if (write && refreshLocks && changed.length > 0) {
+    for (const lockRel of refreshAffectedLockfiles(absDir, changed, runCommand)) {
+      if (!changed.includes(lockRel)) changed.push(lockRel);
+    }
+  }
+
   changed.sort();
   return { tag: validTag, sha: validSha, changed };
 }
@@ -249,6 +391,7 @@ function main() {
   let tag = '';
   let sha = '';
   let write = false;
+  let refreshLocks = false;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--dir' && args[i + 1]) {
       dir = args[i + 1];
@@ -261,17 +404,21 @@ function main() {
       i += 1;
     } else if (args[i] === '--write') {
       write = true;
+    } else if (args[i] === '--refresh-locks') {
+      refreshLocks = true;
     } else {
       console.error(`Unknown or incomplete argument: ${args[i]}`);
       process.exit(2);
     }
   }
   if (!dir || !tag || !sha) {
-    console.error('Usage: node tools/bump-plan.mjs --dir <path> --tag <vX.Y.Z> --sha <40-hex> [--write]');
+    console.error(
+      'Usage: node tools/bump-plan.mjs --dir <path> --tag <vX.Y.Z> --sha <40-hex> [--write] [--refresh-locks]'
+    );
     process.exit(2);
   }
   try {
-    const result = applyBumpPlan(dir, { tag, sha, write });
+    const result = applyBumpPlan(dir, { tag, sha, write, refreshLocks });
     console.log(JSON.stringify(result, null, 2));
   } catch (err) {
     console.error(err.message);
