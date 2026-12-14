@@ -2,8 +2,8 @@
 
 use std::{
     fmt,
-    fs::{self, File, OpenOptions},
-    io::{self, Write as _},
+    fs::{self, OpenOptions},
+    io::Write as _,
     path::{Component, Path, PathBuf},
 };
 
@@ -120,12 +120,14 @@ pub fn validate_relative_path(path: &str) -> Result<PathBuf, FileError> {
 fn sync_parent_dir(parent: &Path) -> Result<(), FileError> {
     #[cfg(unix)]
     {
-        let dir = File::open(parent).map_err(|e| FileError::Io(e.to_string()))?;
+        let dir = fs::File::open(parent).map_err(|e| FileError::Io(e.to_string()))?;
         match dir.sync_all() {
             Ok(()) => {}
             Err(e)
-                if matches!(e.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported) => {
-            }
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+                ) => {}
             Err(e) => return Err(FileError::Io(e.to_string())),
         }
     }
