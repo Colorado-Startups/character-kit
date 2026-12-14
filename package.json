@@ -12,7 +12,12 @@
     "./pack": {
       "types": "./packages/pack/index.d.ts",
       "default": "./packages/pack/index.mjs"
-    }
+    },
+    "./registry": {
+      "types": "./registry/index.d.ts",
+      "default": "./registry/index.mjs"
+    },
+    "./registry/ai-clients.json": "./registry/ai-clients.json"
   },
   "files": [
     "packages/",
