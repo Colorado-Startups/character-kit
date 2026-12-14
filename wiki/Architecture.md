@@ -23,14 +23,14 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 |---|---|---|
 | `crates/character-kit-core/` | Pure Rust OAuth, Cloudflare, GitHub, secrets, approval, and bundle logic tested against mocks | Phase 1 |
 | `crates/tauri-plugin-character-kit/` | Shared Tauri commands, generated `build.rs` permissions, and approval-window capability | Phase 1 |
-| `packages/app/` | Pure Web Standards Setup UI modules (`ipc`, `wizard`, `persist`, `approve`, `ai-clients`, `quests`, `disconnect`) | Phase 2 (Shipped) |
-| `packages/worker/` | Unified `/mcp` endpoint handler, SEP-2127 server cards, gates, security headers, and three auth modes | Phase 3 |
-| `packages/connect/` | Atomic mode `0600` local config-file writer supporting JSONC comment preservation, TOML, YAML, backups, and symlink checks | Phase 2 (Shipped) |
-| `packages/pack/` | Generators for `server.json`, `.mcpb`, OpenAI Agent Plugins ZIP (`--openai-zip`), `annotations.title`, plugin manifests, and Microsoft 365 packages | Phase 3 |
-| `registry/` | `ai-clients.json` and pure ESM recipe helper: single dated non-PRC source of truth for 14 AI desktop and CLI connectors | Phase 3 |
-| `store/` | Store packaging templates, policy tests, and doc templates | Phase 1 |
-| `pin/` | Unified `product.lock` JSON schema and CI checker | Phase 5 |
-| `conformance/` | Automated MCP protocol/CPU budget suite (`runMcpConformance`) and 5-step skeleton conformance checks | Phases 3 & 4 |
+| `packages/app/` | Pure Web Standards Setup UI modules (`ipc`, `wizard`, `persist`, `approve`, `ai-clients`, `quests`, `disconnect`) | Phase 2 (Done) |
+| `packages/worker/` | Unified `/mcp` endpoint handler, SEP-2127 server cards, gates, security headers, and three auth modes | Phase 3 (Done) |
+| `packages/connect/` | Atomic mode `0600` local config-file writer supporting JSONC comment preservation, TOML, YAML, backups, and symlink checks | Phase 2 (Done) |
+| `packages/pack/` | Generators for `server.json`, `.mcpb`, OpenAI Agent Plugins ZIP (`--openai-zip`), `annotations.title`, plugin manifests, and Microsoft 365 packages | Phase 3 (Done) |
+| `registry/` | `ai-clients.json` and pure ESM recipe helper: single dated non-PRC source of truth for 14 AI desktop and CLI connectors | Phase 3 (Done) |
+| `store/` | Store packaging templates, policy tests, and doc templates | Phase 1c (Done) |
+| `pin/` | Unified `product.lock` JSON schema and CI checker | Phase 5 (Done) |
+| `conformance/` | Automated MCP protocol/CPU budget suite (`runMcpConformance`) and 5-step skeleton conformance checks | Phases 3 & 4 (Done) |
 | `sample-app/` | Minimal reference app built on Linux, macOS, and Windows in kit CI | Phase 1 |
 | `tools/` | `family-report.mjs` family baseline measurement script and tests | Phase 0 |
 | `.github/workflows/` | `ci.yml`, `wiki.yml`, and reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `mcp-registry.yml`, `bump.yml` | Phases 0 to 3 |

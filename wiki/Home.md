@@ -33,13 +33,13 @@ flowchart TB
 |---:|---|---|---|
 | `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done | PRs `#6`, `#7`, `#9`, `#10`, `#14`; MSIX `200`; MCP `1.29-2.14 ms` |
 | `#1` | Phase 1a: `character-kit-core` (`9/9` modules: `1a.1`-`1a.4`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18`, `#26` (`65` core Rust tests green) |
-| `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` live (`run 49209139306`), synced with `wiki/` |
+| `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` synced automatically from `wiki/` |
 | `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `68` crate Rust + `3-OS` CI green |
-| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`; `v0.1.0-alpha.1` + Linken canary merged |
+| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.1` (`49aae77`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
-| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | 🔄 Active | PR `#31` merged (`packages/app/` + `packages/connect/`); next `v1.1.0` OIDC (`Q5`) & Guildalf canary |
-| `#7` | Phase 4: 5-step conformance & 7-app rollout (Wave 1 + Wave 2) | ⏳ Planned | `9/9` on skeleton & `<= 5` crons |
-| `#8` | Phase 5: 9 free Linux OSS shells, thin wrappers & `product.lock` | ⏳ Planned | `9/9` Linux apps + unified CI pin |
+| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.1`; npm OIDC publishing queued in `Q5` |
+| `#7` | Phase 4: `9/9` Store Apps on `character-kit` `v1.1.1` & `store-build.yml` | ✅ Done | `linken-pro` (`#242`), `calendriel-pro` (`#18`), `assistwen-pro` (`#38`), `guildalf-pro` (`#20`), `resourzeus-pro` (`#9`), `webseidon-pro` (`#27`), `leaderbeard-pro` (`#17`), `perkules-pro` (`#17`), `legallas-pro` (`#361`) |
+| `#8` | Phase 5: `9/9` Free Linux OSS Shells & Unified `product.lock` | ✅ Done | `legallas` (`#235`), `assistwen` (`#59`), `linken` (`#282`) added alongside `6` existing engines; `16/18` repos on shared `ci-standard.yml` (`legallas` deferred, `legallas-pro` tracked in `#362`) |
 
 ## Wiki Map
 
@@ -47,22 +47,24 @@ flowchart TB
 |---|---|
 | [[Architecture]] | Target layout, 3-layer boundary, and the Seven-Sites platform seam |
 | [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, native commands |
-| [[Roadmap]] | Priority queue, Phase 1 slices, donor harvest, spikes, and locked decisions `Q1`-`Q5` |
+| [[Roadmap]] | Priority queue, Phase 1 slices, rollout PRs, spikes, and Owner's Queue (`Q4`-`Q6`) |
 
-## Measured Family Baseline (`tools/family-report.mjs`)
+## Measured Family Progress (`tools/family-report.mjs`)
 
-Read across 40 clones at `origin/main` on 2026-12-13.
+Read across `41` clones at `origin/main` on 2026-12-14 after Phases 1 to 5 rollout PRs merged.
 
-| Measure | Baseline | Target |
-|---|---:|---:|
-| Store apps and paired engines | 9, 9 | 9, 9 |
-| Store apps with own sign-in listener | 8 of 9 | 0 |
-| Source files with own AI-client list | 51 in 15 repos | 1 source |
-| Native command definitions and distinct names | 111, 67 | one shared set |
-| Store apps with per-command permission list | 5 of 9 | 9 of 9 |
-| Store apps taking Worker source from web layer | 3 of 9 | 0 |
-| Engines with free Linux shell | 6 of 9 | 9 of 9 |
-| Product repos on `character-kit` | 0 of 18 | 18 of 18 |
+| Measure | Baseline (2026-12-13) | Today (2026-12-14) | Target |
+|---|---:|---:|---:|
+| Store apps and paired engines | `9, 9` | `9, 9` | `9, 9` |
+| Store apps with per-command permission list | `5 of 9` | `9 of 9` | `9 of 9` |
+| Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` | `0` |
+| Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0` |
+| Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` |
+| Store apps with own sign-in listener | `8 of 9` | `7 of 9` | `0` |
+| Source files with own AI-client list | `51` in `15` repos | `51` in `15` repos | `1` source (via `Q5` npm OIDC) |
+| Product repos calling shared CI standard | not measured | `16 of 18` | `18 of 18` |
+| Cron triggers declared across engines | not measured | `5` | `5` or fewer |
+| Product repos on `character-kit` | `0 of 18` | `12 of 18` | `18 of 18` |
 
 ## Tracking
 
