@@ -219,28 +219,166 @@ function jsonEntryForKind(kind, url) {
   }
 }
 
+function jsonDeepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) || Array.isArray(b)) {
+    return false;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => Object.hasOwn(b, k) && jsonDeepEqual(a[k], b[k]));
+}
+
+function skipJsoncTrivia(raw, i) {
+  const len = raw.length;
+  while (i < len) {
+    const ch = raw[i];
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && raw[i + 1] === '/') {
+      i += 2;
+      while (i < len && raw[i] !== '\n' && raw[i] !== '\r') i += 1;
+      continue;
+    }
+    if (ch === '/' && raw[i + 1] === '*') {
+      i += 2;
+      while (i < len && !(raw[i] === '*' && raw[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function skipJsonString(raw, start) {
+  let i = start + 1;
+  while (i < raw.length) {
+    if (raw[i] === '\\') {
+      i += 2;
+    } else if (raw[i] === '"') {
+      return i + 1;
+    } else {
+      i += 1;
+    }
+  }
+  return i;
+}
+
+function skipJsonValue(raw, start) {
+  let i = start;
+  const ch = raw[i];
+  if (ch === '"') return skipJsonString(raw, i);
+  if (ch === '{' || ch === '[') {
+    const closeCh = ch === '{' ? '}' : ']';
+    let depth = 1;
+    i += 1;
+    while (i < raw.length && depth > 0) {
+      i = skipJsoncTrivia(raw, i);
+      if (i >= raw.length) break;
+      const cur = raw[i];
+      if (cur === '"') {
+        i = skipJsonString(raw, i);
+      } else if (cur === ch) {
+        depth += 1;
+        i += 1;
+      } else if (cur === closeCh) {
+        depth -= 1;
+        i += 1;
+      } else {
+        i += 1;
+      }
+    }
+    return i;
+  }
+  while (i < raw.length && !',}] \t\n\r/'.includes(raw[i])) {
+    i += 1;
+  }
+  return i;
+}
+
+function findJsonObjectProperties(raw, openBraceIdx) {
+  const props = [];
+  let i = skipJsoncTrivia(raw, openBraceIdx + 1);
+  while (i < raw.length && raw[i] !== '}') {
+    if (raw[i] === ',') {
+      i = skipJsoncTrivia(raw, i + 1);
+      continue;
+    }
+    if (raw[i] !== '"') break;
+    const keyStart = i;
+    const keyEnd = skipJsonString(raw, i);
+    const key = JSON.parse(raw.slice(keyStart, keyEnd));
+    i = skipJsoncTrivia(raw, keyEnd);
+    if (raw[i] !== ':') break;
+    const valStart = skipJsoncTrivia(raw, i + 1);
+    const valEnd = skipJsonValue(raw, valStart);
+    const afterVal = skipJsoncTrivia(raw, valEnd);
+    const commaIdx = raw[afterVal] === ',' ? afterVal : -1;
+    props.push({ key, keyStart, valStart, valEnd, commaIdx });
+    i = commaIdx !== -1 ? skipJsoncTrivia(raw, commaIdx + 1) : afterVal;
+  }
+  return { closeBraceIdx: i, props };
+}
+
+function insertIntoJsonObject(raw, openBraceIdx, closeBraceIdx, props, propText) {
+  if (props.length === 0) {
+    return `${raw.slice(0, openBraceIdx + 1)}\n${propText}\n${raw.slice(closeBraceIdx)}`;
+  }
+  const last = props[props.length - 1];
+  if (last.commaIdx !== -1) {
+    return `${raw.slice(0, last.commaIdx + 1)}\n${propText}${raw.slice(last.commaIdx + 1)}`;
+  }
+  return `${raw.slice(0, last.valEnd)},\n${propText}${raw.slice(last.valEnd)}`;
+}
+
 function upsertJsonConfig(existingRaw, kind, slug, url) {
   const spec = JSON_KINDS[kind];
   if (!spec) {
     throw new TypeError(`Unsupported JSON remoteConfigKind: ${kind}`);
   }
-  let doc = {};
-  if (existingRaw !== null && existingRaw.trim()) {
-    const parsed = parseJsonc(existingRaw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
-    }
-    doc = sanitizeJsonObject(parsed);
+  const entry = jsonEntryForKind(kind, url);
+  if (existingRaw === null || !existingRaw.trim()) {
+    return `${JSON.stringify({ [spec.rootKey]: { [slug]: entry } }, null, 2)}\n`;
   }
-  const existingMap = doc[spec.rootKey];
-  let section = {};
-  if (existingMap !== undefined) {
-    if (!existingMap || typeof existingMap !== 'object' || Array.isArray(existingMap)) {
-      throw new Error(`Existing JSON key "${spec.rootKey}" must be an object`);
-    }
-    section = sanitizeJsonObject(existingMap);
+  const parsed = parseJsonc(existingRaw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
   }
-  section[slug] = jsonEntryForKind(kind, url);
+  const existingMap = parsed[spec.rootKey];
+  if (existingMap !== undefined && (!existingMap || typeof existingMap !== 'object' || Array.isArray(existingMap))) {
+    throw new Error(`Existing JSON key "${spec.rootKey}" must be an object`);
+  }
+  if (existingMap && Object.hasOwn(existingMap, slug) && jsonDeepEqual(existingMap[slug], entry)) {
+    return existingRaw;
+  }
+
+  const rootOpen = skipJsoncTrivia(existingRaw, 0);
+  if (existingRaw[rootOpen] === '{') {
+    const rootObj = findJsonObjectProperties(existingRaw, rootOpen);
+    const rootProp = rootObj.props.find((p) => p.key === spec.rootKey);
+    if (!rootProp) {
+      const block = `  ${JSON.stringify(spec.rootKey)}: {\n    ${JSON.stringify(slug)}: ${JSON.stringify(entry, null, 2).replaceAll('\n', '\n    ')}\n  }`;
+      return insertIntoJsonObject(existingRaw, rootOpen, rootObj.closeBraceIdx, rootObj.props, block);
+    }
+    if (existingRaw[rootProp.valStart] === '{') {
+      const secObj = findJsonObjectProperties(existingRaw, rootProp.valStart);
+      const slugProp = secObj.props.find((p) => p.key === slug);
+      const formattedVal = JSON.stringify(entry, null, 2).replaceAll('\n', '\n    ');
+      if (slugProp) {
+        return `${existingRaw.slice(0, slugProp.valStart)}${formattedVal}${existingRaw.slice(slugProp.valEnd)}`;
+      }
+      const line = `    ${JSON.stringify(slug)}: ${formattedVal}`;
+      return insertIntoJsonObject(existingRaw, rootProp.valStart, secObj.closeBraceIdx, secObj.props, line);
+    }
+  }
+
+  const doc = sanitizeJsonObject(parsed);
+  const section = existingMap ? sanitizeJsonObject(existingMap) : {};
+  section[slug] = entry;
   doc[spec.rootKey] = section;
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
@@ -257,11 +395,43 @@ function removeJsonConfig(existingRaw, kind, slug) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
   }
-  const doc = sanitizeJsonObject(parsed);
-  const section = doc[spec.rootKey];
+  const section = parsed[spec.rootKey];
   if (!section || typeof section !== 'object' || Array.isArray(section) || !Object.hasOwn(section, slug)) {
     return { changed: false, content: existingRaw };
   }
+
+  const rootOpen = skipJsoncTrivia(existingRaw, 0);
+  if (existingRaw[rootOpen] === '{') {
+    const rootObj = findJsonObjectProperties(existingRaw, rootOpen);
+    const rootProp = rootObj.props.find((p) => p.key === spec.rootKey);
+    if (rootProp && existingRaw[rootProp.valStart] === '{') {
+      const secObj = findJsonObjectProperties(existingRaw, rootProp.valStart);
+      const idx = secObj.props.findIndex((p) => p.key === slug);
+      if (idx !== -1) {
+        const target = secObj.props[idx];
+        let start = target.keyStart;
+        while (start > rootProp.valStart + 1 && (existingRaw[start - 1] === ' ' || existingRaw[start - 1] === '\t')) {
+          start -= 1;
+        }
+        let end = target.commaIdx !== -1 ? target.commaIdx + 1 : target.valEnd;
+        if (target.commaIdx === -1 && idx > 0 && secObj.props[idx - 1].commaIdx !== -1) {
+          start = secObj.props[idx - 1].commaIdx;
+          if (existingRaw[start - 1] === '\n' || existingRaw[start - 1] === '\r') {
+            start -= 1;
+          }
+        }
+        if (existingRaw[end] === '\r' && existingRaw[end + 1] === '\n') end += 2;
+        else if (existingRaw[end] === '\n') end += 1;
+        else if (start > rootProp.valStart + 1 && existingRaw[start - 1] === '\n') start -= 1;
+        return {
+          changed: true,
+          content: `${existingRaw.slice(0, start)}${existingRaw.slice(end)}`,
+        };
+      }
+    }
+  }
+
+  const doc = sanitizeJsonObject(parsed);
   const nextSection = sanitizeJsonObject(section);
   delete nextSection[slug];
   doc[spec.rootKey] = nextSection;
@@ -501,10 +671,19 @@ function removeYamlExtensionEntry(raw, slug) {
   const endMarker = `  # character-kit:end ${slug}`;
   const targetKey = `  ${slug}:`;
   const out = [];
+  let buffered = [];
   let inExtensions = false;
   let skipping = false;
   let skippingMarkers = false;
   let removed = false;
+
+  const endSkipAndFlush = () => {
+    skipping = false;
+    if (buffered.length > 0) {
+      out.push(...buffered);
+      buffered = [];
+    }
+  };
 
   for (const line of lines) {
     if (line === startMarker) {
@@ -522,7 +701,7 @@ function removeYamlExtensionEntry(raw, slug) {
     const topHeader = splitYamlTopLevelHeader(line);
     if (topHeader !== null) {
       inExtensions = topHeader.key === 'extensions';
-      skipping = false;
+      if (skipping) endSkipAndFlush();
       out.push(line);
       continue;
     }
@@ -531,24 +710,33 @@ function removeYamlExtensionEntry(raw, slug) {
       const trimmed = line.trim();
       if (trimmed === '' || (line.startsWith('  #') && !line.startsWith('   '))) {
         if (skipping) {
-          skipping = false;
+          buffered.push(line);
+        } else {
+          out.push(line);
         }
-        out.push(line);
         continue;
       }
       if (line.startsWith('  ') && !line.startsWith('   ')) {
         if (line.trimEnd() === targetKey || line.trimEnd().startsWith(`${targetKey} `)) {
+          if (skipping) buffered = [];
           skipping = true;
           removed = true;
           continue;
         }
-        skipping = false;
+        if (skipping) endSkipAndFlush();
       }
     }
 
-    if (!skipping) {
-      out.push(line);
+    if (skipping) {
+      // Child field inside the removed extension discards any preceding blank/comment buffer within it.
+      buffered = [];
+      continue;
     }
+
+    out.push(line);
+  }
+  if (skipping && buffered.length > 0) {
+    out.push(...buffered);
   }
   return { lines: out, removed };
 }

@@ -150,7 +150,15 @@ export function createCharacterKitIpc(opts = {}) {
       if (!req || typeof req !== 'object' || Array.isArray(req)) {
         throw new TypeError('httpRequest requires a request object');
       }
-      return call('http_request', { req });
+      let headers = req.headers;
+      if (headers !== undefined && headers !== null && !Array.isArray(headers)) {
+        if (typeof headers !== 'object') {
+          throw new TypeError('httpRequest.headers must be an array of [name, value] pairs or a plain object');
+        }
+        headers = Object.entries(headers).map(([k, v]) => [String(k), String(v)]);
+      }
+      const normalized = headers !== undefined && headers !== req.headers ? { ...req, headers } : req;
+      return call('http_request', { req: normalized });
     },
     fetchPublicHttps(url, maxBytes = null) {
       return call('fetch_public_https', {

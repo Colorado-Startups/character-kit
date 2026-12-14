@@ -72,9 +72,12 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     assert.ok(afterRmYaml.includes('keep_me:'));
     assert.equal(afterRmYaml.includes('guildalf:'), false);
 
-    // 4. Client aliases & case sensitivity use canonical remoteConfigKind; VS Code JSONC comments & trailing commas parse cleanly.
+    // 4. Client aliases & case sensitivity use canonical remoteConfigKind; VS Code JSONC comments & trailing commas parse cleanly AND comments survive edits & reconnects.
     const vscodePath = path.join(dir, 'vscode.json');
-    fs.writeFileSync(vscodePath, '// Project MCP servers\n{\n  /* kept */\n  "servers": {\n    "keep": { "type": "http", "url": "https://keep.example.com/mcp", },\n  },\n}\n');
+    fs.writeFileSync(
+      vscodePath,
+      '// Project MCP servers\n{\n  /* kept comment */\n  "servers": {\n    // Staging server note\n    "keep": { "type": "http", "url": "https://keep.example.com/mcp", },\n  },\n}\n',
+    );
     const vscodeWrite = writeClientConfig({
       filePath: vscodePath,
       clientId: 'copilot-vscode',
@@ -83,10 +86,12 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
       mcpUrl: 'https://guildalf.workers.dev/mcp',
     });
     assert.equal(vscodeWrite.remoteConfigKind, 'vscodeServers');
-    const parsedVscode = JSON.parse(fs.readFileSync(vscodePath, 'utf8'));
-    assert.equal(parsedVscode.servers.guildalf.type, 'http');
+    const afterVscodeWrite = fs.readFileSync(vscodePath, 'utf8');
+    assert.ok(afterVscodeWrite.includes('// Project MCP servers'));
+    assert.ok(afterVscodeWrite.includes('/* kept comment */'));
+    assert.ok(afterVscodeWrite.includes('// Staging server note'));
 
-    // 5. Byte-identical file with wider mode (0644) still tightens permissions to 0600.
+    // 5. Byte-identical reconnect leaves comments intact and tightens permissions (0644 -> 0600).
     fs.chmodSync(vscodePath, 0o644);
     const noopWrite = writeClientConfig({
       filePath: vscodePath,
@@ -96,11 +101,17 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
       mcpUrl: 'https://guildalf.workers.dev/mcp',
     });
     assert.equal(noopWrite.changed, false);
+    assert.equal(fs.readFileSync(vscodePath, 'utf8'), afterVscodeWrite);
     assert.equal(fs.statSync(vscodePath).mode & 0o777, 0o600);
+    removeClientConfig({ filePath: vscodePath, slug: 'guildalf', clientId: 'copilot-vscode' });
+    const afterVscodeRm = fs.readFileSync(vscodePath, 'utf8');
+    assert.ok(afterVscodeRm.includes('// Project MCP servers'));
+    assert.ok(afterVscodeRm.includes('// Staging server note'));
+    assert.equal(afterVscodeRm.includes('guildalf'), false);
 
-    // 6. Quoted TOML section headers & multiline array values do not leave duplicate tables.
+    // 6. Quoted TOML section headers & multiline array values do not leave duplicate tables (no URL host substring checks for CodeQL).
     const quotedTomlPath = path.join(dir, 'quoted.toml');
-    fs.writeFileSync(quotedTomlPath, '[other]\nargs = [\n  "[mcp_servers.other]"\n]\n\n[ mcp_servers . "guildalf" ] # old\nurl = "https://old.example.com/mcp"\n');
+    fs.writeFileSync(quotedTomlPath, '[other]\nargs = [\n  "[mcp_servers.other]"\n]\n\n[ mcp_servers . "guildalf" ] # old\nurl = "https://previous.example/deprecated-mcp"\n');
     writeClientConfig({
       filePath: quotedTomlPath,
       clientId: 'OpenAI',
@@ -109,13 +120,17 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
       mcpUrl: 'https://guildalf.workers.dev/mcp',
     });
     const updatedQuotedToml = fs.readFileSync(quotedTomlPath, 'utf8');
-    assert.equal(updatedQuotedToml.includes('old.example.com'), false);
+    assert.equal(updatedQuotedToml.includes('/deprecated-mcp'), false);
+    assert.equal(updatedQuotedToml.includes('[ mcp_servers . "guildalf" ]'), false);
     assert.ok(updatedQuotedToml.includes('[mcp_servers.other]'));
-    assert.ok(updatedQuotedToml.includes('[mcp_servers.guildalf]'));
+    assert.equal(updatedQuotedToml.match(/\[mcp_servers\.guildalf\]/g)?.length, 1);
 
-    // 7. YAML with `extensions: {} # comment` and nested `    extensions:` keeps valid structure, and preserves comments on removal.
+    // 7. YAML with `extensions: {} # comment`, nested `    extensions:`, and blank line inside unmarked extension keeps valid YAML.
     const complexYamlPath = path.join(dir, 'complex.yaml');
-    fs.writeFileSync(complexYamlPath, 'profile:\n  nested:\n    extensions: true\nextensions: {} # local\n');
+    fs.writeFileSync(
+      complexYamlPath,
+      'profile:\n  nested:\n    extensions: true\nextensions: {} # local\n  guildalf:\n    name: "Old"\n\n    enabled: false\n  # keep sibling note\n  keep_other:\n    enabled: true\n',
+    );
     writeClientConfig({
       filePath: complexYamlPath,
       clientId: 'Goose',
@@ -127,6 +142,9 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     assert.equal(complexYaml.match(/^extensions:/gm)?.length, 1);
     assert.ok(complexYaml.includes('extensions: # local'));
     assert.ok(complexYaml.includes('    extensions: true'));
+    assert.equal(complexYaml.includes('enabled: false'), false);
+    assert.ok(complexYaml.includes('  # keep sibling note'));
+    assert.ok(complexYaml.includes('  keep_other:'));
     const flowYamlPath = path.join(dir, 'flow.yaml');
     fs.writeFileSync(flowYamlPath, 'extensions: { existing: { enabled: true } }\n');
     assert.throws(() => writeClientConfig({

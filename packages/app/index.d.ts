@@ -42,7 +42,7 @@ export interface GhCreateRepoRequest {
 export interface HttpBridgeRequest {
   method: string;
   url: string;
-  headers?: Record<string, string>;
+  headers?: Array<[string, string]> | Record<string, string>;
   body?: string | null;
 }
 

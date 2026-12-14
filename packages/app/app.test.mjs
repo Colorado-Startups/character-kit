@@ -54,17 +54,20 @@ test('createCharacterKitIpc maps all 25 plugin commands with exact camelCase arg
   await ipc.ghCreateRepo({ name: 'demo', description: 'Demo' });
   await ipc.oauthLoopbackStart('custom');
   await ipc.oauthLoopbackWait('custom');
-  await ipc.httpRequest({ method: 'GET', url: 'https://api.example.com' });
+  await ipc.httpRequest({ method: 'GET', url: 'https://api.example.com', headers: { accept: 'application/json' } });
+  await ipc.httpRequest({ method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] });
   await ipc.fetchPublicHttps('https://example.com', 1024);
   await ipc.saveDownload('pack.zip', new Uint8Array([80, 75, 5, 6]));
   await ipc.stateLoad();
   await ipc.stateSave('{"ok":true}');
 
-  assert.equal(calls.length, 25);
+  assert.equal(calls.length, 26);
   assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
   assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
   assert.deepEqual(calls[11].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
-  assert.deepEqual(calls[22].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
+  assert.deepEqual(calls[20].args, { req: { method: 'GET', url: 'https://api.example.com', headers: [['accept', 'application/json']] } });
+  assert.deepEqual(calls[21].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
+  assert.deepEqual(calls[23].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
   await assert.rejects(() => ipc.call('not_a_command'), TypeError);
 });
 
