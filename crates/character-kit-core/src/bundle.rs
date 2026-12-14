@@ -267,12 +267,10 @@ impl Bundle {
                     module.name
                 )));
             }
-            total_bytes = total_bytes
-                .checked_add(raw.len())
-                .filter(|n| *n <= MAX_BUNDLE_BYTES)
-                .ok_or_else(|| {
-                    BundleError::SizeLimit(format!("Bundle exceeds {MAX_BUNDLE_BYTES} bytes"))
-                })?;
+            total_bytes =
+                total_bytes.checked_add(raw.len()).filter(|n| *n <= MAX_BUNDLE_BYTES).ok_or_else(
+                    || BundleError::SizeLimit(format!("Bundle exceeds {MAX_BUNDLE_BYTES} bytes")),
+                )?;
             let actual = sha256_hex(&raw);
             if !constant_time_eq(&actual, &module.sha256) {
                 return Err(BundleError::HashMismatch(format!(

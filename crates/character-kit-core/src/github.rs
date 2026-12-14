@@ -167,10 +167,8 @@ impl GitHubAuth {
         if st.generation != generation {
             return Err(GitHubError::Cancelled);
         }
-        st.pending = Some(PendingDevice {
-            device_code: prompt.device_code,
-            interval: prompt.interval,
-        });
+        st.pending =
+            Some(PendingDevice { device_code: prompt.device_code, interval: prompt.interval });
         Ok(public)
     }
 
@@ -431,11 +429,8 @@ pub async fn poll_device_flow(
     if device_code.trim().is_empty() {
         return Err(GitHubError::BadInput(String::from("Missing device_code")));
     }
-    let form = [
-        ("client_id", clean_id),
-        ("device_code", device_code),
-        ("grant_type", DEVICE_GRANT),
-    ];
+    let form =
+        [("client_id", clean_id), ("device_code", device_code), ("grant_type", DEVICE_GRANT)];
     let resp = http
         .post(token_url)
         .timeout(REQUEST_TIMEOUT)
@@ -615,7 +610,8 @@ impl<'a> Api<'a> {
             "private": true,
             "auto_init": true,
         });
-        let (status, val) = self.json_call(reqwest::Method::POST, &endpoint, Some(&payload)).await?;
+        let (status, val) =
+            self.json_call(reqwest::Method::POST, &endpoint, Some(&payload)).await?;
         if status < 400 {
             return parse_repo_info(val);
         }
@@ -710,10 +706,9 @@ impl<'a> Api<'a> {
         if s3 >= 400 {
             return Err(self.http_err(s3, &v3));
         }
-        let new_tree_sha = v3["sha"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| GitHubError::InvalidResponse(String::from("Missing created tree SHA")))?;
+        let new_tree_sha = v3["sha"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+            GitHubError::InvalidResponse(String::from("Missing created tree SHA"))
+        })?;
 
         let commit_payload = json!({
             "message": clean_msg,
@@ -1008,9 +1003,14 @@ mod tests {
             let prompt =
                 start_device_flow(&http, &format!("{base}/device"), "Iv1.ok").await.unwrap();
             assert!(!format!("{prompt:?}").contains("secret-dc-9"));
-            let err =
-                poll_device_flow(&http, &format!("{base}/token"), "Iv1.ok", prompt.device_code(), 5)
-                    .await;
+            let err = poll_device_flow(
+                &http,
+                &format!("{base}/token"),
+                "Iv1.ok",
+                prompt.device_code(),
+                5,
+            )
+            .await;
             assert!(matches!(err, Err(GitHubError::Denied)));
         });
     }
