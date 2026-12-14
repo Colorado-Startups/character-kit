@@ -1,0 +1,28 @@
+{
+  "name": "@colorado-startups/character-kit",
+  "version": "1.0.0",
+  "description": "Shared native shell, setup UI, Worker runtime, and packaging utilities for Colorado Startups character apps.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./worker": {
+      "types": "./packages/worker/index.d.ts",
+      "default": "./packages/worker/index.mjs"
+    }
+  },
+  "files": [
+    "packages/",
+    "registry/",
+    "store/",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Colorado-Startups/character-kit.git"
+  }
+}

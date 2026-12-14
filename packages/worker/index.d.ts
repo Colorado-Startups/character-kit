@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+
+export type AuthMode = 'none' | 'bearer' | 'oauth';
+
+export interface AuthResult {
+  ok: boolean;
+  via?: 'none' | 'bearer' | 'session' | 'public_discovery';
+  principal?: unknown;
+  status?: number;
+  error?: string;
+  headers?: Record<string, string>;
+}
+
+export interface McpToolAnnotations {
+  title: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
+export interface McpToolDefinition<TArgs = Record<string, unknown>, TContext = McpToolContext> {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations: McpToolAnnotations;
+  handler: (args: TArgs, ctx: TContext) => Promise<unknown> | unknown;
+}
+
+export interface McpToolContext {
+  auth: AuthResult;
+  request: Request;
+  url: URL;
+  tool: Omit<McpToolDefinition, 'handler'>;
+  [key: string]: unknown;
+}
+
+export interface RateLimitConfig {
+  maxRequests?: number;
+  windowMs?: number;
+  maxKeys?: number;
+}
+
+export interface AuthGateConfig {
+  mode?: AuthMode;
+  bearerSecret?: string;
+  verifyBearer?: (token: string, request: Request) => Promise<unknown> | unknown;
+  verifyToken?: (token: string, request: Request) => Promise<unknown> | unknown;
+  verifySession?: (request: Request, cookies: Map<string, string>) => Promise<unknown> | unknown;
+  authorizationServers?: string[];
+  authorizationServer?: {
+    issuer?: string;
+    authorization_endpoint: string;
+    token_endpoint: string;
+    registration_endpoint?: string;
+    scopes_supported?: string[];
+    response_types_supported?: string[];
+    grant_types_supported?: string[];
+    code_challenge_methods_supported?: string[];
+    token_endpoint_auth_methods_supported?: string[];
+  };
+  scopesSupported?: string[];
+  resourceName?: string;
+  resourceDocumentation?: string;
+}
+
+export interface McpWorkerHandlerConfig {
+  server: {
+    name: string;
+    version: string;
+  };
+  tools: Array<McpToolDefinition<any, McpToolContext>>;
+  resources?: Array<Record<string, unknown>>;
+  readResource?: (uri: string, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+  prompts?: Array<Record<string, unknown>>;
+  getPrompt?: (name: string, args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+  instructions?: string;
+  mcpPath?: string;
+  maxBodyBytes?: number;
+  csp?: string;
+  publicDiscovery?: boolean;
+  trustForwardedHeaders?: boolean;
+  auth?: AuthGateConfig;
+  csrf?: {
+    csrfHeader?: string;
+    expectedCsrf?: string;
+    verifyCsrf?: (token: string, request: Request) => Promise<boolean> | boolean;
+    allowedFetchSites?: string[];
+    allowMissingOrigin?: boolean;
+  };
+  rateLimit?: RateLimitConfig | false;
+  rateLimitKey?: (request: Request) => string;
+  corsOrigins?: string[] | ((origin: string, request: Request) => boolean);
+  cardExtras?: Record<string, unknown> | ((origin: string, ctx: Record<string, unknown>) => Record<string, unknown>);
+  fallback?: (request: Request, ctx: Record<string, unknown>) => Promise<Response | null> | Response | null;
+}
+
+export const AUTH_MODES: ReadonlySet<AuthMode>;
+export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[];
+export const DEFAULT_CSP: string;
+export const DEFAULT_MAX_BODY_BYTES: number;
+
+export function escapeHtml(value: unknown): string;
+export function applySecurityHeaders(response: Response, opts?: { csp?: string; includeCsp?: boolean; cacheControl?: string | false; corsOrigin?: string }): Response;
+export function jsonResponse(data: unknown, status?: number, headers?: HeadersInit, securityOpts?: Record<string, unknown>): Response;
+export function rpcOk(id: unknown, result: unknown, headers?: HeadersInit, securityOpts?: Record<string, unknown>): Response;
+export function rpcError(id: unknown, code: number, message: string, status?: number, headers?: HeadersInit, securityOpts?: Record<string, unknown>): Response;
+export function timingSafeEqual(a: string, b: string): Promise<boolean>;
+export function readBoundedBody(request: Request, maxBytes?: number): Promise<{ ok: true; bytes: Uint8Array; text: string } | { ok: false; status: number; error: string }>;
+export function checkOriginAndCsrf(request: Request, allowedOrigin: string, opts?: Record<string, unknown>): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
+export function createRateLimiter(config?: RateLimitConfig): {
+  check: (rawKey: string, now?: number) => { allowed: boolean; remaining: number; resetMs: number; retryAfterSec: number };
+  size: () => number;
+};
+export function signHmacSha256(secret: string, data: string): Promise<string>;
+export function verifyHmacSha256(secret: string, data: string, signature: string): Promise<boolean>;
+export function parseCookies(request: Request): Map<string, string>;
+export function formatSessionCookie(name: string, value: string, maxAgeSeconds: number, opts?: { secure?: boolean; sameSite?: string; path?: string }): string;
+export function createAuthGate(config?: AuthGateConfig): {
+  mode: AuthMode;
+  authenticate: (request: Request, url: URL) => Promise<AuthResult>;
+  protectedResourceMetadata: (origin: string, mcpPath?: string) => Record<string, unknown> | null;
+  authorizationServerMetadata: (origin: string) => Record<string, unknown> | null;
+  unauthorizedHeaders: (origin: string, mcpPath?: string) => Record<string, string>;
+};
+export function createMcpWorkerHandler(config: McpWorkerHandlerConfig): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>;
