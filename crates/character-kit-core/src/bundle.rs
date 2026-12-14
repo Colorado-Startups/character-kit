@@ -409,7 +409,7 @@ impl Bundle {
         obj.insert(String::from("keep_bindings"), Value::Array(keep));
 
         if let Some(raw_id) = database_id {
-            let clean_id = crate::cloudflare::validate_d1_id(raw_id)
+            let clean_id = crate::cloudflare::validate_d1_database_id(raw_id)
                 .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
             let mut bindings = match obj.get("bindings") {
                 None | Some(Value::Null) => Vec::new(),
