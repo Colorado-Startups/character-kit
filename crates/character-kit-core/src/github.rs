@@ -478,7 +478,6 @@ pub struct OrgEntry {
 
 /// Summary of a created or reused GitHub repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RepoInfo {
     pub full_name: String,
     pub html_url: String,
