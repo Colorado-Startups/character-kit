@@ -105,9 +105,13 @@ impl Token {
         Self::with_refresh(secret, None, expires_in)
     }
 
-    /// A token with the refresh token the provider sent beside it, when it sent one.
+    /// A token with the refresh token the provider sent beside it, when it sent one. Caps lifetimes
+    /// so untrusted `expires_in` values from a provider answer cannot overflow `Instant`.
     pub fn with_refresh(secret: String, refresh_secret: Option<String>, expires_in: u64) -> Self {
-        let expires_at = Instant::now() + Duration::from_secs(expires_in.saturating_sub(60));
+        const MAX_LIFETIME_SECS: u64 = 10 * 365 * 24 * 60 * 60;
+        let now = Instant::now();
+        let lifetime = Duration::from_secs(expires_in.saturating_sub(60).min(MAX_LIFETIME_SECS));
+        let expires_at = now.checked_add(lifetime).unwrap_or(now);
         Self { secret, refresh_secret, expires_at }
     }
 
@@ -457,28 +461,27 @@ impl SignInSlot {
         Self { generation: AtomicU64::new(0), pending: Mutex::new(None) }
     }
 
-    /// Starts a new generation and returns its number with the receiver that fires when it ends. A previous
-    /// generation's sender fires here, ending its wait. A poisoned lock is recovered: the sign-in state inside is
-    /// still sound.
-    pub fn begin(&self) -> (u64, oneshot::Receiver<()>) {
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let (tx, rx) = oneshot::channel();
+    fn advance(&self, next: Option<oneshot::Sender<()>>) -> u64 {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(previous) = pending.replace(tx) {
-            let _ = previous.send(());
-        }
-        (generation, rx)
-    }
-
-    /// Ends the current generation without beginning a new one: its sender fires and its number is no longer
-    /// current. Returns the generation a next `begin` will supersede.
-    pub fn cancel(&self) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(previous) = pending.take() {
+        if let Some(previous) = std::mem::replace(&mut *pending, next) {
             let _ = previous.send(());
         }
         generation
+    }
+
+    /// Starts a new generation and returns its number with the receiver that fires when it ends.
+    /// A previous generation's sender fires here, ending its wait. A poisoned lock is recovered:
+    /// the sign-in state inside is still sound.
+    pub fn begin(&self) -> (u64, oneshot::Receiver<()>) {
+        let (tx, rx) = oneshot::channel();
+        (self.advance(Some(tx)), rx)
+    }
+
+    /// Ends the current generation without beginning a new one: its sender fires and its number is
+    /// no longer current. Returns the generation a next `begin` will supersede.
+    pub fn cancel(&self) -> u64 {
+        self.advance(None)
     }
 
     /// Whether `generation` is still the sign-in the app is waiting on.
@@ -1077,6 +1080,43 @@ mod tests {
         slot.cancel();
         assert!(!slot.is_current(generation));
         run(async { assert_eq!(rx.await, Ok(())) });
+    }
+
+    #[test]
+    fn token_with_max_expires_in_does_not_panic_and_stays_valid() {
+        let token = Token::with_refresh(String::from("tok"), Some(String::from("ref")), u64::MAX);
+        assert_eq!(token.bearer(), Some("tok"));
+        assert_eq!(token.refresh_token(), Some("ref"));
+    }
+
+    #[test]
+    fn concurrent_slot_begin_and_cancel_leave_only_latest_uncancelled() {
+        let slot = Arc::new(SignInSlot::new());
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let s = Arc::clone(&slot);
+            handles.push(std::thread::spawn(move || {
+                let mut pairs = Vec::new();
+                for i in 0..50 {
+                    if i % 3 == 0 {
+                        s.cancel();
+                    } else {
+                        pairs.push(s.begin());
+                    }
+                }
+                pairs
+            }));
+        }
+        let all: Vec<(u64, oneshot::Receiver<()>)> =
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        let final_gen = slot.cancel();
+        assert!(!slot.is_current(final_gen.saturating_sub(1)));
+        run(async {
+            for (g, rx) in all {
+                assert!(g < final_gen);
+                assert_eq!(rx.await, Ok(()));
+            }
+        });
     }
 
     #[test]
