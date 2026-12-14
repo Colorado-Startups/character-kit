@@ -165,8 +165,23 @@ mod tests {
         let svc = "org.example.character";
 
         assert!(matches!(store.get(svc, "other"), Err(SecretError::UnknownKey(_))));
+        assert!(matches!(store.has(svc, "other"), Err(SecretError::UnknownKey(_))));
+        assert!(matches!(store.set(svc, "other", "x"), Err(SecretError::UnknownKey(_))));
+        assert!(matches!(store.delete(svc, "other"), Err(SecretError::UnknownKey(_))));
         assert!(matches!(store.set("", "app-secret", "val"), Err(SecretError::InvalidInput(_))));
+        assert!(matches!(
+            store.set("bad\0svc", "app-secret", "val"),
+            Err(SecretError::InvalidInput(_))
+        ));
         assert!(matches!(store.set(svc, "app-secret", ""), Err(SecretError::InvalidInput(_))));
+        assert!(matches!(
+            store.set(svc, "app-secret", "val\0x"),
+            Err(SecretError::InvalidInput(_))
+        ));
+
+        let mem = MemoryStore::new();
+        mem.set(svc, "k", "secret-val-xyz").unwrap();
+        assert!(!format!("{mem:?}").contains("secret-val-xyz"));
 
         assert_eq!(store.get(svc, "app-secret").unwrap(), None);
         assert!(!store.has(svc, "app-secret").unwrap());

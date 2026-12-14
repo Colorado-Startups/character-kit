@@ -19,12 +19,16 @@ pub struct ApprovalTicket {
     pub receiver: oneshot::Receiver<bool>,
 }
 
+struct PendingPrompt {
+    payload: String,
+    tx: oneshot::Sender<bool>,
+}
+
 /// Coordinates concurrent native approval dialogs without tying core logic to a windowing toolkit.
 #[derive(Default)]
 pub struct ApprovalGate {
     next_id: AtomicU64,
-    pending_approve: Mutex<HashMap<String, oneshot::Sender<bool>>>,
-    pending_payload: Mutex<HashMap<String, String>>,
+    pending: Mutex<HashMap<String, PendingPrompt>>,
 }
 
 impl ApprovalGate {
@@ -38,26 +42,22 @@ impl ApprovalGate {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let label = format!("approve-{id}");
         let (tx, rx) = oneshot::channel();
-        self.pending_payload
+        self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(label.clone(), payload);
-        self.pending_approve.lock().unwrap_or_else(|e| e.into_inner()).insert(label.clone(), tx);
+            .insert(label.clone(), PendingPrompt { payload, tx });
         ApprovalTicket { label, receiver: rx }
     }
 
     /// Returns the stored display payload for `label` while the prompt remains pending.
     pub fn payload(&self, label: &str) -> Option<String> {
-        self.pending_payload.lock().unwrap_or_else(|e| e.into_inner()).get(label).cloned()
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).get(label).map(|p| p.payload.clone())
     }
 
     /// Records the user's `approved` decision, clears state, and returns `true` if one was pending.
     pub fn answer(&self, label: &str, approved: bool) -> bool {
-        self.pending_payload.lock().unwrap_or_else(|e| e.into_inner()).remove(label);
-        if let Some(tx) =
-            self.pending_approve.lock().unwrap_or_else(|e| e.into_inner()).remove(label)
-        {
-            let _ = tx.send(approved);
+        if let Some(entry) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(label) {
+            let _ = entry.tx.send(approved);
             true
         } else {
             false
@@ -71,7 +71,7 @@ impl ApprovalGate {
 
     /// Returns how many approval prompts are currently awaiting a user decision.
     pub fn pending_count(&self) -> usize {
-        self.pending_approve.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }
 

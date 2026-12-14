@@ -5,7 +5,7 @@
 
 use std::{
     fmt,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 
@@ -48,28 +48,48 @@ pub struct AuditFetchResult {
     pub body_prefix: String,
 }
 
+fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    o[0] == 0
+        || o[0] >= 240
+        || v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || (o[0] == 100 && (64..=127).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
+}
+
 /// Returns `true` for loopback, private, link-local, unspecified, multicast, CGNAT, and ULA IPs.
 pub fn is_blocked_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            o[0] == 0
-                || v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_multicast()
-                || (o[0] == 100 && (64..=127).contains(&o[1]))
-                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
-        }
+        IpAddr::V4(v4) => is_blocked_ipv4(v4),
         IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let v4_compat = s[..6] == [0, 0, 0, 0, 0, 0] && !(s[6] == 0 && s[7] <= 1);
+            let compat_ip = Ipv4Addr::new(
+                (s[6] >> 8) as u8,
+                s[6] as u8,
+                (s[7] >> 8) as u8,
+                s[7] as u8,
+            );
+            let nat64 = (s[..6] == [0x0064, 0xff9b, 0, 0, 0, 0])
+                || (s[..3] == [0x0064, 0xff9b, 0x0001]);
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
-                || ((v6.segments()[0] & 0xfe00) == 0xfc00)
-                || ((v6.segments()[0] & 0xffc0) == 0xfe80)
-                || v6.to_ipv4_mapped().is_some_and(|v4| is_blocked_ip(IpAddr::V4(v4)))
+                || ((s[0] & 0xfe00) == 0xfc00)
+                || ((s[0] & 0xffc0) == 0xfe80)
+                || ((s[0] & 0xffc0) == 0xfec0)
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || nat64
+                || (v4_compat && is_blocked_ipv4(compat_ip))
+                || v6.to_ipv4_mapped().is_some_and(is_blocked_ipv4)
         }
     }
 }
@@ -119,9 +139,6 @@ pub fn validate_public_https_url(raw: &str) -> Result<Url, NetError> {
 }
 
 async fn build_pinned_client(parsed: &Url) -> Result<reqwest::Client, NetError> {
-    if parsed.scheme() != "https" {
-        return Err(NetError::BadUrl(String::from("Only https:// URLs are allowed")));
-    }
     let port = parsed.port_or_known_default().unwrap_or(443);
     let mut builder = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
@@ -146,20 +163,12 @@ async fn build_pinned_client(parsed: &Url) -> Result<reqwest::Client, NetError> 
     builder.build().map_err(|e| NetError::Network(e.to_string()))
 }
 
-/// Fetches a verified public HTTPS target with DNS pinning, zero redirects, and capped body read.
-pub async fn fetch_verified_https(
-    client_override: Option<reqwest::Client>,
+async fn fetch_with_client(
+    client: &reqwest::Client,
     parsed: Url,
     user_agent: &str,
     max_bytes: usize,
 ) -> Result<AuditFetchResult, NetError> {
-    let client = match client_override {
-        Some(client) => client,
-        None => {
-            let checked = validate_public_https_url(parsed.as_str())?;
-            build_pinned_client(&checked).await?
-        }
-    };
     let cap = if max_bytes == 0 { DEFAULT_MAX_BYTES } else { max_bytes.min(DEFAULT_MAX_BYTES) };
     let mut resp = client
         .get(parsed)
@@ -184,9 +193,20 @@ pub async fn fetch_verified_https(
     Ok(AuditFetchResult { status, has_csp_headers, body_bytes, body_prefix })
 }
 
+/// Fetches a verified public HTTPS target with DNS pinning, zero redirects, and capped body read.
+pub async fn fetch_verified_https(
+    parsed: Url,
+    user_agent: &str,
+    max_bytes: usize,
+) -> Result<AuditFetchResult, NetError> {
+    let checked = validate_public_https_url(parsed.as_str())?;
+    let client = build_pinned_client(&checked).await?;
+    fetch_with_client(&client, checked, user_agent, max_bytes).await
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{future::Future, net::Ipv4Addr};
+    use std::future::Future;
 
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -217,10 +237,17 @@ mod tests {
             "https://169.254.169.254/latest/meta-data",
             "https://10.0.0.1/",
             "https://192.168.1.1/",
+            "https://192.0.2.1/",
             "https://198.18.0.1/",
+            "https://203.0.113.1/",
+            "https://240.0.0.1/",
             "https://[::1]/",
             "https://[::ffff:127.0.0.1]/",
+            "https://[::127.0.0.1]/",
+            "https://[64:ff9b::1]/",
             "https://[fc00::1]/",
+            "https://[fec0::1]/",
+            "https://[2001:db8::1]/",
         ] {
             assert!(validate_public_https_url(bad).is_err(), "{bad} should be blocked");
         }
@@ -231,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_verified_https_detects_csp_caps_body_and_refuses_redirects() {
+    fn fetch_verified_https_enforces_guard_and_streaming_helper_caps_body() {
         run(async {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
             let port = listener.local_addr().unwrap().port();
@@ -256,16 +283,14 @@ mod tests {
                 }
             });
 
-            let override_client = reqwest::Client::builder()
+            let local_client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap();
 
             let url_ok = Url::parse(&format!("http://127.0.0.1:{port}/health")).unwrap();
             let res =
-                fetch_verified_https(Some(override_client.clone()), url_ok, "test-agent/1.0", 128)
-                    .await
-                    .unwrap();
+                fetch_with_client(&local_client, url_ok, "test-agent/1.0", 128).await.unwrap();
             assert_eq!(res.status, 200);
             assert!(res.has_csp_headers);
             assert_eq!(res.body_bytes, 128);
@@ -273,17 +298,13 @@ mod tests {
 
             let url_redir = Url::parse(&format!("http://127.0.0.1:{port}/redir")).unwrap();
             let redir =
-                fetch_verified_https(Some(override_client), url_redir, "test-agent/1.0", 128)
-                    .await
-                    .unwrap();
+                fetch_with_client(&local_client, url_redir, "test-agent/1.0", 128).await.unwrap();
             assert_eq!(redir.status, 302);
             assert!(!redir.has_csp_headers);
 
-            // Live None client enforces validate_public_https_url before DNS lookup.
-            let local_blocked = Url::parse(&format!("http://127.0.0.1:{port}/blocked")).unwrap();
-            let err =
-                fetch_verified_https(None, local_blocked, "test-agent/1.0", 128).await.unwrap_err();
-            assert!(matches!(err, NetError::BadUrl(_) | NetError::BlockedTarget(_)));
+            let local_blocked = Url::parse(&format!("https://127.0.0.1:{port}/blocked")).unwrap();
+            let err = fetch_verified_https(local_blocked, "test-agent/1.0", 128).await.unwrap_err();
+            assert!(matches!(err, NetError::BlockedTarget(_)));
         });
     }
 }

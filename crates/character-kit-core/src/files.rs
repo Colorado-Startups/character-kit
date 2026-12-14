@@ -2,8 +2,8 @@
 
 use std::{
     fmt,
-    fs::{self, OpenOptions},
-    io::Write as _,
+    fs::{self, File, OpenOptions},
+    io::{self, Write as _},
     path::{Component, Path, PathBuf},
 };
 
@@ -33,23 +33,35 @@ impl fmt::Display for FileError {
 
 impl std::error::Error for FileError {}
 
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or("");
+    matches!(base.to_ascii_uppercase().as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base[..3].eq_ignore_ascii_case("COM") || base[..3].eq_ignore_ascii_case("LPT"))
+            && matches!(base.as_bytes()[3], b'1'..=b'9'))
+}
+
+fn has_unsafe_filename_char(ch: char) -> bool {
+    ch == '\0'
+        || ch.is_control()
+        || matches!(ch, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+}
+
 /// Validates a download/save filename against extension allowlists and traversal attacks.
 pub fn validate_save_name(name: &str, allowed_extensions: &[&str]) -> Result<String, FileError> {
     if name.is_empty()
         || name.len() > MAX_SAVE_NAME_LEN
         || name.trim().is_empty()
         || name.starts_with('.')
-        || name.contains('/')
-        || name.contains('\\')
         || name.contains("..")
-        || name.chars().any(|c| c == '\0' || c.is_control())
+        || name.chars().any(has_unsafe_filename_char)
     {
         return Err(FileError::InvalidName(format!("Unsupported filename: {name}")));
     }
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return Err(FileError::InvalidName(format!("Missing file extension: {name}")));
     };
-    if stem.is_empty() || ext.is_empty() {
+    if stem.is_empty() || ext.is_empty() || is_windows_reserved_stem(stem) {
         return Err(FileError::InvalidName(format!("Unsupported filename: {name}")));
     }
     let ok_ext = allowed_extensions.iter().any(|allowed| {
@@ -67,8 +79,7 @@ pub fn validate_relative_path(path: &str) -> Result<PathBuf, FileError> {
     if path.is_empty()
         || path.starts_with('/')
         || path.ends_with('/')
-        || path.contains('\\')
-        || path.chars().any(|c| c == '\0' || c.is_control())
+        || path.chars().any(|c| has_unsafe_filename_char(c) && c != '/')
     {
         return Err(FileError::InvalidPath(String::from("Invalid relative path")));
     }
@@ -78,7 +89,13 @@ pub fn validate_relative_path(path: &str) -> Result<PathBuf, FileError> {
             Component::Normal(seg) => {
                 let s = seg
                     .to_str()
-                    .filter(|val| !val.is_empty() && *val != "." && *val != ".." && *val != ".git")
+                    .filter(|val| {
+                        !val.is_empty()
+                            && *val != "."
+                            && *val != ".."
+                            && !val.eq_ignore_ascii_case(".git")
+                            && !is_windows_reserved_stem(val)
+                    })
                     .ok_or_else(|| FileError::InvalidPath(String::from("Unsafe path component")))?;
                 out.push(s);
             }
@@ -96,6 +113,23 @@ pub fn validate_relative_path(path: &str) -> Result<PathBuf, FileError> {
     Ok(out)
 }
 
+fn sync_parent_dir(parent: &Path) -> Result<(), FileError> {
+    #[cfg(unix)]
+    {
+        let dir = File::open(parent).map_err(|e| FileError::Io(e.to_string()))?;
+        match dir.sync_all() {
+            Ok(()) => {}
+            Err(e)
+                if matches!(e.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported) =>
+            {}
+            Err(e) => return Err(FileError::Io(e.to_string())),
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = parent;
+    Ok(())
+}
+
 /// Atomically writes `bytes` to `path` via a random same-directory temp file (`0o600` on Unix).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     let parent =
@@ -111,15 +145,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     }
     let tmp_path = parent.join(format!(".tmp-ck-{suffix}"));
 
-    let result = (|| -> Result<(), FileError> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&tmp_path).map_err(|e| FileError::Io(e.to_string()))?;
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp_path).map_err(|e| FileError::Io(e.to_string()))?;
+
+    let write_and_rename = (|| -> Result<(), FileError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -133,10 +168,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
         Ok(())
     })();
 
-    if result.is_err() {
+    if let Err(err) = write_and_rename {
         let _ = fs::remove_file(&tmp_path);
+        return Err(err);
     }
-    result
+
+    sync_parent_dir(parent)
 }
 
 #[cfg(test)]
@@ -155,10 +192,23 @@ mod tests {
     }
 
     #[test]
-    fn save_name_and_relative_path_reject_traversal_and_invalid_extensions() {
+    fn save_name_and_relative_path_reject_traversal_reserved_and_invalid_extensions() {
         assert_eq!(validate_save_name("Setup.zip", &["zip", "json"]).unwrap(), "Setup.zip");
         assert_eq!(validate_save_name("state.JSON", &[".json"]).unwrap(), "state.JSON");
-        for bad in ["", " ", ".hidden.zip", ".zip", "../x.zip", "a/b.zip", "a\\b.zip", "run.exe"] {
+        for bad in [
+            "",
+            " ",
+            ".hidden.zip",
+            ".zip",
+            "../x.zip",
+            "a/b.zip",
+            "a\\b.zip",
+            "C:evil.json",
+            "CON.txt",
+            "nul.zip",
+            "com1.json",
+            "run.exe",
+        ] {
             assert!(validate_save_name(bad, &["zip", "json"]).is_err(), "{bad} should fail");
         }
 
@@ -166,7 +216,19 @@ mod tests {
             validate_relative_path("src/routes/index.ts").unwrap(),
             PathBuf::from("src/routes/index.ts")
         );
-        for bad in ["", "/etc/passwd", "a/", "../escape", "./rel", "a\\b", ".git/config", "a\0b"] {
+        for bad in [
+            "",
+            "/etc/passwd",
+            "C:/evil.txt",
+            "a/",
+            "../escape",
+            "./rel",
+            "a\\b",
+            ".git/config",
+            ".GIT/hooks",
+            "dir/NUL.txt",
+            "a\0b",
+        ] {
             assert!(validate_relative_path(bad).is_err(), "{bad} should fail");
         }
     }

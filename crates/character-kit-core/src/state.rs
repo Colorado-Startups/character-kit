@@ -48,9 +48,9 @@ impl StateStore {
         Self { path, max_bytes: DEFAULT_MAX_STATE_BYTES }
     }
 
-    /// Creates a [`StateStore`] with a custom positive byte limit.
+    /// Creates a [`StateStore`] with a custom positive byte limit (clamped to at least 1 byte).
     pub fn with_max_bytes(path: PathBuf, max_bytes: usize) -> Self {
-        Self { path, max_bytes }
+        Self { path, max_bytes: max_bytes.max(1) }
     }
 
     /// Loads persisted JSON state (`Ok(None)` when absent), rejecting oversized or invalid files.
@@ -129,9 +129,20 @@ mod tests {
 
         store.save(r#"{"step":3,"ready":true}"#).unwrap();
         assert_eq!(store.load().unwrap().as_deref(), Some(r#"{"step":3,"ready":true}"#));
+        store.save(r#"{"step":4,"ready":true}"#).unwrap();
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![String::from("app-state.json")]);
 
         let small_store = StateStore::with_max_bytes(store.path.clone(), 8);
         assert!(matches!(small_store.load(), Err(StateError::SizeLimit(_))));
+
+        fs::write(&store.path, "{corrupt").unwrap();
+        assert!(matches!(store.load(), Err(StateError::InvalidJson(_))));
+        fs::write(&store.path, [0xff, 0xfe]).unwrap();
+        assert!(matches!(store.load(), Err(StateError::InvalidJson(_))));
 
         fs::remove_dir_all(&dir).unwrap();
     }
