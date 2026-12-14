@@ -1,0 +1,580 @@
+//! Worker bundle parsing, SHA-256 verification, canonical JSON hashing, D1 plans, and multipart forms.
+//!
+//! Pure Rust with zero Tauri or filesystem dependencies. Rejects traversal names, oversized bundles,
+//! missing main modules, invalid hashes, and multipart boundary collisions before deploy.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::cloudflare::D1Migration;
+
+/// Maximum modules allowed in a single Worker bundle.
+pub const MAX_MODULES: usize = 64;
+/// Maximum SQL migrations allowed in a single Worker bundle.
+pub const MAX_MIGRATIONS: usize = 256;
+/// Maximum decoded byte length allowed for any single Worker module (5 MiB).
+pub const MAX_MODULE_BYTES: usize = 5 * 1024 * 1024;
+/// Maximum total decoded module plus migration SQL bytes in one bundle (10 MiB).
+pub const MAX_BUNDLE_BYTES: usize = 10 * 1024 * 1024;
+
+/// Why a bundle failed parsing, integrity verification, or multipart encoding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "kebab-case")]
+pub enum BundleError {
+    InvalidJson(String),
+    InvalidName(String),
+    DuplicateName(String),
+    InvalidBase64(String),
+    HashMismatch(String),
+    SizeLimit(String),
+    MissingMainModule,
+    InvalidMetadata(String),
+    BoundaryCollision,
+    RandomFailed(String),
+}
+
+impl fmt::Display for BundleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidJson(msg)
+            | Self::InvalidName(msg)
+            | Self::DuplicateName(msg)
+            | Self::InvalidBase64(msg)
+            | Self::HashMismatch(msg)
+            | Self::SizeLimit(msg)
+            | Self::InvalidMetadata(msg)
+            | Self::RandomFailed(msg) => f.write_str(msg),
+            Self::MissingMainModule => f.write_str("Bundle main_module does not exist in modules"),
+            Self::BoundaryCollision => {
+                f.write_str("Multipart boundary collides with serialized bundle content")
+            }
+        }
+    }
+}
+
+impl std::error::Error for BundleError {}
+
+/// One encoded ES/text/binary module inside a Worker [`Bundle`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Module {
+    pub name: String,
+    pub content_type: String,
+    pub content_base64: String,
+    pub sha256: String,
+}
+
+/// One integrity-checked SQL migration bundled with a Worker deploy artifact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationFile {
+    pub name: String,
+    pub sql: String,
+    pub sha256: String,
+}
+
+/// Verified Worker deployment bundle containing modules, metadata, optional migrations, and manifest hash.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bundle {
+    pub main_module: String,
+    pub modules: Vec<Module>,
+    #[serde(default)]
+    pub metadata: Value,
+    #[serde(default)]
+    pub migrations: Vec<MigrationFile>,
+    pub manifest_sha256: String,
+}
+
+/// Returns the lowercase 64-char SHA-256 hex digest of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// Compares two strings in time dependent only on equal length, folding ASCII case to lowercase.
+pub fn constant_time_eq(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.bytes().zip(right.bytes()) {
+        diff |= a.to_ascii_lowercase() ^ b.to_ascii_lowercase();
+    }
+    diff == 0
+}
+
+fn canonicalize_value(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut sorted = BTreeMap::new();
+            for (k, v) in map {
+                sorted.insert(k.clone(), canonicalize_value(v));
+            }
+            let mut out = Map::with_capacity(sorted.len());
+            for (k, v) in sorted {
+                out.insert(k, v);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonicalize_value).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Serializes `value` deterministically with recursively sorted object keys and no whitespace.
+pub fn canonical_json(value: &Value) -> String {
+    let sorted = canonicalize_value(value);
+    serde_json::to_string(&sorted).unwrap_or_default()
+}
+
+/// Returns the lowercase SHA-256 hex digest of `canonical_json(value)`.
+pub fn canonical_sha256(value: &Value) -> String {
+    sha256_hex(canonical_json(value).as_bytes())
+}
+
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_entry_name(name: &str, kind: &str) -> Result<(), BundleError> {
+    if name.is_empty()
+        || name.len() > 128
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.chars().any(|c| c == '\0' || c.is_control() || c == '"')
+    {
+        return Err(BundleError::InvalidName(format!("Unsafe {kind} name: {name}")));
+    }
+    Ok(())
+}
+
+fn validate_content_type(ct: &str) -> Result<(), BundleError> {
+    let clean = ct.trim();
+    if clean.is_empty()
+        || !clean.contains('/')
+        || clean.chars().any(|c| c.is_control() || c == '\r' || c == '\n')
+    {
+        return Err(BundleError::InvalidName(String::from("Invalid module Content-Type")));
+    }
+    Ok(())
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+impl Bundle {
+    /// Parses a JSON bundle string and validates all limits, names, hashes, and manifest digest.
+    pub fn from_json(raw: &str) -> Result<Self, BundleError> {
+        if raw.len() > MAX_BUNDLE_BYTES * 2 {
+            return Err(BundleError::SizeLimit(String::from("Serialized bundle exceeds limit")));
+        }
+        let bundle: Self =
+            serde_json::from_str(raw).map_err(|e| BundleError::InvalidJson(e.to_string()))?;
+        bundle.verify()?;
+        Ok(bundle)
+    }
+
+    /// Computes the deterministic expected `manifest_sha256` digest from bundle fields.
+    pub fn expected_manifest_sha256(&self) -> String {
+        let manifest = json!({
+            "main_module": self.main_module,
+            "metadata": self.metadata,
+            "migrations": self
+                .migrations
+                .iter()
+                .map(|m| {
+                    json!({
+                        "name": m.name,
+                        "sha256": m.sha256.to_ascii_lowercase(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+            "modules": self
+                .modules
+                .iter()
+                .map(|m| {
+                    json!({
+                        "content_type": m.content_type,
+                        "name": m.name,
+                        "sha256": m.sha256.to_ascii_lowercase(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        });
+        canonical_sha256(&manifest)
+    }
+
+    fn decode_and_verify(&self) -> Result<Vec<(&Module, Vec<u8>)>, BundleError> {
+        validate_entry_name(&self.main_module, "main_module")?;
+        if self.modules.is_empty() || self.modules.len() > MAX_MODULES {
+            return Err(BundleError::SizeLimit(format!(
+                "Bundle must contain 1 to {MAX_MODULES} modules"
+            )));
+        }
+        if self.migrations.len() > MAX_MIGRATIONS {
+            return Err(BundleError::SizeLimit(format!(
+                "Bundle exceeds maximum {MAX_MIGRATIONS} migrations"
+            )));
+        }
+        if !self.metadata.is_null() && !self.metadata.is_object() {
+            return Err(BundleError::InvalidMetadata(String::from(
+                "Bundle metadata must be a JSON object or null",
+            )));
+        }
+
+        let mut total_bytes = 0usize;
+        let mut seen_modules = HashSet::with_capacity(self.modules.len());
+        let mut decoded = Vec::with_capacity(self.modules.len());
+        let mut has_main = false;
+
+        for module in &self.modules {
+            validate_entry_name(&module.name, "module")?;
+            validate_content_type(&module.content_type)?;
+            if !seen_modules.insert(module.name.as_str()) {
+                return Err(BundleError::DuplicateName(format!(
+                    "Duplicate module name: {}",
+                    module.name
+                )));
+            }
+            if !is_sha256_hex(&module.sha256) {
+                return Err(BundleError::HashMismatch(format!(
+                    "Malformed SHA-256 hex for module {}",
+                    module.name
+                )));
+            }
+            if module.name == self.main_module {
+                has_main = true;
+            }
+            let raw = STANDARD.decode(module.content_base64.trim()).map_err(|_| {
+                BundleError::InvalidBase64(format!("Invalid base64 in module {}", module.name))
+            })?;
+            if raw.len() > MAX_MODULE_BYTES {
+                return Err(BundleError::SizeLimit(format!(
+                    "Module {} exceeds {MAX_MODULE_BYTES} bytes",
+                    module.name
+                )));
+            }
+            total_bytes =
+                total_bytes.checked_add(raw.len()).filter(|n| *n <= MAX_BUNDLE_BYTES).ok_or_else(
+                    || BundleError::SizeLimit(format!("Bundle exceeds {MAX_BUNDLE_BYTES} bytes")),
+                )?;
+            let actual = sha256_hex(&raw);
+            if !constant_time_eq(&actual, &module.sha256) {
+                return Err(BundleError::HashMismatch(format!(
+                    "SHA-256 mismatch for module {}",
+                    module.name
+                )));
+            }
+            decoded.push((module, raw));
+        }
+
+        if !has_main {
+            return Err(BundleError::MissingMainModule);
+        }
+
+        let mut seen_migrations = HashSet::with_capacity(self.migrations.len());
+        for mig in &self.migrations {
+            validate_entry_name(&mig.name, "migration")?;
+            if !seen_migrations.insert(mig.name.as_str()) {
+                return Err(BundleError::DuplicateName(format!(
+                    "Duplicate migration name: {}",
+                    mig.name
+                )));
+            }
+            if mig.sql.trim().is_empty() {
+                return Err(BundleError::InvalidJson(format!(
+                    "Migration {} SQL cannot be empty",
+                    mig.name
+                )));
+            }
+            if !is_sha256_hex(&mig.sha256) {
+                return Err(BundleError::HashMismatch(format!(
+                    "Malformed SHA-256 hex for migration {}",
+                    mig.name
+                )));
+            }
+            total_bytes = total_bytes
+                .checked_add(mig.sql.len())
+                .filter(|n| *n <= MAX_BUNDLE_BYTES)
+                .ok_or_else(|| {
+                    BundleError::SizeLimit(format!("Bundle exceeds {MAX_BUNDLE_BYTES} bytes"))
+                })?;
+            let actual = sha256_hex(mig.sql.as_bytes());
+            if !constant_time_eq(&actual, &mig.sha256) {
+                return Err(BundleError::HashMismatch(format!(
+                    "SHA-256 mismatch for migration {}",
+                    mig.name
+                )));
+            }
+        }
+
+        if !is_sha256_hex(&self.manifest_sha256) {
+            return Err(BundleError::HashMismatch(String::from("Malformed manifest_sha256")));
+        }
+        let expected_manifest = self.expected_manifest_sha256();
+        if !constant_time_eq(&expected_manifest, &self.manifest_sha256) {
+            return Err(BundleError::HashMismatch(String::from(
+                "Bundle manifest_sha256 does not match bundle contents",
+            )));
+        }
+
+        Ok(decoded)
+    }
+
+    /// Validates names, duplicates, limits, base64, SHA-256 hashes, and `manifest_sha256`.
+    pub fn verify(&self) -> Result<(), BundleError> {
+        let _ = self.decode_and_verify()?;
+        Ok(())
+    }
+
+    /// Returns ordered [`D1Migration`] steps sorted by migration filename.
+    pub fn migration_plan(&self) -> Vec<D1Migration> {
+        let mut plan: Vec<D1Migration> = self
+            .migrations
+            .iter()
+            .map(|m| D1Migration { name: m.name.clone(), sql: m.sql.clone() })
+            .collect();
+        plan.sort_by(|a, b| a.name.cmp(&b.name));
+        plan
+    }
+
+    /// Builds Worker upload metadata JSON, preserving existing fields plus `secret_text` retention.
+    pub fn upload_metadata(&self) -> Result<Vec<u8>, BundleError> {
+        let mut obj = match &self.metadata {
+            Value::Null => Map::new(),
+            Value::Object(map) => map.clone(),
+            _ => {
+                return Err(BundleError::InvalidMetadata(String::from(
+                    "Bundle metadata must be a JSON object or null",
+                )));
+            }
+        };
+        obj.insert(String::from("main_module"), Value::String(self.main_module.clone()));
+
+        let mut keep = match obj.get("keep_bindings") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) => items.clone(),
+            Some(_) => {
+                return Err(BundleError::InvalidMetadata(String::from(
+                    "metadata.keep_bindings must be an array",
+                )));
+            }
+        };
+        if !keep.iter().any(|v| v.as_str() == Some("secret_text")) {
+            keep.push(Value::String(String::from("secret_text")));
+        }
+        obj.insert(String::from("keep_bindings"), Value::Array(keep));
+
+        serde_json::to_vec(&Value::Object(obj))
+            .map_err(|e| BundleError::InvalidMetadata(e.to_string()))
+    }
+
+    fn build_multipart_with_boundary(
+        &self,
+        boundary: &str,
+        decoded: &[(&Module, Vec<u8>)],
+        meta_bytes: &[u8],
+    ) -> Result<(String, Vec<u8>), BundleError> {
+        let needle = boundary.as_bytes();
+        if contains_bytes(meta_bytes, needle) {
+            return Err(BundleError::BoundaryCollision);
+        }
+        for (_, raw) in decoded {
+            if contains_bytes(raw, needle) {
+                return Err(BundleError::BoundaryCollision);
+            }
+        }
+
+        let mut body = Vec::new();
+        let meta_head = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n"
+        );
+        body.extend_from_slice(meta_head.as_bytes());
+        body.extend_from_slice(meta_bytes);
+        body.extend_from_slice(b"\r\n");
+
+        for (module, raw) in decoded {
+            let part_head = format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{0}\"; filename=\"{0}\"\r\nContent-Type: {1}\r\n\r\n",
+                module.name,
+                module.content_type.trim()
+            );
+            body.extend_from_slice(part_head.as_bytes());
+            body.extend_from_slice(raw);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        Ok((format!("multipart/form-data; boundary={boundary}"), body))
+    }
+
+    /// Verifies the bundle and builds `(Content-Type header, multipart body bytes)` for Cloudflare upload.
+    pub fn form(&self) -> Result<(String, Vec<u8>), BundleError> {
+        let decoded = self.decode_and_verify()?;
+        let meta_bytes = self.upload_metadata()?;
+        for _ in 0..8 {
+            let boundary = random_boundary()?;
+            match self.build_multipart_with_boundary(&boundary, &decoded, &meta_bytes) {
+                Ok(out) => return Ok(out),
+                Err(BundleError::BoundaryCollision) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(BundleError::BoundaryCollision)
+    }
+}
+
+fn random_boundary() -> Result<String, BundleError> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| BundleError::RandomFailed(e.to_string()))?;
+    let mut out = String::with_capacity(48);
+    out.push_str("CharacterKitBundle");
+    for byte in bytes {
+        use fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_bundle() -> Bundle {
+        let worker_bytes = b"export default { fetch() { return new Response('ok'); } };";
+        let helper_bytes = b"export const version = 1;";
+        let sql_2 = "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY);";
+        let sql_1 = "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY);";
+        let mut bundle = Bundle {
+            main_module: String::from("index.mjs"),
+            modules: vec![
+                Module {
+                    name: String::from("index.mjs"),
+                    content_type: String::from("application/javascript+module"),
+                    content_base64: STANDARD.encode(worker_bytes),
+                    sha256: sha256_hex(worker_bytes),
+                },
+                Module {
+                    name: String::from("helper.mjs"),
+                    content_type: String::from("application/javascript+module"),
+                    content_base64: STANDARD.encode(helper_bytes),
+                    sha256: sha256_hex(helper_bytes),
+                },
+            ],
+            metadata: json!({
+                "compatibility_date": "2026-12-01",
+                "d1_databases": [{ "binding": "DB" }],
+            }),
+            migrations: vec![
+                MigrationFile {
+                    name: String::from("0002_items.sql"),
+                    sql: sql_2.to_owned(),
+                    sha256: sha256_hex(sql_2.as_bytes()),
+                },
+                MigrationFile {
+                    name: String::from("0001_users.sql"),
+                    sql: sql_1.to_owned(),
+                    sha256: sha256_hex(sql_1.as_bytes()),
+                },
+            ],
+            manifest_sha256: String::new(),
+        };
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+        bundle
+    }
+
+    #[test]
+    fn canonical_json_and_bundle_verify_round_trip() {
+        let a = json!({ "b": 1, "a": { "d": true, "c": [2, 3] } });
+        let b = json!({ "a": { "c": [2, 3], "d": true }, "b": 1 });
+        assert_eq!(canonical_json(&a), canonical_json(&b));
+        assert_eq!(canonical_sha256(&a), canonical_sha256(&b));
+
+        let bundle = sample_bundle();
+        let raw = serde_json::to_string(&bundle).unwrap();
+        let parsed = Bundle::from_json(&raw).unwrap();
+        assert_eq!(parsed.modules.len(), 2);
+
+        let plan = parsed.migration_plan();
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].name, "0001_users.sql");
+        assert_eq!(plan[1].name, "0002_items.sql");
+    }
+
+    #[test]
+    fn tamper_traversal_duplicates_and_limits_are_rejected() {
+        let mut tampered_mod = sample_bundle();
+        tampered_mod.modules[0].content_base64 = STANDARD.encode(b"export default {};");
+        assert!(matches!(tampered_mod.verify(), Err(BundleError::HashMismatch(_))));
+
+        let mut tampered_mig = sample_bundle();
+        tampered_mig.migrations[0].sql.push_str(" -- evil");
+        assert!(matches!(tampered_mig.verify(), Err(BundleError::HashMismatch(_))));
+
+        let mut tampered_manifest = sample_bundle();
+        tampered_manifest.manifest_sha256 = "0".repeat(64);
+        assert!(matches!(tampered_manifest.verify(), Err(BundleError::HashMismatch(_))));
+
+        let mut bad_name = sample_bundle();
+        bad_name.modules[1].name = String::from("../escape.mjs");
+        assert!(matches!(bad_name.verify(), Err(BundleError::InvalidName(_))));
+
+        let mut slash_name = sample_bundle();
+        slash_name.modules[1].name = String::from("dir/file.mjs");
+        assert!(matches!(slash_name.verify(), Err(BundleError::InvalidName(_))));
+
+        let mut dup_mod = sample_bundle();
+        dup_mod.modules[1].name = String::from("index.mjs");
+        assert!(matches!(dup_mod.verify(), Err(BundleError::DuplicateName(_))));
+
+        let mut missing_main = sample_bundle();
+        missing_main.main_module = String::from("missing.mjs");
+        assert!(matches!(missing_main.verify(), Err(BundleError::MissingMainModule)));
+
+        let mut too_many = sample_bundle();
+        while too_many.modules.len() <= MAX_MODULES {
+            let mut m = too_many.modules[1].clone();
+            m.name = format!("extra-{}.mjs", too_many.modules.len());
+            too_many.modules.push(m);
+        }
+        assert!(matches!(too_many.verify(), Err(BundleError::SizeLimit(_))));
+    }
+
+    #[test]
+    fn upload_metadata_and_multipart_form_preserve_keep_bindings_and_guard_boundaries() {
+        let mut bundle = sample_bundle();
+        bundle.metadata = json!({ "keep_bindings": ["kv_namespaces"] });
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+
+        let meta_bytes = bundle.upload_metadata().unwrap();
+        let meta_json: Value = serde_json::from_slice(&meta_bytes).unwrap();
+        assert_eq!(meta_json["main_module"], "index.mjs");
+        assert_eq!(meta_json["keep_bindings"], json!(["kv_namespaces", "secret_text"]));
+
+        let (ct, body) = bundle.form().unwrap();
+        assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains(r#"name="metadata""#));
+        assert!(text.contains(r#"name="index.mjs"; filename="index.mjs""#));
+        assert!(text.contains(r#"name="helper.mjs"; filename="helper.mjs""#));
+
+        // Direct collision guard test with deterministic boundary matching module payload.
+        let decoded = bundle.decode_and_verify().unwrap();
+        let err = bundle
+            .build_multipart_with_boundary("export default", &decoded, &meta_bytes)
+            .unwrap_err();
+        assert_eq!(err, BundleError::BoundaryCollision);
+    }
+}
