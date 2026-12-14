@@ -1,42 +1,58 @@
 # Consolidation Roadmap
 
-Work proceeds in six phases so each shared layer proves itself on a canary app before rolling out across all 18 product repositories.
+Work proceeds in priority order so each shared layer proves itself on a canary app before rolling out across all 18 product repositories. Phase 3 runs in parallel to feed the active `website` Phase 3 seam.
 
 ```mermaid
 flowchart LR
-  P0["Phase 0: Foundations"] --> P1["Phase 1: Native Shell (Linken Canary)"]
-  P1 --> P2["Phase 2: Setup UI (Guildalf Canary)"]
-  P0 --> P3["Phase 3: Worker Base (/mcp)"]
-  P1 --> P4["Phase 4: 7-App Rollout"]
+  P0["#0 Phase 0: Foundations (Done)"] --> P1["#1-#4 Phase 1: Native Shell (PR #13 Open)"]
+  P1 --> P2["#6 Phase 2: Setup UI (Guildalf Canary)"]
+  P0 --> P3["#5 Phase 3 Parallel: Worker /mcp & OpenAI ZIP"]
+  P3 --> SS["Seven-Sites Seam (website)"]
+  P1 --> P4["#7 Phase 4: 7-App Rollout"]
   P2 --> P4
   P3 --> P4
-  P4 --> P5["Phase 5: One Shell & Pins"]
+  P4 --> P5["#8 Phase 5: 9 Linux OSS & Pins"]
 ```
 
-## Phase Plan
+## Ordered Execution Queue
 
-| Phase | Scope | Canary | Key Exit Criteria |
-|---|---|---|---|
-| **0. Foundations** | Repo, standard, `family-report.mjs`, Project Board #43, Wiki, Spikes | `character-kit` | Board and Wiki active. Issue `#8` closed. Spikes `#4` and `#5` measured (`#3` runs in Phase 1). |
-| **1. Native Shell** | `character-kit-core`, `tauri-plugin-character-kit`, `store-build.yml`, `linux-build.yml`, `sample-app` | Linken App | All Linken tests green, `.pkg` and MSIX built, kit tagged `v1.0.0` |
-| **2. Setup UI** | `@colorado-startups/character-kit`, single `registry/ai-clients.json`, Step 4 pairing check | Guildalf App | Guildalf parity green, zero `worker_js` overrides, zero classic scopes |
-| **3. Worker Base** | Shared `/mcp` handler, gates, security headers, auth modes, conformance CI | Linken + Guildalf Workers | Official MCP conformance passes in CI within free-plan CPU budget |
-| **4. 7-App Rollout** | Wave 1 (`webseidon`, `assistwen`, `leaderbeard`, `legallas`). Wave 2 (`calendriel`, `perkules`, `resourzeus`). | All 9 pairs | All 9 pass skeleton conformance and ACLs. Total crons drop to 5 or fewer. |
-| **5. One Shell & Pins** | Thin store wrappers. Free Linux builds for all 9. Unified `product.lock` and checker. | All 18 repos and hubs | 18 of 18 repos on `character-kit`. 9 of 9 Linux builds. One shared CI pin. |
+| Priority | Phase | Canary / Scope | Key Exit Criteria |
+|---:|---|---|---|
+| `#0` | **0. Foundations** | `character-kit` | Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked (1-click Wiki init pending) |
+| `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13) (`oauth`) green (`32/32` tests); add `cloudflare`, `github`, `bundle`, `secrets`, `approval`, `net`, `files`, `state` |
+| `#2` | **Wiki & Visual Docs** | `character-kit` | `.github/workflows/wiki.yml` mirrors synced `wiki/` pages once page 1 is saved |
+| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | 24 commands + `build.rs` ACLs compile with `clippy --locked -D warnings` on 3 OSes |
+| `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | Shared `store-build.yml` + `linux-build.yml`, Spike `#3` on alpha tags, Linken passes -> tag `v1.0.0` |
+| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | `/mcp` SDK handler, `--openai-zip`, `annotations.title`, MCP conformance CI, `<= 10 ms` CPU |
+| `#6` | **2. Setup UI** | `Guildalf App` | `@colorado-startups/character-kit`, `registry/ai-clients.json`, npm OIDC + auto-merge (`Q5`) |
+| `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
+| `#8` | **5. One Shell & Pins** | All 18 product repos + hubs | `9/9` free Linux OSS builds (`Q3`), thin store wrappers, unified `product.lock`, `1` CI pin |
 
-## Best-of-Breed Harvest Summary
+## Phase 1 Execution Slices (`1a.1` to `1c`)
 
-| Shared Layer | Primary Donor Apps |
-|---|---|
-| Native Shell (Rust) | Linken (OAuth, Cloudflare, bundle). Guildalf (approval, ACLs, secrets). Assistwen (testable OAuth, DNS bridge). Perkules (D1). Webseidon (assets, orgs, state). Leaderbeard and Resourzeus (keychain guards). |
-| Setup UI (TypeScript) | Guildalf (client bundles, ZIP, PNG, quests, TOML). Linken (wizard, arm delay, DOM, build). Legallas (IPC, real-result rule). Assistwen (a11y, sample mode). Webseidon (resume). |
-| Worker Base (`/mcp`) | Legallas (gates, headers, OAuth 2.1, audit). Perkules (versions, errors). Linken (SDK handler, fake runtime). Calendriel (server card, HMAC). Resourzeus (resources). Assistwen (scope gate). |
-| Build & Store CI | Linken (`store-build.yml`). Legallas (signed gate, SBOM). Webseidon (`linux-build.yml`, npm provenance). Guildalf (policy tests, docs). Leaderbeard (release preflight). |
+| Slice | Modules & Harvested Cross-Session Fixes | Status |
+|---|---|---|
+| `1a.1` | `oauth` (`PKCE S256`, loopback, `refresh`, `revoke`, `SignInSlot`), Rust CI, `Cargo.lock` | 🔄 PR `#13` Open (`8/8` CI green; needs `--locked` on `clippy` + review) |
+| `1a.2` | `cloudflare` (accounts, subdomain, Worker, secrets, D1 ledger, R2, assets, 429 retry, free limits) | ⏳ Next |
+| `1a.3` | `github` (device flow, paged orgs, 63-char repo cap & template branch from Webseidon, single-commit tree seed) + `bundle` | ⏳ Planned |
+| `1a.4` | `secrets` (allowlist + Vault), `approval` (SHA-256 execution digest), `net` (DNS pin), `files`, `state` | ⏳ Planned |
+| `1b` | `tauri-plugin-character-kit` (24 commands, `build.rs` ACLs, approval capability) + 3-OS `sample-app` | ⏳ Planned |
+| `1c` | `store-build.yml` (Legallas signed gate), `linux-build.yml` (Calendriel `linuxdeploy` filter + ARM64 matrix), `release.yml` (OSV notices), Spike `#3`, Linken canary | ⏳ Planned |
+
+## Locked Product & Release Decisions (`Q1` to `Q5`)
+
+| Decision | Choice | Impact |
+|---|---|---|
+| **Q1. Game Mechanics** | Share headless quest/XP state, completion rules, sample mode, and audio mute; keep arenas, art, and themes bespoke | Minimizes Apple Guideline 4.3(a) look-alike risk |
+| **Q2. AI Desktop Tiers** | Assume buyers use top-tier AI Desktop plans (Max, Ultra, Team); ship 1 dedicated `/mcp` Worker per app | No shared family proxy needed in Phase 3 |
+| **Q3. Linux OSS Shells** | Open-source the 3 remaining private desktop shells (`Linken`, `Assistwen`, `Legallas`) in Phase 5 | `9/9` free Linux apps build on public runners. Store repos become thin wrappers |
+| **Q4. CF OAuth PKCE** | Keep 1 public Cloudflare OAuth PKCE client per app (`5` wired today; `4` toggled Public when reached) | Clean per-app buyer consent and revocation |
+| **Q5. Package Rollout** | Publish `@colorado-startups/character-kit` via npm OIDC provenance in Phase 2 and enable GitHub auto-merge on green CI | Fast 18-repo automated kit updates |
 
 ## Phase 0 Empirical Spikes
 
-| Issue | Question | Outcome Criterion |
+| Issue | Question | Verified Outcome |
 |---|---|---|
-| `#5` | Does the official MCP SDK fit inside the 10 ms Cloudflare Workers free CPU limit (Cloudflare limits page, read 2026-12-12)? | Measure cold and warm `initialize`, `tools/list`, and `tools/call` CPU time. |
-| `#4` | Can a `runFullTrust` Windows MSIX bind and answer `127.0.0.1` loopback requests? | Verify on `windows-latest` public runner with a signed test MSIX. |
-| `#3` | Does Dependabot `multi-ecosystem-groups` group Cargo and npm git-tag updates? | Verify on Phase 1 prerelease tags while keeping the `release tags` ruleset intact. |
+| `#5` | Does the official MCP SDK fit inside the `10 ms` Cloudflare Workers free CPU limit (Cloudflare limits page, 2026-12-12)? | ✅ **PASS**: `@modelcontextprotocol/server@2.4.0` measured `1.29` to `2.14 ms` warm mean CPU; test Worker deleted |
+| `#4` | Can a `runFullTrust` Windows MSIX bind and answer `127.0.0.1` loopback requests? | ✅ **PASS**: Signed MSIX returned `HTTP 200` on `127.0.0.1:49993` (`windows-latest` run `49064853700`) |
+| `#3` | Does Dependabot `multi-ecosystem-groups` group Cargo and npm git-tag updates? | ⏳ **Phase 1c**: Deferred to `v0.1.0-alpha.1` -> `v0.1.0-alpha.2` to preserve active release-tag ruleset |

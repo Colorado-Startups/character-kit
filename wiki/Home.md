@@ -1,6 +1,6 @@
 # Character Kit Wiki
 
-Shared base of the nine Colorado Startups character apps (`Apache-2.0`). Each app delivers one business function as a game while sharing the setup plumbing, native security shell, Worker `/mcp` endpoint, and release automation.
+Shared base of the nine Colorado Startups character apps (`Apache-2.0`). Each app delivers one business function as a game while sharing setup plumbing, native security, Worker `/mcp`, and release automation.
 
 ```mermaid
 flowchart TB
@@ -27,17 +27,31 @@ flowchart TB
   class L,E emerald;
 ```
 
+## Execution Priority & Live Progress
+
+| Order | Item | Status | Evidence |
+|---:|---|---|---|
+| `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done (Wiki init left) | PRs `#6`, `#7`, `#9`, `#10`; MSIX `200`; MCP `1.29-2.14 ms` |
+| `#1` | Phase 1a: `character-kit-core` (`1a.1`-`1a.4`) | 🔄 In Progress | [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13) open (`8/8` CI green, `32/32` Rust tests) |
+| `#2` | Wiki mirror & visual docs sync | 🔄 In Progress | `.github/workflows/wiki.yml` merged (`PR #9`), 1-click init pending |
+| `#3` | Phase 1b: `tauri-plugin-character-kit` & 3-OS `sample-app` | ⏳ Queued | 24 commands + `build.rs` ACLs |
+| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ⏳ Queued | Tag `v1.0.0` after Linken passes |
+| `#5` | Phase 3 (Parallel): Worker `/mcp`, OpenAI ZIP & Seven-Sites seam | ⏳ Parallel | Elevated to match active `website` Phase 3 seam |
+| `#6` | Phase 2: Setup UI (`@colorado-startups/character-kit`) & Guildalf canary | ⏳ Planned | Single `registry/ai-clients.json` + npm OIDC (`Q5`) |
+| `#7` | Phase 4: 5-step conformance & 7-app rollout (Wave 1 + Wave 2) | ⏳ Planned | `9/9` on skeleton & `<= 5` crons |
+| `#8` | Phase 5: 9 free Linux OSS shells, thin wrappers & `product.lock` | ⏳ Planned | `9/9` Linux apps + unified CI pin |
+
 ## Wiki Map
 
 | Page | Covers |
 |---|---|
-| [[Architecture]] | Planned directory layout, 3-layer app boundary, and seven-sites platform seam |
-| [[Standard]] | 5-step first-run skeleton, token custody, digest-bound approval gate, native commands, and AI-client registry |
-| [[Roadmap]] | Phases 0 through 5 execution order, donor harvest ledger, and empirical verification spikes |
+| [[Architecture]] | Target layout, 3-layer boundary, and the Seven-Sites platform seam |
+| [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, native commands |
+| [[Roadmap]] | Priority queue, Phase 1 slices, donor harvest, spikes, and locked decisions `Q1`-`Q5` |
 
 ## Measured Family Baseline (`tools/family-report.mjs`)
 
-Read across 40 clones at `origin/main` on 2026-12-12.
+Read across 40 clones at `origin/main` on 2026-12-13.
 
 | Measure | Baseline | Target |
 |---|---:|---:|
@@ -52,6 +66,7 @@ Read across 40 clones at `origin/main` on 2026-12-12.
 
 ## Tracking
 
-- **Features & Phase Cards**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
-- **Bugs, Fixes & Empirical Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
+- **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
+- **Active Phase 1a PR**: [PR #13 (`feat/core-oauth`)](https://github.com/Colorado-Startups/character-kit/pull/13)
+- **Bugs, Fixes & Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
 - **Repository Standard**: [README.md](https://github.com/Colorado-Startups/character-kit/blob/main/README.md)
