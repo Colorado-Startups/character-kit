@@ -2,8 +2,10 @@ export const PRODUCT_LOCK_SCHEMA = 'colorado-startups.product-lock/v1';
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
+const SHA64_RE = /^[0-9a-f]{64}$/;
+const SAFE_MIGRATION_KEY_RE = /^(?![.]{1,2}$)[A-Za-z0-9_.-]+$/;
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
-const ALLOWED_KEYS = new Set(['schema', 'repo', 'ref', 'commit', 'updated_at']);
+const ALLOWED_KEYS = new Set(['schema', 'repo', 'ref', 'commit', 'updated_at', 'worker_sha256', 'migrations']);
 
 function isValidIsoUtc(raw) {
   if (typeof raw !== 'string' || !ISO_UTC_RE.test(raw)) {
@@ -63,6 +65,29 @@ export function validateProductLock(value, options = {}) {
     errors.push('updated_at must be a valid UTC ISO-8601 timestamp ending in Z');
   }
 
+  let cleanMigrations;
+  if (value.worker_sha256 !== undefined) {
+    if (typeof value.worker_sha256 !== 'string' || !SHA64_RE.test(value.worker_sha256)) {
+      errors.push('worker_sha256 must be a 64-character lowercase hex SHA-256');
+    }
+  }
+  if (value.migrations !== undefined) {
+    if (!value.migrations || typeof value.migrations !== 'object' || Array.isArray(value.migrations)) {
+      errors.push('migrations must be an object mapping migration filenames to SHA-256 digests');
+    } else {
+      cleanMigrations = {};
+      for (const [name, digest] of Object.entries(value.migrations)) {
+        if (!SAFE_MIGRATION_KEY_RE.test(name)) {
+          errors.push(`migration key "${name}" must match [A-Za-z0-9_.-]+ without . or ..`);
+        } else if (typeof digest !== 'string' || !SHA64_RE.test(digest)) {
+          errors.push(`migration "${name}" must map to a 64-character lowercase hex SHA-256`);
+        } else {
+          cleanMigrations[name] = digest;
+        }
+      }
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors, lock: null };
   }
@@ -75,6 +100,8 @@ export function validateProductLock(value, options = {}) {
       repo: value.repo,
       ref: value.ref,
       commit: value.commit,
+      ...(value.worker_sha256 !== undefined ? { worker_sha256: value.worker_sha256 } : {}),
+      ...(cleanMigrations !== undefined ? { migrations: cleanMigrations } : {}),
       updated_at: value.updated_at,
     },
   };
@@ -83,15 +110,24 @@ export function validateProductLock(value, options = {}) {
 /**
  * Build and validate a canonical `product.lock` payload and serialize it.
  *
- * @param {{ repo: string, ref?: string, commit: string, updatedAt?: string }} input
+ * @param {{ repo: string, ref?: string, commit: string, updatedAt?: string, workerSha256?: string, migrations?: Record<string, string> }} input
  * @returns {string}
  */
-export function formatProductLock({ repo, ref = 'main', commit, updatedAt = new Date().toISOString() }) {
+export function formatProductLock({
+  repo,
+  ref = 'main',
+  commit,
+  updatedAt = new Date().toISOString(),
+  workerSha256,
+  migrations,
+}) {
   const candidate = {
     schema: PRODUCT_LOCK_SCHEMA,
     repo,
     ref,
     commit,
+    ...(workerSha256 !== undefined ? { worker_sha256: workerSha256 } : {}),
+    ...(migrations !== undefined ? { migrations } : {}),
     updated_at: updatedAt,
   };
   const check = validateProductLock(candidate);
@@ -117,6 +153,8 @@ export function normalizeLegacyLock(raw) {
     repo: raw.repo ?? raw.upstream ?? raw.engine,
     ref: raw.ref ?? 'main',
     commit: raw.commit ?? raw.sha,
+    ...(raw.worker_sha256 !== undefined ? { worker_sha256: raw.worker_sha256 } : {}),
+    ...(raw.migrations !== undefined ? { migrations: raw.migrations } : {}),
     updated_at: typeof updated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(updated) ? `${updated}T00:00:00Z` : updated,
   };
 }
