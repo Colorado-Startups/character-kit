@@ -45,10 +45,10 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`9/9` modules) merged; `tauri-plugin-character-kit` next | 🔄 in progress (`1a` done · `1b` next) |
+| Native shell | `crates/character-kit-core`, `crates/tauri-plugin-character-kit` (`25` commands), and 3-OS `sample-app` merged | ✅ done (`1a` + `1b`) |
 | Setup UI | Wizard, quests, connect AI, approval window, one AI-client list | ⏳ planned |
 | Worker base | One `/mcp` endpoint with gates, headers and three auth modes | ⏳ planned |
-| Build and store | Reusable workflows for store builds, Linux builds, releases and pins | ⏳ planned |
+| Build and store | Reusable workflows for store builds, Linux builds, releases and pins | 🔄 next (`1c`) |
 
 ## What enters the kit
 

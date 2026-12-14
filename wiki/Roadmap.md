@@ -5,8 +5,8 @@ Work proceeds in priority order so each shared layer proves itself on a canary a
 ```mermaid
 flowchart LR
   P0["#0 Phase 0: Foundations (Done)"] --> P1["#1 Phase 1a: Rust Core (Done)"]
-  P1 --> P1B["#3 Phase 1b: Tauri Plugin (Next)"]
-  P1B --> P1C["#4 Phase 1c: Store CI & Canary"]
+  P1 --> P1B["#3 Phase 1b: Tauri Plugin (Done)"]
+  P1B --> P1C["#4 Phase 1c: Store CI & Canary (Next)"]
   P1C --> P2["#6 Phase 2: Setup UI (Guildalf Canary)"]
   P0 --> P3["#5 Phase 3 Parallel: Worker /mcp & OpenAI ZIP"]
   P3 --> SS["Seven-Sites Seam (website)"]
@@ -21,10 +21,10 @@ flowchart LR
 | Priority | Phase | Canary / Scope | Key Exit Criteria |
 |---:|---|---|---|
 | `#0` | **0. Foundations** | `character-kit` | Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked, Wiki live |
-| `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | ✅ PRs `#13`, `#16`, `#17`, `#18` merged (`9/9` modules, `60/60` Rust tests, `0` OSV issues) |
+| `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | ✅ PRs `#13`, `#16`, `#17`, `#18` merged (`9/9` modules, `64` core Rust tests, `0` CVEs) |
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` live and synced with `wiki/` |
-| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | Shared Tauri commands, OS `keyring`, `build.rs` ACLs, `clippy --locked -D warnings` on 3 OSes |
-| `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | Shared `store-build.yml` + `linux-build.yml`, Spike `#3` on alpha tags, Linken passes -> tag `v1.0.0` |
+| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & `sample-app` green on 3 OSes) |
+| `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | 🔄 Shared `store-build.yml` + `linux-build.yml` + `release.yml`, Spike `#3` on alpha tags, Linken passes -> tag `v1.0.0` |
 | `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | `/mcp` SDK handler, `--openai-zip`, `annotations.title`, MCP conformance CI, `<= 10 ms` CPU |
 | `#6` | **2. Setup UI** | `Guildalf App` | `@colorado-startups/character-kit`, `registry/ai-clients.json`, npm OIDC + auto-merge (`Q5`) |
 | `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
@@ -38,8 +38,8 @@ flowchart LR
 | `1a.2` | `cloudflare` (accounts, subdomain, Worker, secrets, D1 ledger batch, R2, assets, 429 retry, free limits) | ✅ Merged ([PR #16](https://github.com/Colorado-Startups/character-kit/pull/16), `c737c00`) |
 | `1a.3` | `github` (RFC 8628 device flow, paged orgs, 63-char repo cap, single-commit tree, branch filter) + `bundle` | ✅ Merged ([PR #17](https://github.com/Colorado-Startups/character-kit/pull/17), `8a42e0e`) |
 | `1a.4` | `secrets` (`AllowlistStore`), `approval` (`ApprovalGate`), `net` (SSRF + DNS pin), `files` (atomic write), `state` | ✅ Merged ([PR #18](https://github.com/Colorado-Startups/character-kit/pull/18), `e4bc2a9`) |
-| `1b` | `tauri-plugin-character-kit` (Tauri commands, OS `keyring`, `build.rs` ACLs, approval capability) + 3-OS `sample-app` | 🔄 Next |
-| `1c` | `store-build.yml` (Legallas signed gate), `linux-build.yml` (Calendriel `linuxdeploy` filter + ARM64 matrix), `release.yml` (OSV notices), Spike `#3`, Linken canary | ⏳ Planned |
+| `1b` | `tauri-plugin-character-kit` (`25` Tauri commands, OS `keyring`, `build.rs` ACLs, approval capability) + 3-OS `sample-app` | ✅ Merged ([PR #20](https://github.com/Colorado-Startups/character-kit/pull/20) `a715770`, [PR #21](https://github.com/Colorado-Startups/character-kit/pull/21) `502ff24`) |
+| `1c` | `store-build.yml` (Legallas signed gate), `linux-build.yml` (Calendriel `linuxdeploy` filter + ARM64 matrix), `release.yml` (OSV notices), Spike `#3`, Linken canary | 🔄 Next |
 
 ## Locked Product & Release Decisions (`Q1` to `Q5`)
 
