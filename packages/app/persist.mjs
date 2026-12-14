@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Schema-versioned persistence helper over IPC state_load / state_save.
 
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'token',
+  'access_token',
+  'accessToken',
+  'refresh_token',
+  'refreshToken',
+  'client_secret',
+  'clientSecret',
+  'cf_api_token',
+  'cfApiToken',
+  'api_token',
+  'apiToken',
+  'secret_key',
+  'secretKey',
+  'device_code',
+  'deviceCode',
+]);
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);

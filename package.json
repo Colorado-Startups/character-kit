@@ -20,7 +20,7 @@
     "./registry/ai-clients.json": "./registry/ai-clients.json",
     "./conformance": {
       "types": "./conformance/index.d.ts",
-      "default": "./conformance/mcp.mjs"
+      "default": "./conformance/index.mjs"
     },
     "./app": {
       "types": "./packages/app/index.d.ts",

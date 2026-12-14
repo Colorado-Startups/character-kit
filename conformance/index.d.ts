@@ -35,9 +35,26 @@ export interface McpConformanceResult {
   };
 }
 
+export interface SkeletonConformanceSpec {
+  appId?: string;
+  steps?: readonly string[];
+  clients?: readonly string[];
+  sampleApprovalPayload?: string;
+  sampleDevicePrompt?: Record<string, unknown>;
+  verifyApproval?: (envelope: { payload: string; digest: string }) => Promise<{ verified: boolean }> | { verified: boolean };
+  checkState?: (verifiedState: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
+}
+
+export interface SkeletonConformanceResult {
+  passed: boolean;
+  checks: string[];
+}
+
 export const DEFAULT_CONFORMANCE_LIMITS: Readonly<Required<ConformanceLimits>>;
 
 export function runMcpConformance(
   handler: (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>,
   options?: McpConformanceOptions,
 ): Promise<McpConformanceResult>;
+
+export function runSkeletonConformance(spec?: SkeletonConformanceSpec): Promise<SkeletonConformanceResult>;
