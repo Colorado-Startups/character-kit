@@ -31,10 +31,10 @@ flowchart TB
 
 | Order | Item | Status | Evidence |
 |---:|---|---|---|
-| `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done (Wiki init left) | PRs `#6`, `#7`, `#9`, `#10`; MSIX `200`; MCP `1.29-2.14 ms` |
-| `#1` | Phase 1a: `character-kit-core` (`1a.1`-`1a.4`) | 🔄 In Progress | [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13) open (`8/8` CI green, `32/32` Rust tests) |
-| `#2` | Wiki mirror & visual docs sync | 🔄 In Progress | `.github/workflows/wiki.yml` merged (`PR #9`), 1-click init pending |
-| `#3` | Phase 1b: `tauri-plugin-character-kit` & 3-OS `sample-app` | ⏳ Queued | 24 commands + `build.rs` ACLs |
+| `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done | PRs `#6`, `#7`, `#9`, `#10`, `#14`; MSIX `200`; MCP `1.29-2.14 ms` |
+| `#1` | Phase 1a: `character-kit-core` (`9/9` modules: `1a.1`-`1a.4`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18` (`60/60` Rust tests green) |
+| `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` live (`run 49203224888`), synced with `wiki/` |
+| `#3` | Phase 1b: `tauri-plugin-character-kit` & 3-OS `sample-app` | 🔄 Next | Shared Tauri commands, OS `keyring`, `build.rs` ACLs |
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ⏳ Queued | Tag `v1.0.0` after Linken passes |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, OpenAI ZIP & Seven-Sites seam | ⏳ Parallel | Elevated to match active `website` Phase 3 seam |
 | `#6` | Phase 2: Setup UI (`@colorado-startups/character-kit`) & Guildalf canary | ⏳ Planned | Single `registry/ai-clients.json` + npm OIDC (`Q5`) |
@@ -67,6 +67,6 @@ Read across 40 clones at `origin/main` on 2026-12-13.
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
-- **Active Phase 1a PR**: [PR #13 (`feat/core-oauth`)](https://github.com/Colorado-Startups/character-kit/pull/13)
+- **Phase 1a Complete**: [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13), [PR #16](https://github.com/Colorado-Startups/character-kit/pull/16), [PR #17](https://github.com/Colorado-Startups/character-kit/pull/17), [PR #18](https://github.com/Colorado-Startups/character-kit/pull/18)
 - **Bugs, Fixes & Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
 - **Repository Standard**: [README.md](https://github.com/Colorado-Startups/character-kit/blob/main/README.md)
