@@ -205,17 +205,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download built artifacts and attach to release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-prefix }}-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+
+      - name: Attach downloaded Linux bundles to tag release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           dest="$RUNNER_TEMP/release-assets"
-          mkdir -p "$dest"
-          gh run download "$RUN_ID" --repo "$REPO" --dir "$dest"
           assets=()
           while IFS= read -r -d '' f; do
             assets+=("$f")
@@ -227,5 +230,5 @@ jobs:
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber --repo "$REPO"
           else
-            gh release create "$TAG" "${assets[@]}" --repo "$REPO" --title "$TAG" --generate-notes
+            gh release create "$TAG" --verify-tag "${assets[@]}" --repo "$REPO" --title "$TAG" --generate-notes
           fi

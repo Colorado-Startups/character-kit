@@ -151,4 +151,4 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             prerelease+=(--prerelease)
           fi
-          gh release create "$TAG" --repo "$REPO" --title "character-kit $TAG" "${prerelease[@]}" --generate-notes
+          gh release create "$TAG" --verify-tag --repo "$REPO" --title "character-kit $TAG" "${prerelease[@]}" --generate-notes
