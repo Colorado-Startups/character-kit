@@ -21,10 +21,10 @@ flowchart LR
 | Priority | Phase | Canary / Scope | Key Exit Criteria |
 |---:|---|---|---|
 | `#0` | **0. Foundations** | `character-kit` | Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked, Wiki live |
-| `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | ✅ PRs `#13`, `#16`, `#17`, `#18` merged (`9/9` modules, `64` core Rust tests, `0` CVEs) |
+| `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | ✅ PRs `#13`, `#16`, `#17`, `#18`, `#26` merged (`9/9` modules, `65` core Rust tests, `0` CVEs) |
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` live and synced with `wiki/` |
 | `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & `sample-app` green on 3 OSes) |
-| `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | ✅ PRs `#23`, `#24`, `#25` merged, `v0.1.0-alpha.1` live, Linken canary PR `#240` merged (`eee3c6b`) |
+| `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | ✅ PRs `#23`, `#24`, `#25` merged, `v0.1.0-alpha.1` live, Linken canary merged |
 | `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | 🔄 `/mcp` SDK handler, `--openai-zip`, `annotations.title`, MCP conformance CI, `<= 10 ms` CPU |
 | `#6` | **2. Setup UI** | `Guildalf App` | `@colorado-startups/character-kit`, `registry/ai-clients.json`, npm OIDC + auto-merge (`Q5`) |
 | `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
@@ -39,7 +39,7 @@ flowchart LR
 | `1a.3` | `github` (RFC 8628 device flow, paged orgs, 63-char repo cap, single-commit tree, branch filter) + `bundle` | ✅ Merged ([PR #17](https://github.com/Colorado-Startups/character-kit/pull/17), `8a42e0e`) |
 | `1a.4` | `secrets` (`AllowlistStore`), `approval` (`ApprovalGate`), `net` (SSRF + DNS pin), `files` (atomic write), `state` | ✅ Merged ([PR #18](https://github.com/Colorado-Startups/character-kit/pull/18), `e4bc2a9`) |
 | `1b` | `tauri-plugin-character-kit` (`25` Tauri commands, OS `keyring`, `build.rs` ACLs, approval capability) + 3-OS `sample-app` | ✅ Merged ([PR #20](https://github.com/Colorado-Startups/character-kit/pull/20) `a715770`, [PR #21](https://github.com/Colorado-Startups/character-kit/pull/21) `502ff24`) |
-| `1c` | `store-build.yml`, `linux-build.yml`, `release.yml`, `store/templates/*`, `store/policy-check.mjs`, `bump-plan.mjs`/`bump.yml`, Linken canary | ✅ Merged ([PR #23](https://github.com/Colorado-Startups/character-kit/pull/23), [PR #24](https://github.com/Colorado-Startups/character-kit/pull/24), [PR #25](https://github.com/Colorado-Startups/character-kit/pull/25), [linken-pro#240](https://github.com/Colorado-Startups/linken-pro/pull/240)) |
+| `1c` | `store-build.yml`, `linux-build.yml`, `release.yml`, `store/templates/*`, `store/policy-check.mjs`, `bump-plan.mjs`/`bump.yml`, Linken canary | ✅ Merged ([PR #23](https://github.com/Colorado-Startups/character-kit/pull/23), [PR #24](https://github.com/Colorado-Startups/character-kit/pull/24), [PR #25](https://github.com/Colorado-Startups/character-kit/pull/25), Linken canary) |
 
 ## Locked Product & Release Decisions (`Q1` to `Q5`)
 
@@ -57,4 +57,4 @@ flowchart LR
 |---|---|---|
 | `#5` | Does the official MCP SDK fit inside the `10 ms` Cloudflare Workers free CPU limit (Cloudflare limits page, 2026-12-12)? | ✅ **PASS**: `@modelcontextprotocol/server@2.4.0` measured `1.29` to `2.14 ms` warm mean CPU; test Worker deleted |
 | `#4` | Can a `runFullTrust` Windows MSIX bind and answer `127.0.0.1` loopback requests? | ✅ **PASS**: Signed MSIX returned `HTTP 200` on `127.0.0.1:49993` (`windows-latest` run `49064853700`) |
-| `#3` | Does Dependabot `multi-ecosystem-groups` group Cargo and npm git-tag updates? | ✅ **PASS**: `tools/bump-plan.mjs`, `.github/workflows/bump.yml` (`PR #25`, Issue `#3` closed), and `multi-ecosystem-groups: character-kit` verified live in `linken-pro#240` |
+| `#3` | Does Dependabot `multi-ecosystem-groups` group Cargo and npm git-tag updates? | ✅ **PASS**: Dependabot `multi-ecosystem-groups` configured on Linken canary (deterministic fallback `tools/bump-plan.mjs` + `.github/workflows/bump.yml` in PR `#25`, Issue `#3` closed) |

@@ -505,8 +505,12 @@ impl<'a> Api<'a> {
         if status == 404 && !answer.as_ref().is_some_and(is_routing_error) {
             return Ok(None);
         }
-        let is_not_found =
-            |a: &Value| a["success"] != true && has_code(api_errors(a), &[NOT_FOUND]);
+        let is_not_found = |a: &Value| {
+            let errors = api_errors(a);
+            a["success"] != true
+                && has_code(errors, &[NOT_FOUND])
+                && !has_code(errors, &[ROUTING_ERROR, NOT_ENTITLED])
+        };
         if matches!(status, 200 | 400) && answer.as_ref().is_some_and(is_not_found) {
             return Ok(None);
         }
@@ -651,8 +655,12 @@ impl<'a> Api<'a> {
                 None,
             )
             .await?;
-        let is_not_found =
-            |a: &Value| a["success"] != true && has_code(api_errors(a), &[NOT_FOUND]);
+        let is_not_found = |a: &Value| {
+            let errors = api_errors(a);
+            a["success"] != true
+                && has_code(errors, &[NOT_FOUND])
+                && !has_code(errors, &[ROUTING_ERROR, NOT_ENTITLED])
+        };
         if matches!(status, 200 | 400 | 404) && answer.as_ref().is_some_and(is_not_found) {
             return Ok(false);
         }
@@ -1775,6 +1783,10 @@ mod tests {
                     "404 Not Found",
                     r#"{"success":false,"errors":[{"code":7003,"message":"Could not route"}]}"#,
                 ),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":7003,"message":"Could not route"},{"code":10007,"message":"Worker not found"}]}"#,
+                ),
             ];
             let (base, _, handle) = mock_server(replies).await;
             let http = reqwest::Client::new();
@@ -1785,6 +1797,10 @@ mod tests {
             assert!(matches!(
                 api.remove_script(ACCOUNT, "demo").await,
                 Err(DeployError::Network(_))
+            ));
+            assert!(matches!(
+                api.remove_script(ACCOUNT, "demo").await,
+                Err(DeployError::Refused(_))
             ));
             assert!(matches!(
                 api.remove_script(ACCOUNT, "demo").await,
