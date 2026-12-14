@@ -45,7 +45,7 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | A plain crate for logic and a Tauri plugin for commands | ⏳ next |
+| Native shell | A plain crate for logic and a Tauri plugin for commands | 🔄 in progress (`crates/character-kit-core`) |
 | Setup UI | Wizard, quests, connect AI, approval window, one AI-client list | ⏳ planned |
 | Worker base | One `/mcp` endpoint with gates, headers and three auth modes | ⏳ planned |
 | Build and store | Reusable workflows for store builds, Linux builds, releases and pins | ⏳ planned |
