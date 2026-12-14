@@ -638,16 +638,25 @@ impl<'a> Api<'a> {
         worker_url(&clean_script, &subdomain)
     }
 
-    /// Deletes `script` with `force=true`. Returns `true` if deleted, `false` if already absent.
+    /// Deletes `script` with `force=true`. Returns `true` if deleted, or `false` only when
+    /// Cloudflare confirms absence with structured error code `10007`.
     pub async fn remove_script(&self, account_id: &str, script: &str) -> Result<bool, DeployError> {
         let acct = validate_account_id(account_id)?;
         let clean_script = validate_script_name(script)?;
-        self.find(
-            Method::DELETE,
-            &format!("/accounts/{acct}/workers/scripts/{clean_script}?force=true"),
-        )
-        .await
-        .map(|found| found.is_some())
+        let (status, answer) = self
+            .send(
+                Method::DELETE,
+                &format!("/accounts/{acct}/workers/scripts/{clean_script}?force=true"),
+                None,
+                None,
+            )
+            .await?;
+        let is_not_found =
+            |a: &Value| a["success"] != true && has_code(api_errors(a), &[NOT_FOUND]);
+        if matches!(status, 200 | 400 | 404) && answer.as_ref().is_some_and(is_not_found) {
+            return Ok(false);
+        }
+        self.decode_result(status, answer, None).map(|_| true)
     }
 
     /// Reads the existing D1 database ID bound as `binding_name` on `script`, if present.
@@ -1740,6 +1749,51 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(got["ok"], json!(true));
+            handle.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn remove_script_requires_success_or_structured_10007() {
+        run(async {
+            let replies = vec![
+                MockReply::json("200 OK", r#"{"success":true,"result":null}"#),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"Worker not found"}]}"#,
+                ),
+                MockReply::json(
+                    "400 Bad Request",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"Worker not found"}]}"#,
+                ),
+                MockReply::json("404 Not Found", "<html><body>Not Found</body></html>"),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10014,"message":"Other 404 error"}]}"#,
+                ),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":7003,"message":"Could not route"}]}"#,
+                ),
+            ];
+            let (base, _, handle) = mock_server(replies).await;
+            let http = reqwest::Client::new();
+            let api = fast_api(&http, &base);
+            assert!(api.remove_script(ACCOUNT, "demo").await.unwrap());
+            assert!(!api.remove_script(ACCOUNT, "demo").await.unwrap());
+            assert!(!api.remove_script(ACCOUNT, "demo").await.unwrap());
+            assert!(matches!(
+                api.remove_script(ACCOUNT, "demo").await,
+                Err(DeployError::Network(_))
+            ));
+            assert!(matches!(
+                api.remove_script(ACCOUNT, "demo").await,
+                Err(DeployError::Refused(_))
+            ));
+            assert!(matches!(
+                api.remove_script(ACCOUNT, "demo").await,
+                Err(DeployError::Refused(_))
+            ));
             handle.await.unwrap();
         });
     }
