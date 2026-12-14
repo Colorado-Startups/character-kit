@@ -6,6 +6,8 @@ export interface ProductLock {
   ref: string;
   commit: string;
   updated_at: string;
+  worker_sha256?: string;
+  migrations?: Record<string, string>;
 }
 
 export interface ProductLockCheckResult {
@@ -24,6 +26,8 @@ export function formatProductLock(input: {
   ref?: string;
   commit: string;
   updatedAt?: string;
+  workerSha256?: string;
+  migrations?: Record<string, string>;
 }): string;
 
 export function normalizeLegacyLock(raw: Record<string, unknown>): Record<string, unknown>;
