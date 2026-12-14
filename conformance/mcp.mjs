@@ -229,7 +229,11 @@ export async function runMcpConformance(handler, options = {}) {
     ? { jsonrpc: '2.0', id: 'bench', method: 'tools/call', params: { name: options.sampleToolCall.name, arguments: options.sampleToolCall.arguments || {} } }
     : { jsonrpc: '2.0', id: 'bench', method: 'tools/list' };
 
-  await handler(buildRpcRequest(endpoint, benchBody, authHeaders));
+  for (let w = 0; w < 5; w += 1) {
+    const warmRes = await handler(buildRpcRequest(endpoint, { ...benchBody, id: `warm-${w}` }, authHeaders));
+    assert.equal(warmRes.status, 200);
+    await warmRes.arrayBuffer();
+  }
   const cpuTimes = [];
   const wallTimes = [];
   for (let i = 0; i < limits.iterations; i += 1) {

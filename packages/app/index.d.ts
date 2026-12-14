@@ -12,6 +12,40 @@ export interface CharacterKitIpcOptions {
   prefix?: string;
 }
 
+export interface CfDeployRequest {
+  accountId?: string | null;
+  subdomain?: string | null;
+  scriptName: string;
+  d1Name?: string | null;
+  secretKeys?: string[];
+  addingCrons?: number;
+}
+
+export interface CfDeployResult {
+  accountId: string;
+  scriptName: string;
+  workerUrl: string;
+  d1Id?: string | null;
+  appliedSecrets: string[];
+}
+
+export interface GhCreateRepoRequest {
+  owner?: string | null;
+  name: string;
+  description: string;
+  branch?: string | null;
+  commitMessage?: string | null;
+  files?: Array<{ path: string; content: string }>;
+  enableActionsPr?: boolean;
+}
+
+export interface HttpBridgeRequest {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  body?: string | null;
+}
+
 export interface CharacterKitIpc {
   call<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T>;
   secretHas(key: string): Promise<boolean>;
@@ -19,22 +53,22 @@ export interface CharacterKitIpc {
   secretDelete(key: string): Promise<void>;
   secretClearAll(): Promise<void>;
   secretGet(key: string): Promise<string | null>;
-  approveReady(): Promise<{ payload: string; digest_sha256: string }>;
-  approveAnswer(approved: boolean, digest: string): Promise<void>;
+  approveReady(): Promise<{ payload: string; digest: string }>;
+  approveAnswer(approved: boolean, digest: string): Promise<boolean>;
   cfConnect(): Promise<boolean>;
   cfDisconnect(): Promise<void>;
   cfAccounts(): Promise<Array<Record<string, unknown>>>;
-  cfDeploy(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  cfDeploy(req: CfDeployRequest): Promise<CfDeployResult>;
   cfSetSecrets(params: { accountId: string; scriptName: string; secretKeys: string[] }): Promise<unknown>;
   cfRemove(params: { accountId: string; scriptName: string }): Promise<boolean>;
   ghDeviceStart(): Promise<Record<string, unknown>>;
   ghDevicePoll(): Promise<unknown>;
   ghDisconnect(): Promise<void>;
   ghOrgs(): Promise<Array<Record<string, unknown>>>;
-  ghCreateRepo(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  ghCreateRepo(req: GhCreateRepoRequest): Promise<Record<string, unknown>>;
   oauthLoopbackStart(providerId: string): Promise<string>;
   oauthLoopbackWait(providerId: string): Promise<boolean>;
-  httpRequest(req: Record<string, unknown>): Promise<Record<string, unknown>>;
+  httpRequest(req: HttpBridgeRequest): Promise<Record<string, unknown>>;
   fetchPublicHttps(url: string, maxBytes?: number | null): Promise<Record<string, unknown>>;
   saveDownload(name: string, bytes: Uint8Array | number[]): Promise<string>;
   stateLoad(): Promise<string | null>;
@@ -64,7 +98,7 @@ export function evaluateWizardProgress(state: WizardState): {
 export function canAccessWizardStep(state: WizardState, stepId: string): boolean;
 
 export function computeSha256Hex(payload: string): Promise<string>;
-export function verifyApprovalEnvelope(envelope: { payload: string; digest_sha256: string }): Promise<{
+export function verifyApprovalEnvelope(envelope: { payload: string; digest?: string; digest_sha256?: string }): Promise<{
   computedHex: string;
   expectedHex: string;
   verified: boolean;

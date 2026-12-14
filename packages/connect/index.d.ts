@@ -19,6 +19,7 @@ export interface WriteClientConfigOptions {
 export interface RemoveClientConfigOptions {
   filePath: string;
   slug: string;
+  clientId?: string;
   format?: WritableConfigFormat;
   remoteConfigKind?: RemoteConfigKind;
   backup?: boolean;

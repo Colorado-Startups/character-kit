@@ -44,7 +44,7 @@ test('createCharacterKitIpc maps all 25 plugin commands with exact camelCase arg
   await ipc.cfConnect();
   await ipc.cfDisconnect();
   await ipc.cfAccounts();
-  await ipc.cfDeploy({ script_name: 'demo' });
+  await ipc.cfDeploy({ scriptName: 'demo' });
   await ipc.cfSetSecrets({ accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
   await ipc.cfRemove({ accountId: 'acct1', scriptName: 'demo' });
   await ipc.ghDeviceStart();
@@ -98,8 +98,9 @@ test('approve envelope SHA-256 verification and concurrent recall queue operate 
   const payload = 'Deploy Worker: demo';
   const digest = await computeSha256Hex(payload);
   assert.equal(digest.length, 64);
+  assert.equal((await verifyApprovalEnvelope({ payload, digest })).verified, true);
   assert.equal((await verifyApprovalEnvelope({ payload, digest_sha256: digest })).verified, true);
-  assert.equal((await verifyApprovalEnvelope({ payload: `${payload}!`, digest_sha256: digest })).verified, false);
+  assert.equal((await verifyApprovalEnvelope({ payload: `${payload}!`, digest })).verified, false);
 
   const commits = [];
   const undos = [];
@@ -168,4 +169,5 @@ test('quests, persistence, AI client cards, and disconnectAll behave determinist
   );
   assert.equal(dc.ok, true);
   assert.equal(removed.length, 4);
+  await assert.rejects(() => disconnectAll({ cfRemove: async () => {} }, { removeWorker: true }), TypeError);
 });

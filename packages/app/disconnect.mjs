@@ -19,8 +19,13 @@ export async function disconnectAll(ipc, opts = {}) {
     }
   };
 
-  if (opts.removeWorker && opts.accountId && opts.scriptName && typeof ipc.cfRemove === 'function') {
-    await runStep('cf_remove', () => ipc.cfRemove({ accountId: opts.accountId, scriptName: opts.scriptName }));
+  if (opts.removeWorker) {
+    if (!opts.accountId || !opts.scriptName) {
+      throw new TypeError('disconnectAll requires accountId and scriptName when removeWorker is true');
+    }
+    if (typeof ipc.cfRemove === 'function') {
+      await runStep('cf_remove', () => ipc.cfRemove({ accountId: opts.accountId, scriptName: opts.scriptName }));
+    }
   }
   if (typeof ipc.cfDisconnect === 'function') {
     await runStep('cf_disconnect', () => ipc.cfDisconnect());

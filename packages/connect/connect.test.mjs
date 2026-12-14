@@ -71,6 +71,71 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     const afterRmYaml = fs.readFileSync(yamlPath, 'utf8');
     assert.ok(afterRmYaml.includes('keep_me:'));
     assert.equal(afterRmYaml.includes('guildalf:'), false);
+
+    // 4. Client aliases & case sensitivity use canonical remoteConfigKind; VS Code JSONC comments & trailing commas parse cleanly.
+    const vscodePath = path.join(dir, 'vscode.json');
+    fs.writeFileSync(vscodePath, '// Project MCP servers\n{\n  /* kept */\n  "servers": {\n    "keep": { "type": "http", "url": "https://keep.example.com/mcp", },\n  },\n}\n');
+    const vscodeWrite = writeClientConfig({
+      filePath: vscodePath,
+      clientId: 'copilot-vscode',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    assert.equal(vscodeWrite.remoteConfigKind, 'vscodeServers');
+    const parsedVscode = JSON.parse(fs.readFileSync(vscodePath, 'utf8'));
+    assert.equal(parsedVscode.servers.guildalf.type, 'http');
+
+    // 5. Byte-identical file with wider mode (0644) still tightens permissions to 0600.
+    fs.chmodSync(vscodePath, 0o644);
+    const noopWrite = writeClientConfig({
+      filePath: vscodePath,
+      clientId: 'GitHub-Copilot',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    assert.equal(noopWrite.changed, false);
+    assert.equal(fs.statSync(vscodePath).mode & 0o777, 0o600);
+
+    // 6. Quoted TOML section headers & multiline array values do not leave duplicate tables.
+    const quotedTomlPath = path.join(dir, 'quoted.toml');
+    fs.writeFileSync(quotedTomlPath, '[other]\nargs = [\n  "[mcp_servers.other]"\n]\n\n[ mcp_servers . "guildalf" ] # old\nurl = "https://old.example.com/mcp"\n');
+    writeClientConfig({
+      filePath: quotedTomlPath,
+      clientId: 'OpenAI',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    const updatedQuotedToml = fs.readFileSync(quotedTomlPath, 'utf8');
+    assert.equal(updatedQuotedToml.includes('old.example.com'), false);
+    assert.ok(updatedQuotedToml.includes('[mcp_servers.other]'));
+    assert.ok(updatedQuotedToml.includes('[mcp_servers.guildalf]'));
+
+    // 7. YAML with `extensions: {} # comment` and nested `    extensions:` keeps valid structure, and preserves comments on removal.
+    const complexYamlPath = path.join(dir, 'complex.yaml');
+    fs.writeFileSync(complexYamlPath, 'profile:\n  nested:\n    extensions: true\nextensions: {} # local\n');
+    writeClientConfig({
+      filePath: complexYamlPath,
+      clientId: 'Goose',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    const complexYaml = fs.readFileSync(complexYamlPath, 'utf8');
+    assert.equal(complexYaml.match(/^extensions:/gm)?.length, 1);
+    assert.ok(complexYaml.includes('extensions: # local'));
+    assert.ok(complexYaml.includes('    extensions: true'));
+    const flowYamlPath = path.join(dir, 'flow.yaml');
+    fs.writeFileSync(flowYamlPath, 'extensions: { existing: { enabled: true } }\n');
+    assert.throws(() => writeClientConfig({
+      filePath: flowYamlPath,
+      clientId: 'goose',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    }), /flow mapping/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -103,6 +168,15 @@ test('writeClientConfig refuses symlinks, portal clients, and unsafe URLs', () =
       name: 'Guildalf',
       mcpUrl: 'https://guildalf.workers.dev/mcp',
     }), /symbolic link/);
+
+    assert.throws(() => writeClientConfig({
+      filePath: path.join(linkSubdir, 'newsub', 'deep', 'mcp.json'),
+      clientId: 'claude',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    }), /symbolic link/);
+    assert.equal(fs.existsSync(path.join(realSubdir, 'newsub')), false);
 
     assert.throws(() => writeClientConfig({
       filePath: path.join(dir, 'portal.json'),

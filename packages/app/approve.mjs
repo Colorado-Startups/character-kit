@@ -18,7 +18,7 @@ export async function verifyApprovalEnvelope(envelope) {
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
     throw new TypeError('verifyApprovalEnvelope requires an envelope object');
   }
-  const expectedHex = String(envelope.digest_sha256 || '').trim().toLowerCase();
+  const expectedHex = String(envelope.digest ?? envelope.digest_sha256 ?? '').trim().toLowerCase();
   const computedHex = await computeSha256Hex(String(envelope.payload ?? ''));
   const formatOk = HEX_64_RE.test(expectedHex) && HEX_64_RE.test(computedHex);
   let diff = formatOk ? 0 : 1;
@@ -121,6 +121,8 @@ export function createRecallQueue(opts = {}) {
       entries = [];
       for (const entry of pending) {
         stopTimer(entry);
+      }
+      for (const entry of pending) {
         entry.onCommit();
         entry.onChange();
       }

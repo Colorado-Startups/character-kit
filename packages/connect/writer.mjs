@@ -3,12 +3,12 @@
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { renderClientRecipe } from '../../registry/index.mjs';
+import { getClient, renderClientRecipe } from '../../registry/index.mjs';
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const DARWIN_SYSTEM_SYMLINKS = new Set(['/var', '/tmp', '/etc']);
 
 const JSON_KINDS = Object.freeze({
   mcpServers: { rootKey: 'mcpServers', mode: 'url' },
@@ -29,6 +29,9 @@ function checkSymlinkIfExists(candidate) {
     throw err;
   }
   if (st.isSymbolicLink()) {
+    if (process.platform === 'darwin' && DARWIN_SYSTEM_SYMLINKS.has(candidate)) {
+      return true;
+    }
     throw new Error(`Refusing symbolic link in config path: ${candidate}`);
   }
   return true;
@@ -42,22 +45,21 @@ function assertSafeFilePath(filePath) {
     throw new TypeError('filePath contains null byte');
   }
   const resolved = path.resolve(filePath);
-  const home = path.resolve(os.homedir());
-  const relFromHome = path.relative(home, resolved);
-  if (relFromHome && !relFromHome.startsWith('..') && !path.isAbsolute(relFromHome)) {
-    let cursor = home;
-    for (const part of relFromHome.split(path.sep)) {
-      cursor = path.join(cursor, part);
-      if (!checkSymlinkIfExists(cursor)) break;
+  const parsed = path.parse(resolved);
+  const rel = path.relative(parsed.root, resolved);
+  const parts = rel ? rel.split(path.sep) : [];
+  let cursor = parsed.root;
+  for (const part of parts) {
+    cursor = path.join(cursor, part);
+    if (!checkSymlinkIfExists(cursor)) {
+      break;
     }
-  } else {
-    checkSymlinkIfExists(path.dirname(resolved));
-    checkSymlinkIfExists(resolved);
   }
   return resolved;
 }
 
 function writeAtomic0600(targetPath, content) {
+  assertSafeFilePath(targetPath);
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   assertSafeFilePath(targetPath);
@@ -72,6 +74,19 @@ function writeAtomic0600(targetPath, content) {
   }
   fs.renameSync(tmpPath, targetPath);
   fs.chmodSync(targetPath, 0o600);
+}
+
+function enforceMode0600(resolvedPath) {
+  const noFollowFlag = fs.constants.O_NOFOLLOW || 0;
+  const fd = fs.openSync(resolvedPath, fs.constants.O_RDONLY | noFollowFlag);
+  try {
+    const st = fs.fstatSync(fd);
+    if ((st.mode & 0o777) !== 0o600) {
+      fs.fchmodSync(fd, 0o600);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function createBackupIfExists(targetPath, existingRaw) {
@@ -104,6 +119,90 @@ function sanitizeJsonObject(obj) {
   return out;
 }
 
+// Linear JSONC scanner stripping // line comments, /* */ block comments, and trailing commas before } or ].
+function parseJsonc(raw) {
+  let noComments = '';
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n' || ch === '\r') {
+        inLineComment = false;
+        noComments += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (inString) {
+      noComments += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      noComments += ch;
+    } else if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+    } else if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+    } else {
+      noComments += ch;
+    }
+  }
+
+  let out = '';
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < noComments.length; i += 1) {
+    const ch = noComments[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < noComments.length && (noComments[j] === ' ' || noComments[j] === '\t' || noComments[j] === '\n' || noComments[j] === '\r')) {
+        j += 1;
+      }
+      if (noComments[j] === '}' || noComments[j] === ']') {
+        continue;
+      }
+    }
+    out += ch;
+  }
+
+  return JSON.parse(out);
+}
+
 function jsonEntryForKind(kind, url) {
   switch (kind) {
     case 'mcpServers':
@@ -127,7 +226,7 @@ function upsertJsonConfig(existingRaw, kind, slug, url) {
   }
   let doc = {};
   if (existingRaw !== null && existingRaw.trim()) {
-    const parsed = JSON.parse(existingRaw);
+    const parsed = parseJsonc(existingRaw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
     }
@@ -154,7 +253,7 @@ function removeJsonConfig(existingRaw, kind, slug) {
   if (existingRaw === null || !existingRaw.trim()) {
     return { changed: false, content: existingRaw };
   }
-  const parsed = JSON.parse(existingRaw);
+  const parsed = parseJsonc(existingRaw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
   }
@@ -169,33 +268,162 @@ function removeJsonConfig(existingRaw, kind, slug) {
   return { changed: true, content: `${JSON.stringify(doc, null, 2)}\n` };
 }
 
-function parseTomlHeaderName(line) {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('[') || trimmed.startsWith('[[')) return null;
-  const closeIdx = trimmed.indexOf(']');
-  if (closeIdx === -1) return null;
-  const after = trimmed.slice(closeIdx + 1).trim();
-  if (after && !after.startsWith('#')) return null;
-  return trimmed.slice(1, closeIdx).trim();
+function parseTomlHeaderSegments(headerText) {
+  const segments = [];
+  let i = 0;
+  const len = headerText.length;
+  while (i < len) {
+    while (i < len && (headerText[i] === ' ' || headerText[i] === '\t')) i += 1;
+    if (i >= len) break;
+    const ch = headerText[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      let val = '';
+      while (i < len && headerText[i] !== quote) {
+        if (quote === '"' && headerText[i] === '\\' && i + 1 < len) {
+          i += 1;
+          val += headerText[i];
+        } else {
+          val += headerText[i];
+        }
+        i += 1;
+      }
+      if (headerText[i] !== quote) return null;
+      i += 1;
+      segments.push(val);
+    } else {
+      let val = '';
+      while (i < len && headerText[i] !== '.' && headerText[i] !== ' ' && headerText[i] !== '\t') {
+        val += headerText[i];
+        i += 1;
+      }
+      if (!val) return null;
+      segments.push(val);
+    }
+    while (i < len && (headerText[i] === ' ' || headerText[i] === '\t')) i += 1;
+    if (i < len) {
+      if (headerText[i] !== '.') return null;
+      i += 1;
+    }
+  }
+  return segments.length > 0 ? segments : null;
 }
 
-function removeTomlSectionLines(lines, sectionName) {
-  const subPrefix = `${sectionName}.`;
+function parseTomlHeader(line) {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('[')) return null;
+  const isArrayTable = trimmed.startsWith('[[');
+  const start = isArrayTable ? 2 : 1;
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let closeIdx = -1;
+
+  for (let i = start; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === ']') {
+      if (isArrayTable) {
+        if (trimmed[i + 1] !== ']') return null;
+        closeIdx = i;
+        break;
+      }
+      closeIdx = i;
+      break;
+    }
+  }
+  if (closeIdx === -1) return null;
+  const afterStart = isArrayTable ? closeIdx + 2 : closeIdx + 1;
+  const after = trimmed.slice(afterStart).trim();
+  if (after && !after.startsWith('#')) return null;
+  const segments = parseTomlHeaderSegments(trimmed.slice(start, closeIdx));
+  if (!segments) return null;
+  return { isArrayTable, segments };
+}
+
+function removeTomlSectionLines(lines, slug) {
   const out = [];
   let skipping = false;
   let removed = false;
+  let bracketDepth = 0;
+  let multilineQuote = null;
+
   for (const line of lines) {
-    const header = parseTomlHeaderName(line);
+    const canBeHeader = bracketDepth === 0 && multilineQuote === null;
+    const header = canBeHeader ? parseTomlHeader(line) : null;
     if (header !== null) {
-      if (header === sectionName || header.startsWith(subPrefix)) {
+      const segs = header.segments;
+      if (!header.isArrayTable && segs.length >= 2 && segs[0] === 'mcp_servers' && segs[1] === slug) {
         skipping = true;
         removed = true;
         continue;
       }
       skipping = false;
-    } else if (line.trim().startsWith('[[')) {
-      skipping = false;
     }
+
+    // Update multiline string / array depth cleanly so array items starting with '[' are never mistaken for headers.
+    let inSingle = false;
+    let inDouble = false;
+    let escaped = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (multilineQuote) {
+        if (multilineQuote === '"""' && escaped) {
+          escaped = false;
+          continue;
+        }
+        if (multilineQuote === '"""' && ch === '\\') {
+          escaped = true;
+          continue;
+        }
+        if (line.slice(i, i + 3) === multilineQuote) {
+          multilineQuote = null;
+          i += 2;
+        }
+        continue;
+      }
+      if (inDouble) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inDouble = false;
+        continue;
+      }
+      if (inSingle) {
+        if (ch === "'") inSingle = false;
+        continue;
+      }
+      if (ch === '#') break;
+      if (line.slice(i, i + 3) === '"""') {
+        multilineQuote = '"""';
+        i += 2;
+      } else if (line.slice(i, i + 3) === "'''") {
+        multilineQuote = "'''";
+        i += 2;
+      } else if (ch === '"') {
+        inDouble = true;
+      } else if (ch === "'") {
+        inSingle = true;
+      } else if (ch === '[') {
+        bracketDepth += 1;
+      } else if (ch === ']' && bracketDepth > 0) {
+        bracketDepth -= 1;
+      }
+    }
+
     if (!skipping) {
       out.push(line);
     }
@@ -209,7 +437,7 @@ function removeTomlSectionLines(lines, sectionName) {
 function upsertTomlConfig(existingRaw, slug, url) {
   const sectionName = `mcp_servers.${slug}`;
   const baseLines = existingRaw ? existingRaw.replaceAll('\r\n', '\n').split('\n') : [];
-  const { lines: stripped } = removeTomlSectionLines(baseLines, sectionName);
+  const { lines: stripped } = removeTomlSectionLines(baseLines, slug);
   const nonEmptyTail = stripped.length > 0 && stripped[stripped.length - 1] !== '';
   const block = [
     `[${sectionName}]`,
@@ -226,12 +454,45 @@ function removeTomlConfig(existingRaw, slug) {
     return { changed: false, content: null };
   }
   const baseLines = existingRaw.replaceAll('\r\n', '\n').split('\n');
-  const { lines, removed } = removeTomlSectionLines(baseLines, `mcp_servers.${slug}`);
+  const { lines, removed } = removeTomlSectionLines(baseLines, slug);
   if (!removed) {
     return { changed: false, content: existingRaw };
   }
   const text = lines.join('\n').trimEnd();
   return { changed: true, content: text ? `${text}\n` : '' };
+}
+
+function splitYamlTopLevelHeader(line) {
+  if (!line || line[0] === ' ' || line[0] === '\t' || line[0] === '#') return null;
+  const colonIdx = line.indexOf(':');
+  if (colonIdx <= 0) return null;
+  const key = line.slice(0, colonIdx).trim();
+  const restRaw = line.slice(colonIdx + 1);
+  // Find inline comment outside single/double quotes.
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let commentIdx = -1;
+  for (let i = 0; i < restRaw.length; i += 1) {
+    const ch = restRaw[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+    } else if (inSingle) {
+      if (ch === "'") inSingle = false;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '#' && (i === 0 || restRaw[i - 1] === ' ' || restRaw[i - 1] === '\t')) {
+      commentIdx = i;
+      break;
+    }
+  }
+  const valuePart = (commentIdx === -1 ? restRaw : restRaw.slice(0, commentIdx)).trim();
+  const commentPart = commentIdx === -1 ? '' : restRaw.slice(commentIdx).trimEnd();
+  return { key, valuePart, commentPart };
 }
 
 function removeYamlExtensionEntry(raw, slug) {
@@ -258,20 +519,31 @@ function removeYamlExtensionEntry(raw, slug) {
       continue;
     }
 
-    if (/^[a-zA-Z0-9_-]+:/.test(line)) {
-      inExtensions = line.trim() === 'extensions:';
+    const topHeader = splitYamlTopLevelHeader(line);
+    if (topHeader !== null) {
+      inExtensions = topHeader.key === 'extensions';
       skipping = false;
       out.push(line);
       continue;
     }
 
-    if (inExtensions && line.startsWith('  ') && !line.startsWith('   ') && line.trim() && !line.trim().startsWith('#')) {
-      if (line.trimEnd() === targetKey) {
-        skipping = true;
-        removed = true;
+    if (inExtensions) {
+      const trimmed = line.trim();
+      if (trimmed === '' || (line.startsWith('  #') && !line.startsWith('   '))) {
+        if (skipping) {
+          skipping = false;
+        }
+        out.push(line);
         continue;
       }
-      skipping = false;
+      if (line.startsWith('  ') && !line.startsWith('   ')) {
+        if (line.trimEnd() === targetKey || line.trimEnd().startsWith(`${targetKey} `)) {
+          skipping = true;
+          removed = true;
+          continue;
+        }
+        skipping = false;
+      }
     }
 
     if (!skipping) {
@@ -295,14 +567,25 @@ function upsertYamlConfig(existingRaw, slug, name, url) {
     return ['extensions:', ...entryLines, ''].join('\n');
   }
   const { lines: cleanLines } = removeYamlExtensionEntry(existingRaw, slug);
-  const extIdx = cleanLines.findIndex((line) => line.trim() === 'extensions:');
+  const extIdx = cleanLines.findIndex((line) => splitYamlTopLevelHeader(line)?.key === 'extensions');
   if (extIdx === -1) {
     const out = [...cleanLines];
     if (out.length > 0 && out[out.length - 1] !== '') out.push('');
     out.push('extensions:', ...entryLines);
     return `${out.join('\n').trimEnd()}\n`;
   }
-  const next = [...cleanLines.slice(0, extIdx + 1), ...entryLines, ...cleanLines.slice(extIdx + 1)];
+
+  const extHeader = splitYamlTopLevelHeader(cleanLines[extIdx]);
+  if (extHeader.valuePart && extHeader.valuePart !== '{}' && extHeader.valuePart !== 'null' && extHeader.valuePart !== '~') {
+    throw new Error(`Unsupported inline YAML value for extensions: ${extHeader.valuePart}`);
+  }
+  const normalizedHeader = extHeader.commentPart ? `extensions: ${extHeader.commentPart}` : 'extensions:';
+  const next = [
+    ...cleanLines.slice(0, extIdx),
+    normalizedHeader,
+    ...entryLines,
+    ...cleanLines.slice(extIdx + 1),
+  ];
   return `${next.join('\n').trimEnd()}\n`;
 }
 
@@ -337,34 +620,29 @@ export function writeClientConfig(opts) {
   const clientId = typeof opts.clientId === 'string' && opts.clientId.trim() ? opts.clientId.trim() : null;
   let format = opts.format;
   let remoteConfigKind = opts.remoteConfigKind;
-  let safeSlug = String(opts.slug || '').trim().toLowerCase();
-  let safeName = String(opts.name || '').trim();
-  let safeUrl = String(opts.mcpUrl || '').trim();
+  const safeSlug = String(opts.slug || '').trim().toLowerCase();
+  const safeName = String(opts.name || '').trim();
+  const safeUrl = String(opts.mcpUrl || '').trim();
 
   if (clientId) {
-    const recipe = renderClientRecipe(clientId, {
+    const entry = getClient(clientId);
+    if (!entry) {
+      throw new TypeError(`Unknown AI client: ${clientId}`);
+    }
+    const recipe = renderClientRecipe(entry.id, {
       slug: safeSlug,
       name: safeName,
       mcpUrl: safeUrl,
       stdioPackage: opts.stdioPackage ?? null,
     });
     if (recipe.configFormat === 'portal') {
-      throw new TypeError(`Client ${clientId} uses portal UI and cannot be written as a local config file`);
+      throw new TypeError(`Client ${entry.id} uses portal UI and cannot be written as a local config file`);
     }
-    format = recipe.configFormat;
-    // Also discover canonical remoteConfigKind from a minimal lookup via explicit override or format.
-    if (!remoteConfigKind) {
-      if (clientId === 'zed') remoteConfigKind = 'zedContextServers';
-      else if (clientId === 'opencode') remoteConfigKind = 'opencodeMcp';
-      else if (clientId === 'github-copilot' || clientId === 'vscode') remoteConfigKind = 'vscodeServers';
-      else if (clientId === 'windsurf') remoteConfigKind = 'windsurfServerUrl';
-      else if (clientId === 'goose') remoteConfigKind = 'gooseYaml';
-      else if (format === 'toml') remoteConfigKind = 'tomlMcpServers';
-      else remoteConfigKind = 'mcpServers';
-    }
+    format = entry.configFormat;
+    remoteConfigKind = opts.remoteConfigKind || entry.remoteConfigKind;
   } else {
-    // Reuse registry validation cleanly for caller-provided format/kind/URL.
-    const recipe = renderClientRecipe(
+    remoteConfigKind = remoteConfigKind || (format === 'toml' ? 'tomlMcpServers' : format === 'yaml' ? 'gooseYaml' : 'mcpServers');
+    renderClientRecipe(
       {
         id: 'custom-connect',
         aliases: [],
@@ -378,13 +656,11 @@ export function writeClientConfig(opts) {
         remoteCliTemplate: null,
         stdioCliTemplate: null,
         deeplinkTemplate: null,
-        remoteConfigKind: remoteConfigKind || (format === 'toml' ? 'tomlMcpServers' : format === 'yaml' ? 'gooseYaml' : 'mcpServers'),
+        remoteConfigKind,
         stepsTemplate: ['Connect'],
       },
       { slug: safeSlug, name: safeName, mcpUrl: safeUrl },
     );
-    remoteConfigKind = remoteConfigKind || (format === 'toml' ? 'tomlMcpServers' : format === 'yaml' ? 'gooseYaml' : 'mcpServers');
-    void recipe;
   }
 
   if (format === 'portal') {
@@ -413,6 +689,8 @@ export function writeClientConfig(opts) {
       backupPath = createBackupIfExists(resolvedPath, existingRaw);
     }
     writeAtomic0600(resolvedPath, nextContent);
+  } else if (existingRaw !== null) {
+    enforceMode0600(resolvedPath);
   }
 
   return {
@@ -434,8 +712,21 @@ export function removeClientConfig(opts) {
   if (!SLUG_RE.test(slug)) {
     throw new TypeError(`Invalid slug: ${slug}`);
   }
-  const format = opts.format || 'json';
-  const remoteConfigKind = opts.remoteConfigKind
+  let format = opts.format;
+  let remoteConfigKind = opts.remoteConfigKind;
+  if (typeof opts.clientId === 'string' && opts.clientId.trim()) {
+    const entry = getClient(opts.clientId.trim());
+    if (!entry) {
+      throw new TypeError(`Unknown AI client: ${opts.clientId}`);
+    }
+    if (entry.configFormat === 'portal') {
+      throw new TypeError(`Client ${entry.id} uses portal UI and has no local config file`);
+    }
+    format = format || entry.configFormat;
+    remoteConfigKind = remoteConfigKind || entry.remoteConfigKind;
+  }
+  format = format || 'json';
+  remoteConfigKind = remoteConfigKind
     || (format === 'toml' ? 'tomlMcpServers' : format === 'yaml' ? 'gooseYaml' : 'mcpServers');
 
   const existingRaw = readExisting(resolvedPath);
