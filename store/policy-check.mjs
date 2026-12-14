@@ -1,0 +1,800 @@
+#!/usr/bin/env node
+/**
+ * Shared App Store and Microsoft Store policy validator for Tauri 2 desktop shells.
+ * Validates tauri.conf.json, Apple Entitlements.plist & Info.plist, Windows AppxManifest.xml,
+ * binary/manifest alignment, icon headers, and main vs. approve-* capability isolation.
+ */
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const SAFE_APPROVE_PERMS = new Set([
+  'core:event:allow-listen',
+  'core:event:allow-unlisten',
+  'character-kit:approve',
+  'character-kit:allow-approve-ready',
+  'character-kit:allow-approve-answer',
+  'allow-approve-ready',
+  'allow-approve-answer',
+]);
+const APPROVAL_ONLY_PERMS = new Set([
+  'character-kit:approve',
+  'character-kit:allow-approve-ready',
+  'character-kit:allow-approve-answer',
+  'allow-approve-ready',
+  'allow-approve-answer',
+]);
+const STORE_REQUIRED_PLACEHOLDERS = [
+  '{{IDENTITY_NAME}}',
+  '{{VERSION}}',
+  '{{PUBLISHER}}',
+  '{{PUBLISHER_DISPLAY_NAME}}',
+];
+
+function checkPngHeader(buf, label, errors) {
+  if (buf.length < 33) {
+    errors.push(`${label}: PNG shorter than 33-byte IHDR minimum`);
+    return;
+  }
+  if (!buf.subarray(0, 8).equals(PNG_MAGIC)) {
+    errors.push(`${label}: invalid PNG signature`);
+    return;
+  }
+  if (buf.subarray(12, 16).toString('ascii') !== 'IHDR') {
+    errors.push(`${label}: missing IHDR header chunk`);
+    return;
+  }
+  const colorType = buf[25];
+  if (colorType !== 6) {
+    errors.push(`${label}: PNG colorType must be 6 (RGBA), got ${colorType}`);
+  }
+}
+
+function checkIcoHeader(buf, label, errors) {
+  if (buf.length < 22 || buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) {
+    errors.push(`${label}: invalid ICO header`);
+    return;
+  }
+  const count = buf.readUInt16LE(4);
+  if (count === 0 || buf.length < 6 + count * 16) {
+    errors.push(`${label}: truncated ICO directory`);
+    return;
+  }
+  for (let i = 0; i < count; i += 1) {
+    const off = 6 + i * 16;
+    const size = buf.readUInt32LE(off + 8);
+    const imgOff = buf.readUInt32LE(off + 12);
+    if (size === 0 || imgOff + size > buf.length) {
+      errors.push(`${label}: ICO entry ${i} out of bounds`);
+    }
+  }
+}
+
+function validateStoreVersion(version, errors) {
+  const parts = String(version ?? '').split('.');
+  if (
+    parts.length !== 3 ||
+    parts.some((p) => !/^\d+$/.test(p) || Number(p) > 65535) ||
+    Number(parts[0]) < 1
+  ) {
+    errors.push(`tauri.conf.json version "${version}" fails MSIX requirement (x.y.z with x >= 1, parts <= 65535)`);
+  }
+}
+
+function validateCsp(csp, errors) {
+  const raw = String(csp ?? '');
+  if (!/default-src\s+'self'/.test(raw)) {
+    errors.push('tauri.conf.json app.security.csp must restrict default-src to self');
+  }
+  if (!/base-uri\s+'none'/.test(raw)) {
+    errors.push("tauri.conf.json app.security.csp must include base-uri 'none'");
+  }
+  if (!/form-action\s+'none'/.test(raw)) {
+    errors.push("tauri.conf.json app.security.csp must include form-action 'none'");
+  }
+  if (/'unsafe-inline'|'unsafe-eval'/.test(raw) || /(?:^|[\s;])\*(?:[\s;]|$)/.test(raw)) {
+    errors.push("tauri.conf.json app.security.csp must not allow 'unsafe-inline', 'unsafe-eval', or * wildcards");
+  }
+}
+
+function matchCharClass(pattern, idx, ch) {
+  let i = idx + 1;
+  let negate = false;
+  if (i < pattern.length && pattern[i] === '!') {
+    negate = true;
+    i += 1;
+  }
+  let matched = false;
+  while (i < pattern.length) {
+    if (pattern[i] === ']' && i > idx + (negate ? 2 : 1)) {
+      return { matched: negate ? !matched : matched, nextIdx: i + 1 };
+    }
+    if (i + 2 < pattern.length && pattern[i + 1] === '-' && pattern[i + 2] !== ']') {
+      if (ch >= pattern[i] && ch <= pattern[i + 2]) matched = true;
+      i += 3;
+    } else {
+      if (ch === pattern[i]) matched = true;
+      i += 1;
+    }
+  }
+  return { matched: ch === '[', nextIdx: idx + 1 };
+}
+
+const APPROVE_PREFIX = 'approve-';
+
+function charClassHasMatch(pattern, idx) {
+  let nextIdx = idx + 1;
+  for (let code = 32; code <= 126; code += 1) {
+    const cls = matchCharClass(pattern, idx, String.fromCharCode(code));
+    nextIdx = cls.nextIdx;
+    if (cls.matched) return { any: true, nextIdx };
+  }
+  return { any: false, nextIdx };
+}
+
+function windowGlobMatchesApprove(pattern) {
+  const p = String(pattern ?? '');
+  if (!p) return false;
+  const m = p.length;
+  const memo = new Map();
+  const dp = (pi, stage) => {
+    const key = `${pi}:${stage}`;
+    if (memo.has(key)) return memo.get(key);
+    let res = false;
+    if (pi === m) {
+      res = stage === APPROVE_PREFIX.length;
+    } else if (stage < APPROVE_PREFIX.length) {
+      const ch = APPROVE_PREFIX[stage];
+      if (p[pi] === '*') {
+        res = dp(pi + 1, stage) || dp(pi, stage + 1);
+      } else if (p[pi] === '?') {
+        res = dp(pi + 1, stage + 1);
+      } else if (p[pi] === '[') {
+        const cls = matchCharClass(p, pi, ch);
+        res = cls.matched && dp(cls.nextIdx, stage + 1);
+      } else {
+        res = p[pi] === ch && dp(pi + 1, stage + 1);
+      }
+    } else if (p[pi] === '[') {
+      const cls = charClassHasMatch(p, pi);
+      res = cls.any && dp(cls.nextIdx, stage);
+    } else {
+      res = dp(pi + 1, stage);
+    }
+    memo.set(key, res);
+    return res;
+  };
+  return dp(0, 0);
+}
+
+function validateCapabilities(srcTauriDir, errors) {
+  const capDir = join(srcTauriDir, 'capabilities');
+  if (!existsSync(capDir)) {
+    errors.push('Missing src-tauri/capabilities directory');
+    return;
+  }
+  const files = readdirSync(capDir).filter((name) => name.endsWith('.json'));
+  if (files.length === 0) {
+    errors.push('src-tauri/capabilities contains no .json capability files');
+    return;
+  }
+  for (const name of files) {
+    const cap = JSON.parse(readFileSync(join(capDir, name), 'utf8'));
+    const windows = Array.isArray(cap.windows) ? cap.windows : [];
+    const perms = Array.isArray(cap.permissions)
+      ? cap.permissions.map((p) => (typeof p === 'string' ? p : p?.identifier))
+      : [];
+    const isApproveCap = cap.identifier === 'approve' || windows.some((w) => String(w).startsWith('approve'));
+    if (isApproveCap) {
+      if (windows.length === 0 || windows.some((w) => !String(w).startsWith('approve-'))) {
+        errors.push(`capabilities/${name}: approval capability must target only approve-* windows`);
+      }
+      for (const perm of perms) {
+        if (!SAFE_APPROVE_PERMS.has(perm)) {
+          errors.push(`capabilities/${name}: forbidden permission "${perm}" in approval window`);
+        }
+      }
+    } else {
+      if (windows.some((w) => windowGlobMatchesApprove(w))) {
+        errors.push(`capabilities/${name}: non-approval capability must not match approve-* windows (including "*")`);
+      }
+      for (const perm of perms) {
+        if (APPROVAL_ONLY_PERMS.has(perm)) {
+          errors.push(`capabilities/${name}: main/other windows must never receive approval-only permission "${perm}"`);
+          break;
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Validates one Tauri 2 app folder (`src-tauri/`) against Store packaging and isolation rules.
+ * @param {string} appDir
+ * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean }} [opts]
+ * @returns {{ ok: boolean, errors: string[] }}
+ */
+export function validateStoreApp(appDir, opts = {}) {
+  const requireStoreTargets = opts.requireStoreTargets ?? true;
+  const requireEntitlements = opts.requireEntitlements ?? true;
+  const requireMsix = opts.requireMsix ?? true;
+  const errors = [];
+  const srcTauri = join(resolve(appDir), 'src-tauri');
+
+  const confPath = join(srcTauri, 'tauri.conf.json');
+  if (!existsSync(confPath)) {
+    return { ok: false, errors: [`Missing ${confPath}`] };
+  }
+  const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+  if (requireStoreTargets) {
+    validateStoreVersion(conf.version, errors);
+  }
+  validateCsp(conf?.app?.security?.csp, errors);
+
+  const icons = Array.isArray(conf?.bundle?.icon) ? conf.bundle.icon : [];
+  if (icons.length === 0) {
+    errors.push('tauri.conf.json bundle.icon list cannot be empty');
+  }
+  for (const relIcon of icons) {
+    const iconPath = join(srcTauri, relIcon);
+    if (!existsSync(iconPath) || statSync(iconPath).size === 0) {
+      errors.push(`Missing or empty icon referenced by tauri.conf.json: ${relIcon}`);
+      continue;
+    }
+    const buf = readFileSync(iconPath);
+    if (relIcon.endsWith('.png')) {
+      checkPngHeader(buf, relIcon, errors);
+    } else if (relIcon.endsWith('.icns') && buf.subarray(0, 4).toString('ascii') !== 'icns') {
+      errors.push(`${relIcon}: invalid icns magic bytes`);
+    } else if (relIcon.endsWith('.ico')) {
+      checkIcoHeader(buf, relIcon, errors);
+    }
+  }
+
+  validateCapabilities(srcTauri, errors);
+
+  if (requireEntitlements) {
+    const relEnt = conf?.bundle?.macOS?.entitlements;
+    const entPath = relEnt ? resolve(srcTauri, relEnt) : join(srcTauri, 'Entitlements.plist');
+    if (!existsSync(entPath)) {
+      errors.push('Missing Apple Entitlements.plist');
+    } else {
+      const plist = readFileSync(entPath, 'utf8');
+      for (const key of [
+        'com.apple.security.app-sandbox',
+        'com.apple.security.network.client',
+        'com.apple.security.network.server',
+      ]) {
+        const re = new RegExp(`<key>${key.replaceAll('.', '\\.')}</key>\\s*<true/>`);
+        if (!re.test(plist)) {
+          errors.push(`Entitlements.plist missing <true/> for ${key}`);
+        }
+      }
+      if (
+        !/<key>com\.apple\.security\.files\.(?:downloads|user-selected)\.read-write<\/key>\s*<true\/>/.test(plist)
+      ) {
+        errors.push('Entitlements.plist must allow user-selected or downloads read-write');
+      }
+    }
+
+    const infoPath = join(srcTauri, 'Info.plist');
+    if (!existsSync(infoPath)) {
+      errors.push('Missing Apple Info.plist');
+    } else {
+      const info = readFileSync(infoPath, 'utf8');
+      if (!/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/.test(info)) {
+        errors.push('Info.plist must declare ITSAppUsesNonExemptEncryption = <false/>');
+      }
+    }
+  }
+
+  if (requireMsix) {
+    for (const logo of ['Square44x44Logo.png', 'Square150x150Logo.png', 'StoreLogo.png']) {
+      const logoPath = join(srcTauri, 'icons', logo);
+      if (!existsSync(logoPath) || statSync(logoPath).size === 0) {
+        errors.push(`Missing or empty MSIX asset icons/${logo}`);
+      } else {
+        checkPngHeader(readFileSync(logoPath), `icons/${logo}`, errors);
+      }
+    }
+
+    const manifestPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    if (!existsSync(manifestPath)) {
+      errors.push('Missing windows/AppxManifest.xml');
+    } else {
+      const rawXml = readFileSync(manifestPath, 'utf8');
+      const { cleanXml: xml, elements: xmlElements } = parseXmlStructure(rawXml, errors);
+      for (const ph of STORE_REQUIRED_PLACEHOLDERS) {
+        if (!xml.includes(ph)) {
+          errors.push(`AppxManifest.xml missing placeholder ${ph}`);
+        }
+      }
+      if (!/<rescap:Capability\s+Name="runFullTrust"\s*\/>/.test(xml)) {
+        errors.push('AppxManifest.xml missing runFullTrust capability');
+      }
+      if (!/MinVersion="10\.0\.19041\.0"/.test(xml)) {
+        errors.push('AppxManifest.xml TargetDeviceFamily MinVersion must be 10.0.19041.0');
+      }
+      if (!/uap10:RuntimeBehavior="packagedClassicApp"/.test(xml) || !/uap10:TrustLevel="mediumIL"/.test(xml)) {
+        errors.push('AppxManifest.xml Application must set packagedClassicApp and mediumIL');
+      }
+      const substituted = rawXml
+        .replaceAll('{{IDENTITY_NAME}}', 'Placeholder.App')
+        .replaceAll('{{VERSION}}', '1.0.0.0')
+        .replaceAll('{{PUBLISHER}}', 'CN=Placeholder')
+        .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder');
+      if (/\{\{[A-Za-z0-9_]+\}\}/.test(substituted)) {
+        errors.push('AppxManifest.xml retains unsubstituted {{...}} placeholder');
+      }
+      if (existsSync(cargoPath)) {
+        const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
+        const FOUNDATION_NS = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+        const appElements = xmlElements.filter(
+          (el) =>
+            el.localName === 'Application' &&
+            ((el.prefix === '' && (!el.ns[''] || el.ns[''] === FOUNDATION_NS)) ||
+              (el.prefix !== '' && el.ns[el.prefix] === FOUNDATION_NS))
+        );
+        if (validExes.length === 0) {
+          errors.push('Cargo.toml declares no default-enabled Store executable');
+        } else if (appElements.length === 0) {
+          errors.push('AppxManifest.xml missing foundation Application element');
+        } else {
+          for (const appEl of appElements) {
+            const exeVal = String(appEl.attrs.Executable ?? '').trim();
+            if (!exeVal) {
+              errors.push('AppxManifest.xml Application missing non-empty Executable attribute');
+            } else if (!validExes.includes(exeVal)) {
+              errors.push(
+                `AppxManifest.xml Executable "${exeVal}" must match built Cargo target (${validExes.join(', ')})`
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+function stripTomlComment(line) {
+  let quote = '';
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"' && ch === '\\' && !escaped) {
+      escaped = true;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && !escaped) {
+      quote = quote === ch ? '' : quote || ch;
+    } else if (ch === '#' && !quote) {
+      return line.slice(0, i).trim();
+    }
+    escaped = false;
+  }
+  return line.trim();
+}
+
+function parseTomlStringArray(raw) {
+  const out = [];
+  const re = /"([^"]+)"|'([^']+)'/g;
+  for (let m = re.exec(raw); m !== null; m = re.exec(raw)) {
+    out.push(m[1] ?? m[2]);
+  }
+  return out;
+}
+
+function normalizeCargoPath(p) {
+  return p
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((seg) => seg !== '' && seg !== '.')
+    .join('/');
+}
+
+function parseXmlStructure(rawXml, errors) {
+  const cleanParts = [];
+  const elements = [];
+  const nsStack = [Object.create(null)];
+  let i = 0;
+  const n = rawXml.length;
+  while (i < n) {
+    const lt = rawXml.indexOf('<', i);
+    if (lt === -1) {
+      cleanParts.push(rawXml.slice(i));
+      break;
+    }
+    if (lt > i) cleanParts.push(rawXml.slice(i, lt));
+    if (rawXml.startsWith('<!--', lt)) {
+      const end = rawXml.indexOf('-->', lt + 4);
+      if (end === -1) {
+        errors.push('AppxManifest.xml has unterminated XML comment');
+        break;
+      }
+      cleanParts.push('\0');
+      i = end + 3;
+      continue;
+    }
+    if (rawXml.startsWith('<![CDATA[', lt)) {
+      const end = rawXml.indexOf(']]>', lt + 9);
+      if (end === -1) {
+        errors.push('AppxManifest.xml has unterminated CDATA section');
+        break;
+      }
+      const cdataText = rawXml.slice(lt + 9, end);
+      if (/\{\{[A-Za-z0-9_]+\}\}/.test(cdataText)) {
+        errors.push('AppxManifest.xml must not place {{...}} placeholders inside CDATA sections');
+      }
+      cleanParts.push('\0');
+      i = end + 3;
+      continue;
+    }
+    if (rawXml.startsWith('<?', lt)) {
+      const end = rawXml.indexOf('?>', lt + 2);
+      if (end === -1) {
+        errors.push('AppxManifest.xml has unterminated processing instruction');
+        break;
+      }
+      cleanParts.push('\0');
+      i = end + 2;
+      continue;
+    }
+    let j = lt + 1;
+    let quote = '';
+    while (j < n) {
+      const ch = rawXml[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j += 1;
+    }
+    if (j >= n) {
+      errors.push('AppxManifest.xml has unterminated XML tag');
+      break;
+    }
+    cleanParts.push(rawXml.slice(lt, j + 1));
+    const rawTag = rawXml.slice(lt + 1, j).trim();
+    i = j + 1;
+    if (!rawTag || rawTag.startsWith('!')) continue;
+    if (rawTag.startsWith('/')) {
+      if (nsStack.length > 1) nsStack.pop();
+      continue;
+    }
+    const selfClosing = rawTag.endsWith('/');
+    const body = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
+    const nameMatch = /^([A-Za-z_][A-Za-z0-9_.:-]*)/.exec(body);
+    if (!nameMatch) continue;
+    const fullName = nameMatch[1];
+    const colonIdx = fullName.indexOf(':');
+    const prefix = colonIdx === -1 ? '' : fullName.slice(0, colonIdx);
+    const localName = colonIdx === -1 ? fullName : fullName.slice(colonIdx + 1);
+    const ns = Object.assign(Object.create(null), nsStack[nsStack.length - 1]);
+    const attrs = Object.create(null);
+    const attrSrc = body.slice(fullName.length);
+    const attrRe = /([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    for (let m = attrRe.exec(attrSrc); m !== null; m = attrRe.exec(attrSrc)) {
+      const aName = m[1];
+      const aVal = m[2] ?? m[3] ?? '';
+      if (aName === 'xmlns') {
+        ns[''] = aVal;
+      } else if (aName.startsWith('xmlns:')) {
+        ns[aName.slice(6)] = aVal;
+      } else {
+        attrs[aName] = aVal;
+      }
+    }
+    elements.push({ prefix, localName, attrs, ns });
+    if (!selfClosing) nsStack.push(ns);
+  }
+  return { cleanXml: cleanParts.join(''), elements };
+}
+
+function unquoteTomlKeyPart(raw) {
+  const t = raw.trim();
+  if (t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1);
+  if (t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).replaceAll('\\"', '"').replaceAll('\\\\', '\\');
+  }
+  return t;
+}
+
+function tokenizeCfgExpr(src) {
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+    } else if (ch === '(' || ch === ')' || ch === ',' || ch === '=') {
+      tokens.push({ type: 'sym', val: ch });
+      i += 1;
+    } else if (ch === '"' || ch === "'") {
+      const q = ch;
+      i += 1;
+      let val = '';
+      while (i < src.length && src[i] !== q) {
+        if (q === '"' && src[i] === '\\' && i + 1 < src.length) {
+          i += 1;
+        }
+        val += src[i];
+        i += 1;
+      }
+      if (i >= src.length) return null;
+      i += 1;
+      tokens.push({ type: 'str', val });
+    } else if (/[A-Za-z0-9_-]/.test(ch)) {
+      let id = '';
+      while (i < src.length && /[A-Za-z0-9_-]/.test(src[i])) {
+        id += src[i];
+        i += 1;
+      }
+      tokens.push({ type: 'ident', val: id });
+    } else {
+      return null;
+    }
+  }
+  return tokens;
+}
+
+function evalWindowsCfgKv(key, val) {
+  if (key === 'target_os') return val === 'windows';
+  if (key === 'target_family') return val === 'windows';
+  if (key === 'target_env') return val === 'msvc';
+  if (key === 'target_abi') return val === '';
+  if (key === 'target_arch') return val === 'x86_64';
+  if (key === 'target_pointer_width') return val === '64';
+  if (key === 'target_endian') return val === 'little';
+  if (key === 'target_vendor') return val === 'pc';
+  if (key === 'panic') return val === 'unwind';
+  if (key === 'target_has_atomic') return ['8', '16', '32', '64', '128', 'ptr'].includes(val);
+  if (key === 'target_feature') return ['cmpxchg16b', 'fxsr', 'sse', 'sse2', 'sse3'].includes(val);
+  return false;
+}
+
+function isWindowsTargetClause(rawClause) {
+  const clause = unquoteTomlKeyPart(rawClause);
+  if (!clause.startsWith('cfg(') || !clause.endsWith(')')) {
+    return /windows/i.test(clause) && !/(?:unix|linux|macos|darwin|apple|wasm)/i.test(clause);
+  }
+  const tokens = tokenizeCfgExpr(clause.slice(4, -1));
+  if (!tokens || tokens.length === 0) return false;
+  let pos = 0;
+  const parseExpr = () => {
+    const tok = tokens[pos];
+    if (!tok || tok.type !== 'ident') return null;
+    pos += 1;
+    const next = tokens[pos];
+    if (next && next.type === 'sym' && next.val === '(') {
+      pos += 1;
+      const args = [];
+      while (pos < tokens.length && !(tokens[pos].type === 'sym' && tokens[pos].val === ')')) {
+        const arg = parseExpr();
+        if (arg === null) return null;
+        args.push(arg);
+        if (tokens[pos]?.type === 'sym' && tokens[pos].val === ',') {
+          pos += 1;
+        } else {
+          break;
+        }
+      }
+      if (!(tokens[pos]?.type === 'sym' && tokens[pos].val === ')')) return null;
+      pos += 1;
+      if (tok.val === 'not') return args.length === 1 ? !args[0] : null;
+      if (tok.val === 'all') return args.every(Boolean);
+      if (tok.val === 'any') return args.some(Boolean);
+      return false;
+    }
+    if (next && next.type === 'sym' && next.val === '=') {
+      pos += 1;
+      const rhs = tokens[pos];
+      if (!rhs || rhs.type !== 'str') return null;
+      pos += 1;
+      return evalWindowsCfgKv(tok.val, rhs.val);
+    }
+    return tok.val === 'windows';
+  };
+  const res = parseExpr();
+  return res === true && pos === tokens.length;
+}
+
+function classifyDepsSection(section) {
+  if (section === '[dependencies]') return { isWinDeps: true, depName: '' };
+  const depSub = /^\[dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
+  if (depSub) return { isWinDeps: true, depName: depSub[1] };
+  const targetDeps = /^\[target\.(.+)\.dependencies\]$/.exec(section);
+  if (targetDeps && isWindowsTargetClause(targetDeps[1])) return { isWinDeps: true, depName: '' };
+  const targetSub = /^\[target\.(.+)\.dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
+  if (targetSub && isWindowsTargetClause(targetSub[1])) return { isWinDeps: true, depName: targetSub[2] };
+  return { isWinDeps: false, depName: '' };
+}
+
+function cargoExecutableNames(cargoToml, srcTauriDir = '') {
+  let section = '';
+  let pkgName = '';
+  let autobins = true;
+  const featureMap = new Map();
+  const windowsOptionalDeps = new Set();
+  const suppressedImplicit = new Set();
+  const bins = [];
+  let currentBin = null;
+  let pendingKey = '';
+  let pendingVal = '';
+  let pendingClose = '';
+
+  const applyKv = (key, rawVal) => {
+    const strMatch = /^(?:"([^"]+)"|'([^']+)')$/.exec(rawVal.trim());
+    const strVal = strMatch ? (strMatch[1] ?? strMatch[2]) : null;
+    if (section === '[package]') {
+      if (key === 'name' && strVal) pkgName = strVal;
+      if (key === 'autobins' && rawVal.trim() === 'false') autobins = false;
+    } else if (section === '[features]') {
+      const deps = parseTomlStringArray(rawVal);
+      featureMap.set(key, deps);
+      for (const d of deps) {
+        if (d.startsWith('dep:')) suppressedImplicit.add(d.slice(4));
+      }
+    } else if (section === '[[bin]]' && currentBin) {
+      if (key === 'name' && strVal) currentBin.name = strVal;
+      if (key === 'path' && strVal) currentBin.path = normalizeCargoPath(strVal);
+      if (key === 'required-features') {
+        currentBin.requiredFeatures = parseTomlStringArray(rawVal);
+      }
+    } else {
+      const { isWinDeps, depName } = classifyDepsSection(section);
+      if (isWinDeps && !depName && /\boptional\s*=\s*true\b/.test(rawVal)) {
+        windowsOptionalDeps.add(key);
+      } else if (isWinDeps && depName && key === 'optional' && rawVal.trim() === 'true') {
+        windowsOptionalDeps.add(depName);
+      }
+    }
+  };
+
+  for (const rawLine of cargoToml.split(/\r?\n/)) {
+    const line = stripTomlComment(rawLine);
+    if (!line) continue;
+    if (pendingKey) {
+      pendingVal += ` ${line}`;
+      if (line.includes(pendingClose)) {
+        applyKv(pendingKey, pendingVal);
+        pendingKey = '';
+        pendingVal = '';
+        pendingClose = '';
+      }
+      continue;
+    }
+    const secMatch = /^(\[\[?\s*[^\]]+\s*\]\]?)$/.exec(line);
+    if (secMatch) {
+      section = secMatch[1].replace(/\s+/g, '');
+      if (section === '[[bin]]') {
+        currentBin = { name: '', path: '', requiredFeatures: [] };
+        bins.push(currentBin);
+      } else {
+        currentBin = null;
+      }
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+    if (!kv) continue;
+    const val = kv[2].trim();
+    if (val.startsWith('[') && !val.includes(']')) {
+      pendingKey = kv[1];
+      pendingVal = val;
+      pendingClose = ']';
+    } else if (val.startsWith('{') && !val.includes('}')) {
+      pendingKey = kv[1];
+      pendingVal = val;
+      pendingClose = '}';
+    } else {
+      applyKv(kv[1], val);
+    }
+  }
+
+  const implicitOptionalFeatures = new Set(
+    [...windowsOptionalDeps].filter((d) => !suppressedImplicit.has(d))
+  );
+  const enabledFeatures = new Set();
+  const queue = featureMap.has('default') ? ['default'] : [];
+  while (queue.length > 0) {
+    const feat = queue.shift();
+    if (!feat || enabledFeatures.has(feat)) continue;
+    enabledFeatures.add(feat);
+    const deps = featureMap.get(feat);
+    if (deps) {
+      for (const dep of deps) {
+        if ((featureMap.has(dep) || implicitOptionalFeatures.has(dep)) && !enabledFeatures.has(dep)) {
+          queue.push(dep);
+        }
+      }
+    }
+  }
+
+  const built = new Set();
+  for (const bin of bins) {
+    if (!bin.name) continue;
+    if (bin.requiredFeatures.every((f) => enabledFeatures.has(f))) {
+      built.add(`${bin.name}.exe`);
+    }
+  }
+
+  const explicitNames = new Set(bins.map((b) => b.name).filter(Boolean));
+  const explicitPaths = new Set(bins.map((b) => b.path).filter(Boolean));
+  if (autobins && srcTauriDir) {
+    if (
+      pkgName &&
+      existsSync(join(srcTauriDir, 'src', 'main.rs')) &&
+      !explicitNames.has(pkgName) &&
+      !explicitPaths.has('src/main.rs')
+    ) {
+      built.add(`${pkgName}.exe`);
+    }
+    const binDir = join(srcTauriDir, 'src', 'bin');
+    if (existsSync(binDir)) {
+      for (const entry of readdirSync(binDir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue;
+        if (entry.isFile() && entry.name.endsWith('.rs')) {
+          const binName = entry.name.slice(0, -3);
+          const relPath = `src/bin/${entry.name}`;
+          if (!explicitNames.has(binName) && !explicitPaths.has(relPath)) {
+            built.add(`${binName}.exe`);
+          }
+        } else if (entry.isDirectory() && existsSync(join(binDir, entry.name, 'main.rs'))) {
+          const binName = entry.name;
+          const relPath = `src/bin/${entry.name}/main.rs`;
+          if (!explicitNames.has(binName) && !explicitPaths.has(relPath)) {
+            built.add(`${binName}.exe`);
+          }
+        }
+      }
+    }
+  }
+
+  return [...built];
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  let appDir = '';
+  let requireStoreTargets = true;
+  let requireEntitlements = true;
+  let requireMsix = true;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--app-dir' && args[i + 1]) {
+      appDir = args[i + 1];
+      i += 1;
+    } else if (args[i] === '--no-store-targets') {
+      requireStoreTargets = false;
+      requireEntitlements = false;
+      requireMsix = false;
+    } else {
+      console.error(`Unknown argument: ${args[i]}`);
+      process.exit(2);
+    }
+  }
+  if (!appDir) {
+    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--no-store-targets]');
+    process.exit(2);
+  }
+  const res = validateStoreApp(appDir, {
+    requireStoreTargets,
+    requireEntitlements,
+    requireMsix,
+  });
+  if (!res.ok) {
+    for (const err of res.errors) console.error(`FAIL: ${err}`);
+    process.exit(1);
+  }
+  console.log(`store policy check passed: ${appDir}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

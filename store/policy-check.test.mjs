@@ -1,0 +1,476 @@
+import assert from 'node:assert/strict';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { validateStoreApp } from './policy-check.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(__dirname, '..');
+const SAMPLE_APP = join(REPO_ROOT, 'sample-app');
+const TEMPLATES_DIR = join(__dirname, 'templates');
+
+function buildFixtureStoreApp(dir) {
+  cpSync(SAMPLE_APP, dir, { recursive: true, filter: (s) => !/[/\\]target(?:[/\\]|$)/.test(s) });
+  const srcTauri = join(dir, 'src-tauri');
+  const confPath = join(srcTauri, 'tauri.conf.json');
+  const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+  conf.version = '1.0.0';
+  conf.app.security.csp += "; object-src 'none'";
+  conf.bundle.active = true;
+  conf.bundle.macOS = { entitlements: './Entitlements.plist' };
+  writeFileSync(confPath, JSON.stringify(conf, null, 2));
+
+  copyFileSync(join(TEMPLATES_DIR, 'Entitlements.plist'), join(srcTauri, 'Entitlements.plist'));
+  copyFileSync(join(TEMPLATES_DIR, 'Info.plist'), join(srcTauri, 'Info.plist'));
+  for (const logo of ['Square44x44Logo.png', 'Square150x150Logo.png', 'StoreLogo.png']) {
+    copyFileSync(join(srcTauri, 'icons', '32x32.png'), join(srcTauri, 'icons', logo));
+  }
+  mkdirSync(join(srcTauri, 'windows'), { recursive: true });
+  const rawXml = readFileSync(join(TEMPLATES_DIR, 'AppxManifest.xml'), 'utf8')
+    .replaceAll('{{DISPLAY_NAME}}', 'Sample Character')
+    .replaceAll('{{DESCRIPTION}}', 'Sample Character Store App')
+    .replaceAll('{{APP_ID}}', 'SampleCharacter')
+    .replaceAll('{{EXECUTABLE}}', 'sample-character.exe');
+  writeFileSync(join(srcTauri, 'windows', 'AppxManifest.xml'), rawXml);
+}
+
+test('kit store/templates instantiate cleanly and pass validateStoreApp', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-ok-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const res = validateStoreApp(dir);
+    assert.equal(res.ok, true, res.errors.join('; '));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoreApp accepts sample-app in non-store mode and blocks version, manifest, entitlement, and approve ACL violations', () => {
+  const baseRes = validateStoreApp(SAMPLE_APP, {
+    requireStoreTargets: false,
+    requireEntitlements: false,
+    requireMsix: false,
+  });
+  assert.equal(baseRes.ok, true, baseRes.errors.join('; '));
+
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-bad-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+
+    // Break MSIX major version (< 1), Executable mismatch, sandbox entitlement, and approval isolation.
+    const confPath = join(srcTauri, 'tauri.conf.json');
+    const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+    conf.version = '0.2.0';
+    writeFileSync(confPath, JSON.stringify(conf, null, 2));
+
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('sample-character.exe', 'wrong.exe'));
+
+    const entPath = join(srcTauri, 'Entitlements.plist');
+    writeFileSync(entPath, readFileSync(entPath, 'utf8').replace('com.apple.security.app-sandbox', 'com.apple.security.other'));
+
+    const approveCapPath = join(srcTauri, 'capabilities', 'approve.json');
+    const approveCap = JSON.parse(readFileSync(approveCapPath, 'utf8'));
+    approveCap.permissions.push('allow-secret-get');
+    writeFileSync(approveCapPath, JSON.stringify(approveCap, null, 2));
+
+    const bad = validateStoreApp(dir);
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.includes('MSIX requirement')));
+    assert.ok(bad.errors.some((e) => e.includes('must match built Cargo target')));
+    assert.ok(bad.errors.some((e) => e.includes('app-sandbox')));
+    assert.ok(bad.errors.some((e) => e.includes('forbidden permission "allow-secret-get"')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoreApp rejects unexpanded template placeholders and missing MSIX logos, and handles Cargo comments and required-features', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-bin-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+
+    // Trailing comment on [package] header still catches Executable mismatches.
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    const origCargo = readFileSync(cargoPath, 'utf8');
+    writeFileSync(cargoPath, origCargo.replace('[package]', '[package] # Store shell'));
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const origXml = readFileSync(xmlPath, 'utf8');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'wrong.exe'));
+    const commentMismatch = validateStoreApp(dir);
+    assert.equal(commentMismatch.ok, false);
+    assert.ok(commentMismatch.errors.some((e) => e.includes('must match built Cargo target')));
+
+    // Non-default feature-gated [[bin]] target cannot satisfy Store Executable; default feature enables it.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[[bin]]\nname = "diagnostics"\nrequired-features = ["diagnostics"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'diagnostics.exe'));
+    const unbuiltRes = validateStoreApp(dir);
+    assert.equal(unbuiltRes.ok, false);
+    assert.ok(unbuiltRes.errors.some((e) => e.includes('must match built Cargo target')));
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[features]\ndefault = ["diagnostics"]\ndiagnostics = []\n\n[[bin]]\nname = "diagnostics"\nrequired-features = ["diagnostics"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // Unsubstituted build-time placeholder and missing StoreLogo fail cleanly.
+    writeFileSync(xmlPath, origXml.replace('Sample Character', '{{DISPLAY_NAME}}'));
+    rmSync(join(srcTauri, 'icons', 'StoreLogo.png'));
+    const failRes = validateStoreApp(dir);
+    assert.equal(failRes.ok, false);
+    assert.ok(failRes.errors.some((e) => e.includes('unsubstituted')));
+    assert.ok(failRes.errors.some((e) => e.includes('icons/StoreLogo.png')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin targets, default-run, and transitive features', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-cargo-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    const origCargo = readFileSync(cargoPath, 'utf8');
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const origXml = readFileSync(xmlPath, 'utf8');
+
+    // 1. Explicit [[bin]] claiming src/main.rs replaces inferred package binary.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[[bin]]\nname = "desktop"\npath = "src/main.rs"\n`
+    );
+    const oldExeRes = validateStoreApp(dir);
+    assert.equal(oldExeRes.ok, false);
+    assert.ok(oldExeRes.errors.some((e) => e.includes('must match built Cargo target')));
+
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'desktop.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 2. Inferred src/bin/<name>.rs and src/bin/<name>/main.rs without src/main.rs.
+    writeFileSync(cargoPath, origCargo);
+    rmSync(join(srcTauri, 'src', 'main.rs'));
+    mkdirSync(join(srcTauri, 'src', 'bin', 'helper'), { recursive: true });
+    writeFileSync(join(srcTauri, 'src', 'bin', 'desktop.rs'), 'fn main() {}\n');
+    writeFileSync(join(srcTauri, 'src', 'bin', 'helper', 'main.rs'), 'fn main() {}\n');
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 3. default-run does not exclude other built binaries from tauri build --no-bundle.
+    writeFileSync(
+      cargoPath,
+      `${origCargo.replace('[package]', '[package]\ndefault-run = "dev-tool"')}\n[[bin]]\nname = "dev-tool"\n[[bin]]\nname = "desktop"\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'desktop.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 4. Transitive [features] closure from default enables indirect required-features.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[features]\ndefault = ["desktop"]\ndesktop = ["gui"]\ngui = []\n\n[[bin]]\nname = "desktop"\nrequired-features = ["gui"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 5. Equivalent src/bin/./helper.rs path retires inferred helper.exe cleanly.
+    rmSync(join(srcTauri, 'src', 'bin', 'helper'), { recursive: true, force: true });
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[[bin]]\nname = "custom"\npath = "src/bin/./helper.rs"\n`
+    );
+    writeFileSync(join(srcTauri, 'src', 'bin', 'helper.rs'), 'fn main() {}\n');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'custom.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 6. Dot-prefixed entries under src/bin are ignored like Cargo.
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(join(srcTauri, 'src', 'bin', '.hidden.rs'), 'fn main() {}\n');
+    mkdirSync(join(srcTauri, 'src', 'bin', '.secret'), { recursive: true });
+    writeFileSync(join(srcTauri, 'src', 'bin', '.secret', 'main.rs'), 'fn main() {}\n');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', '.hidden.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', '.secret.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    // 7. External dep/feature strings do not satisfy Store Executable offline,
+    // while implicit features from Windows-active optional dependencies do (unless dep: suppresses them).
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[features]\ndefault = ["tools"]\ntools = ["codec/fast"]\n\n[[bin]]\nname = "helper"\npath = "src/bin/helper.rs"\nrequired-features = ["codec/fast"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\ncustom = ["dep:gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    // 8. Valid XML spacing and single quotes around Application Executable attribute are accepted.
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(
+      xmlPath,
+      origXml.replace('Executable="sample-character.exe"', "Executable = 'helper.exe'")
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 9. Target cfg predicates (any/all/not) evaluate accurately for Windows Store builds.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(any(windows, unix))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(not(unix))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(not(windows))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(all(windows, target_feature = "sse2", panic = "unwind"))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 10. XML comments, CDATA literals, processing instructions, and namespace prefixes work cleanly.
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<!-- <Application Executable="old.exe" /> --><Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // Well-formed CDATA containing literal <!--, unmatched quote, and > does not truncate or spoof Application.
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace(
+          '<Applications>',
+          '<CustomNote><![CDATA[<!-- \'unclosed > <Application Executable="fake.exe" />]]></CustomNote><Applications>'
+        )
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<!-- unterminated comment <Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const unterminatedRes = validateStoreApp(dir);
+    assert.equal(unterminatedRes.ok, false);
+    assert.ok(unterminatedRes.errors.some((e) => e.includes('unterminated XML comment')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<CustomNote><![CDATA[unterminated cdata</CustomNote><Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const badCdataRes = validateStoreApp(dir);
+    assert.equal(badCdataRes.ok, false);
+    assert.ok(badCdataRes.errors.some((e) => e.includes('unterminated CDATA section')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<?custom unterminated pi <Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const badPiRes = validateStoreApp(dir);
+    assert.equal(badPiRes.ok, false);
+    assert.ok(badPiRes.errors.some((e) => e.includes('unterminated processing instruction')));
+
+    writeFileSync(
+      xmlPath,
+      `${origXml.replace('Executable="sample-character.exe"', 'Executable="helper.exe"')}<BrokenTag attr="1"`
+    );
+    const badTagRes = validateStoreApp(dir);
+    assert.equal(badTagRes.ok, false);
+    assert.ok(badTagRes.errors.some((e) => e.includes('unterminated XML tag')));
+
+    // Processing instruction with <!--, >, or fake Application tag is safely ignored; quoted > in attrs works;
+    // placeholders inside CDATA or PIs are rejected so XML escaping in store-build.yml cannot double-escape.
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace(
+          '<Applications>',
+          '<?custom <!-- > <Application Executable="fake.exe" /> ?><CustomAttr Label="A > B" /><Applications>'
+        )
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('{{PUBLISHER_DISPLAY_NAME}}', '<![CDATA[{{PUBLISHER_DISPLAY_NAME}}]]>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const cdataPhRes = validateStoreApp(dir);
+    assert.equal(cdataPhRes.ok, false);
+    assert.ok(cdataPhRes.errors.some((e) => e.includes('inside CDATA sections')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('{{PUBLISHER_DISPLAY_NAME}}', '<?custom {{PUBLISHER_DISPLAY_NAME}} ?>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const piPhRes = validateStoreApp(dir);
+    assert.equal(piPhRes.ok, false);
+    assert.ok(piPhRes.errors.some((e) => e.includes('missing placeholder {{PUBLISHER_DISPLAY_NAME}}')));
+
+    for (const splitPh of [
+      '{{PUBLISHER_DISPLAY_NAME<![CDATA[ & Co.]]>}}',
+      '{{PUBLISHER_DISPLAY_NAME<!-- x -->}}',
+      '{{PUBLISHER_DISPLAY_NAME<?pi x?>}}',
+    ]) {
+      writeFileSync(
+        xmlPath,
+        origXml
+          .replace('{{PUBLISHER_DISPLAY_NAME}}', splitPh)
+          .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+      );
+      const splitRes = validateStoreApp(dir);
+      assert.equal(splitRes.ok, false, `Expected split placeholder "${splitPh}" to be rejected`);
+      assert.ok(splitRes.errors.some((e) => e.includes('missing placeholder {{PUBLISHER_DISPLAY_NAME}}')));
+    }
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<rescap:Capability Name="runFullTrust" />', '<?custom <rescap:Capability Name="runFullTrust" /> ?>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const piCapRes = validateStoreApp(dir);
+    assert.equal(piCapRes.ok, false);
+    assert.ok(piCapRes.errors.some((e) => e.includes('runFullTrust')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<!-- {{EXECUTABLE}} --><Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    writeFileSync(
+      xmlPath,
+      origXml.replace('Executable="sample-character.exe"', 'Executable="{{executable}}"')
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    const prefixedXml = origXml
+      .replace(
+        '<Package',
+        '<Package xmlns:foundation="http://schemas.microsoft.com/appx/manifest/foundation/windows10"'
+      )
+      .replace('<Application ', '<foundation:Application ')
+      .replace('</Application>', '</foundation:Application>')
+      .replace('Executable="sample-character.exe"', 'Executable="helper.exe"');
+    writeFileSync(xmlPath, prefixedXml);
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(xmlPath, prefixedXml.replace('Executable="helper.exe"', 'Executable="wrong.exe"'));
+    assert.equal(validateStoreApp(dir).ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoreApp enforces wildcard window isolation, prefixed approve permissions, CSP, and non-empty Executable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-iso-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const defaultCapPath = join(srcTauri, 'capabilities', 'default.json');
+    const approveCapPath = join(srcTauri, 'capabilities', 'approve.json');
+    const confPath = join(srcTauri, 'tauri.conf.json');
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+
+    // Prefixed approve permissions allowed in approve.json, forbidden in default.json.
+    const origApprove = JSON.parse(readFileSync(approveCapPath, 'utf8'));
+    writeFileSync(
+      approveCapPath,
+      JSON.stringify({
+        ...origApprove,
+        permissions: ['core:event:allow-listen', 'character-kit:allow-approve-ready', 'character-kit:allow-approve-answer'],
+      })
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    const origDefault = JSON.parse(readFileSync(defaultCapPath, 'utf8'));
+    // Glob patterns beyond literal "*" that match approve-* (including numbered dialogs and literal ^ in Rust glob 0.3) are blocked.
+    for (const badGlob of ['*-1', '*-2', '*approve-??', '?pprove-*', '[a]pprove-*', '[^a]pprove-*', '**']) {
+      writeFileSync(
+        defaultCapPath,
+        JSON.stringify({ ...origDefault, windows: [badGlob] })
+      );
+      const globRes = validateStoreApp(dir);
+      assert.equal(globRes.ok, false, `Expected glob "${badGlob}" to be blocked`);
+      assert.ok(globRes.errors.some((e) => e.includes('must not match approve-* windows')));
+    }
+    writeFileSync(
+      defaultCapPath,
+      JSON.stringify({ ...origDefault, windows: ['main', 'worker-*'] })
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      defaultCapPath,
+      JSON.stringify({
+        ...origDefault,
+        windows: ['*'],
+        permissions: [...origDefault.permissions, 'character-kit:allow-approve-ready'],
+      })
+    );
+    writeFileSync(approveCapPath, JSON.stringify({ ...origApprove, windows: ['settings'] }));
+    const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+    conf.app.security.csp += "; style-src 'unsafe-inline'";
+    writeFileSync(confPath, JSON.stringify(conf, null, 2));
+    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('sample-character.exe', ''));
+
+    const bad = validateStoreApp(dir);
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.includes('including "*"')));
+    assert.ok(bad.errors.some((e) => e.includes('character-kit:allow-approve-ready')));
+    assert.ok(bad.errors.some((e) => e.includes('target only approve-* windows')));
+    assert.ok(bad.errors.some((e) => e.includes('unsafe-inline')));
+    assert.ok(bad.errors.some((e) => e.includes('non-empty Executable')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
