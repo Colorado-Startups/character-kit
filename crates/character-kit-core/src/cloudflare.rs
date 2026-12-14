@@ -398,10 +398,9 @@ impl<'a> Api<'a> {
             if let Some((ref content_type, ref bytes)) = body {
                 req = req.header("content-type", content_type).body(bytes.clone());
             }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| DeployError::Network(self.clean_text(&e.without_url().to_string(), extra_secret)))?;
+            let resp = req.send().await.map_err(|e| {
+                DeployError::Network(self.clean_text(&e.without_url().to_string(), extra_secret))
+            })?;
             let status = resp.status().as_u16();
             if status == 429 && attempt < self.retry.max_retries {
                 let wait = retry_delay(
@@ -411,10 +410,9 @@ impl<'a> Api<'a> {
                 tokio::time::sleep(wait).await;
                 continue;
             }
-            let text = resp
-                .text()
-                .await
-                .map_err(|e| DeployError::Network(self.clean_text(&e.without_url().to_string(), extra_secret)))?;
+            let text = resp.text().await.map_err(|e| {
+                DeployError::Network(self.clean_text(&e.without_url().to_string(), extra_secret))
+            })?;
             let parsed = serde_json::from_str::<Value>(&text).ok();
             if status == 429 {
                 let words = parsed
@@ -487,7 +485,8 @@ impl<'a> Api<'a> {
         if status == 404 {
             return Ok(None);
         }
-        let is_not_found = |a: &Value| a["success"] != true && has_code(api_errors(a), &[NOT_FOUND]);
+        let is_not_found =
+            |a: &Value| a["success"] != true && has_code(api_errors(a), &[NOT_FOUND]);
         if matches!(status, 200 | 400 | 404) && answer.as_ref().is_some_and(is_not_found) {
             return Ok(None);
         }
@@ -498,9 +497,11 @@ impl<'a> Api<'a> {
     pub async fn accounts(&self) -> Result<Vec<Account>, DeployError> {
         let mut accounts = Vec::new();
         for page in 1..=MAX_ACCOUNT_PAGES {
-            let (status, answer) =
-                self.send(Method::GET, &format!("/accounts?per_page=50&page={page}"), None, None).await?;
-            let total_pages = answer.as_ref().and_then(|a| a["result_info"]["total_pages"].as_u64());
+            let (status, answer) = self
+                .send(Method::GET, &format!("/accounts?per_page=50&page={page}"), None, None)
+                .await?;
+            let total_pages =
+                answer.as_ref().and_then(|a| a["result_info"]["total_pages"].as_u64());
             let page_value = self.decode_result(status, answer, None)?;
             let batch: Vec<Account> = serde_json::from_value(page_value)
                 .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))?;
@@ -519,18 +520,25 @@ impl<'a> Api<'a> {
     /// Reads the `workers.dev` subdomain configured for `account_id`.
     pub async fn workers_subdomain(&self, account_id: &str) -> Result<String, DeployError> {
         let acct = validate_account_id(account_id)?;
-        let Some(res) = self.find(Method::GET, &format!("/accounts/{acct}/workers/subdomain")).await? else {
+        let Some(res) =
+            self.find(Method::GET, &format!("/accounts/{acct}/workers/subdomain")).await?
+        else {
             return Err(DeployError::NoSubdomain);
         };
         match res.get("subdomain") {
             Some(Value::String(name)) if !name.is_empty() => Ok(name.clone()),
             Some(Value::String(_) | Value::Null) => Err(DeployError::NoSubdomain),
-            _ => Err(DeployError::Network(String::from("Unreadable workers.dev subdomain payload"))),
+            _ => {
+                Err(DeployError::Network(String::from("Unreadable workers.dev subdomain payload")))
+            }
         }
     }
 
     /// Resolves an account ID by matching `subdomain` if supplied, or taking the sole account.
-    pub async fn account_for_subdomain(&self, subdomain: Option<&str>) -> Result<String, DeployError> {
+    pub async fn account_for_subdomain(
+        &self,
+        subdomain: Option<&str>,
+    ) -> Result<String, DeployError> {
         let accounts = self.accounts().await?;
         if let Some(want) = subdomain.map(str::trim).filter(|s| !s.is_empty()) {
             for acc in accounts {
@@ -555,7 +563,9 @@ impl<'a> Api<'a> {
     /// Lists deployed Worker scripts on `account_id`.
     pub async fn list_scripts(&self, account_id: &str) -> Result<Vec<WorkerScript>, DeployError> {
         let acct = validate_account_id(account_id)?;
-        let res = self.call(Method::GET, &format!("/accounts/{acct}/workers/scripts"), None, None).await?;
+        let res = self
+            .call(Method::GET, &format!("/accounts/{acct}/workers/scripts"), None, None)
+            .await?;
         serde_json::from_value(res)
             .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
     }
@@ -589,7 +599,11 @@ impl<'a> Api<'a> {
     }
 
     /// Enables the `workers.dev` route for `script` and returns its live HTTPS origin.
-    pub async fn enable_subdomain(&self, account_id: &str, script: &str) -> Result<String, DeployError> {
+    pub async fn enable_subdomain(
+        &self,
+        account_id: &str,
+        script: &str,
+    ) -> Result<String, DeployError> {
         let acct = validate_account_id(account_id)?;
         let clean_script = validate_script_name(script)?;
         let subdomain = self.workers_subdomain(acct).await?;
@@ -608,9 +622,12 @@ impl<'a> Api<'a> {
     pub async fn remove_script(&self, account_id: &str, script: &str) -> Result<bool, DeployError> {
         let acct = validate_account_id(account_id)?;
         let clean_script = validate_script_name(script)?;
-        self.find(Method::DELETE, &format!("/accounts/{acct}/workers/scripts/{clean_script}?force=true"))
-            .await
-            .map(|found| found.is_some())
+        self.find(
+            Method::DELETE,
+            &format!("/accounts/{acct}/workers/scripts/{clean_script}?force=true"),
+        )
+        .await
+        .map(|found| found.is_some())
     }
 
     /// Reads the existing D1 database ID bound as `binding_name` on `script`, if present.
@@ -657,7 +674,9 @@ impl<'a> Api<'a> {
         let clean_script = validate_script_name(script)?;
         let clean_name = validate_secret_name(name)?;
         if value.trim().is_empty() {
-            return Err(DeployError::Local(format!("Secret value for {clean_name} cannot be empty")));
+            return Err(DeployError::Local(format!(
+                "Secret value for {clean_name} cannot be empty"
+            )));
         }
         let body = secret_body(clean_name, value)?;
         self.call(
@@ -707,9 +726,13 @@ impl<'a> Api<'a> {
     }
 
     /// Lists D1 databases on `account_id`.
-    pub async fn list_d1_databases(&self, account_id: &str) -> Result<Vec<D1Database>, DeployError> {
+    pub async fn list_d1_databases(
+        &self,
+        account_id: &str,
+    ) -> Result<Vec<D1Database>, DeployError> {
         let acct = validate_account_id(account_id)?;
-        let res = self.call(Method::GET, &format!("/accounts/{acct}/d1/database"), None, None).await?;
+        let res =
+            self.call(Method::GET, &format!("/accounts/{acct}/d1/database"), None, None).await?;
         serde_json::from_value(res)
             .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
     }
@@ -727,10 +750,15 @@ impl<'a> Api<'a> {
             return Ok(found);
         }
         let body = json_body(&json!({ "name": clean_name }))?;
-        match self.call(Method::POST, &format!("/accounts/{acct}/d1/database"), Some(body), None).await {
+        match self
+            .call(Method::POST, &format!("/accounts/{acct}/d1/database"), Some(body), None)
+            .await
+        {
             Ok(val) => serde_json::from_value(val)
                 .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None))),
-            Err(DeployError::Refused(msg)) if msg.to_ascii_lowercase().contains("already exists") => {
+            Err(DeployError::Refused(msg))
+                if msg.to_ascii_lowercase().contains("already exists") =>
+            {
                 let dbs = self.list_d1_databases(acct).await?;
                 dbs.into_iter().find(|d| d.name == clean_name).ok_or(DeployError::Refused(msg))
             }
@@ -758,7 +786,12 @@ impl<'a> Api<'a> {
         };
         let body = json_body(&payload)?;
         let res = self
-            .call(Method::POST, &format!("/accounts/{acct}/d1/database/{db}/query"), Some(body), None)
+            .call(
+                Method::POST,
+                &format!("/accounts/{acct}/d1/database/{db}/query"),
+                Some(body),
+                None,
+            )
             .await?;
         let rows = res
             .as_array()
@@ -808,7 +841,12 @@ impl<'a> Api<'a> {
         )
         .await?;
         let existing_rows = self
-            .query_d1(account_id, database_id, "SELECT name FROM d1_migrations ORDER BY id ASC", &[])
+            .query_d1(
+                account_id,
+                database_id,
+                "SELECT name FROM d1_migrations ORDER BY id ASC",
+                &[],
+            )
             .await?;
         let applied: Vec<String> = existing_rows
             .iter()
@@ -834,12 +872,18 @@ impl<'a> Api<'a> {
     }
 
     /// Ensures R2 bucket `bucket_name` exists, creating it if missing.
-    pub async fn ensure_r2_bucket(&self, account_id: &str, bucket_name: &str) -> Result<String, DeployError> {
+    pub async fn ensure_r2_bucket(
+        &self,
+        account_id: &str,
+        bucket_name: &str,
+    ) -> Result<String, DeployError> {
         let acct = validate_account_id(account_id)?;
         let bucket = validate_r2_bucket_name(bucket_name)?;
-        if self.find(Method::GET, &format!("/accounts/{acct}/r2/buckets/{bucket}")).await?.is_none() {
+        if self.find(Method::GET, &format!("/accounts/{acct}/r2/buckets/{bucket}")).await?.is_none()
+        {
             let body = json_body(&json!({ "name": bucket }))?;
-            self.call(Method::POST, &format!("/accounts/{acct}/r2/buckets"), Some(body), None).await?;
+            self.call(Method::POST, &format!("/accounts/{acct}/r2/buckets"), Some(body), None)
+                .await?;
         }
         Ok(bucket)
     }
@@ -860,7 +904,11 @@ impl<'a> Api<'a> {
         let mut manifest = serde_json::Map::new();
         let mut by_hash = Vec::with_capacity(assets.len());
         for asset in assets {
-            let path = if asset.path.starts_with('/') { asset.path.to_owned() } else { format!("/{}", asset.path) };
+            let path = if asset.path.starts_with('/') {
+                asset.path.to_owned()
+            } else {
+                format!("/{}", asset.path)
+            };
             let hash = asset_hash_hex(asset.bytes);
             manifest.insert(path, json!({ "hash": hash, "size": asset.bytes.len() }));
             by_hash.push((hash, asset.content_type, asset.bytes));
@@ -950,7 +998,8 @@ impl<'a> Api<'a> {
                 dbs.len()
             }
             Err(DeployError::NoAccess | DeployError::Expired) => {
-                warnings.push(String::from("Skipped D1 count check: token has no D1 read permission"));
+                warnings
+                    .push(String::from("Skipped D1 count check: token has no D1 read permission"));
                 0
             }
             Err(err) => return Err(err),
@@ -968,7 +1017,8 @@ impl<'a> Api<'a> {
                     .await
                 {
                     Ok(Some(res)) => {
-                        cron_triggers += res.get("schedules").and_then(Value::as_array).map_or(0, Vec::len);
+                        cron_triggers +=
+                            res.get("schedules").and_then(Value::as_array).map_or(0, Vec::len);
                     }
                     Ok(None) => {}
                     Err(DeployError::NoAccess | DeployError::Expired) => {
@@ -979,7 +1029,9 @@ impl<'a> Api<'a> {
                 }
             }
             if schedule_forbidden {
-                warnings.push(String::from("Skipped cron count check: token cannot read script schedules"));
+                warnings.push(String::from(
+                    "Skipped cron count check: token cannot read script schedules",
+                ));
             } else if cron_triggers + adding_crons > FREE_CRONS_LIMIT {
                 return Err(DeployError::PlanLimit(format!(
                     "Deploying adds {adding_crons} cron(s) to {cron_triggers} existing (free limit is {FREE_CRONS_LIMIT})"
@@ -987,14 +1039,13 @@ impl<'a> Api<'a> {
             }
         }
 
-        Ok(FreePlanCheck {
-            usage: AccountUsage { workers, d1_databases, cron_triggers },
-            warnings,
-        })
+        Ok(FreePlanCheck { usage: AccountUsage { workers, d1_databases, cron_triggers }, warnings })
     }
 }
 
-fn build_asset_upload_multipart(parts: &[(&str, &str, &[u8])]) -> Result<(String, Vec<u8>), DeployError> {
+fn build_asset_upload_multipart(
+    parts: &[(&str, &str, &[u8])],
+) -> Result<(String, Vec<u8>), DeployError> {
     let boundary = random_boundary("CharacterKitAssets-")?;
     let mut body = Vec::new();
     for &(hash, mime, raw) in parts {
@@ -1067,7 +1118,9 @@ mod tests {
                 let head = String::from_utf8_lossy(&bytes[..end]).into_owned();
                 let header = |name: &str| {
                     head.lines()
-                        .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)))
+                        .find_map(|l| {
+                            l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name))
+                        })
                         .map(|(_, v)| v.trim().to_owned())
                         .unwrap_or_default()
                 };
@@ -1076,7 +1129,8 @@ mod tests {
                     let mut first = head.lines().next().unwrap_or_default().split(' ');
                     let method = first.next().unwrap_or_default().to_owned();
                     let raw_target = first.next().unwrap_or_default();
-                    let target = raw_target.strip_prefix("/client/v4").unwrap_or(raw_target).to_owned();
+                    let target =
+                        raw_target.strip_prefix("/client/v4").unwrap_or(raw_target).to_owned();
                     return Seen {
                         method,
                         target,
@@ -1093,7 +1147,9 @@ mod tests {
         }
     }
 
-    async fn mock_server(replies: Vec<MockReply>) -> (String, Arc<Mutex<Vec<Seen>>>, tokio::task::JoinHandle<()>) {
+    async fn mock_server(
+        replies: Vec<MockReply>,
+    ) -> (String, Arc<Mutex<Vec<Seen>>>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let base = format!("http://{}/client/v4", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1145,7 +1201,10 @@ mod tests {
 
         assert_eq!(validate_subdomain("Sample-Sub").unwrap(), "sample-sub");
         assert!(validate_subdomain("bad.domain").is_err());
-        assert_eq!(worker_url("My-Worker", "Co-Sub").unwrap(), "https://my-worker.co-sub.workers.dev");
+        assert_eq!(
+            worker_url("My-Worker", "Co-Sub").unwrap(),
+            "https://my-worker.co-sub.workers.dev"
+        );
 
         assert_eq!(validate_d1_database_id(&format!(" {D1_UUID} ")).unwrap(), D1_UUID);
         assert!(validate_d1_database_id("not-a-uuid").is_err());
@@ -1188,9 +1247,11 @@ mod tests {
                 "result": [{"id": "fedcba9876543210fedcba9876543210", "name": "Page Two"}],
                 "result_info": {"page": 2, "total_pages": 2}
             });
-            let (base, seen, handle) =
-                mock_server(vec![MockReply::json("200 OK", p1.to_string()), MockReply::json("200 OK", p2.to_string())])
-                    .await;
+            let (base, seen, handle) = mock_server(vec![
+                MockReply::json("200 OK", p1.to_string()),
+                MockReply::json("200 OK", p2.to_string()),
+            ])
+            .await;
             let http = reqwest::Client::new();
             let got = fast_api(&http, &base).accounts().await.unwrap();
             assert_eq!(got.len(), 2);
@@ -1203,7 +1264,8 @@ mod tests {
 
         run(async {
             let empty = json!({"success": true, "result": [], "result_info": {"page": 1, "total_pages": 1}});
-            let (base, _, handle) = mock_server(vec![MockReply::json("200 OK", empty.to_string())]).await;
+            let (base, _, handle) =
+                mock_server(vec![MockReply::json("200 OK", empty.to_string())]).await;
             let http = reqwest::Client::new();
             assert_eq!(fast_api(&http, &base).accounts().await, Err(DeployError::NoAccount));
             handle.await.unwrap();
@@ -1214,13 +1276,38 @@ mod tests {
     fn error_codes_map_precisely_and_scrub_bearer_and_secret() {
         run(async {
             let replies = vec![
-                MockReply::json("401 Unauthorized", r#"{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}"#),
-                MockReply::json("403 Forbidden", r#"{"success":false,"errors":[{"code":9109,"message":"Forbidden"}]}"#),
-                MockReply::json("400 Bad Request", r#"{"success":false,"errors":[{"code":10015,"message":"Not entitled"}]}"#),
-                MockReply::json("413 Payload Too Large", r#"{"success":false,"errors":[{"code":10027,"message":"Worker too large"}]}"#),
-                MockReply::json("500 Internal Server Error", format!(r#"{{"success":false,"errors":[{{"code":100,"message":"boom {BEARER}"}}]}}"#)),
-                MockReply::json("200 OK", r#"{"success":false,"errors":[{"code":10007,"message":"subdomain missing"}]}"#),
-                MockReply::json("400 Bad Request", format!(r#"{{"success":false,"errors":[{{"code":1,"message":"bad val super-secret-xyz and {BEARER}"}}]}}"#)),
+                MockReply::json(
+                    "401 Unauthorized",
+                    r#"{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}"#,
+                ),
+                MockReply::json(
+                    "403 Forbidden",
+                    r#"{"success":false,"errors":[{"code":9109,"message":"Forbidden"}]}"#,
+                ),
+                MockReply::json(
+                    "400 Bad Request",
+                    r#"{"success":false,"errors":[{"code":10015,"message":"Not entitled"}]}"#,
+                ),
+                MockReply::json(
+                    "413 Payload Too Large",
+                    r#"{"success":false,"errors":[{"code":10027,"message":"Worker too large"}]}"#,
+                ),
+                MockReply::json(
+                    "500 Internal Server Error",
+                    format!(
+                        r#"{{"success":false,"errors":[{{"code":100,"message":"boom {BEARER}"}}]}}"#
+                    ),
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"subdomain missing"}]}"#,
+                ),
+                MockReply::json(
+                    "400 Bad Request",
+                    format!(
+                        r#"{{"success":false,"errors":[{{"code":1,"message":"bad val super-secret-xyz and {BEARER}"}}]}}"#
+                    ),
+                ),
             ];
             let (base, _, handle) = mock_server(replies).await;
             let http = reqwest::Client::new();
@@ -1232,8 +1319,13 @@ mod tests {
             let net_err = api.list_scripts(ACCOUNT).await.unwrap_err();
             assert!(matches!(net_err, DeployError::Network(ref m) if !m.contains(BEARER)));
             assert_eq!(api.workers_subdomain(ACCOUNT).await, Err(DeployError::NoSubdomain));
-            let sec_err = api.set_secret(ACCOUNT, "sample", "APP_SECRET", "super-secret-xyz").await.unwrap_err();
-            assert!(matches!(sec_err, DeployError::Refused(ref m) if !m.contains("super-secret-xyz") && !m.contains(BEARER)));
+            let sec_err = api
+                .set_secret(ACCOUNT, "sample", "APP_SECRET", "super-secret-xyz")
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(sec_err, DeployError::Refused(ref m) if !m.contains("super-secret-xyz") && !m.contains(BEARER))
+            );
             handle.await.unwrap();
         });
     }
@@ -1242,21 +1334,36 @@ mod tests {
     fn rate_limit_429_retries_then_returns_rate_limited_when_exhausted() {
         run(async {
             let replies = vec![
-                MockReply::json("429 Too Many Requests", r#"{"success":false,"errors":[{"message":"Slow down"}]}"#)
-                    .with_header("Retry-After", "0"),
+                MockReply::json(
+                    "429 Too Many Requests",
+                    r#"{"success":false,"errors":[{"message":"Slow down"}]}"#,
+                )
+                .with_header("Retry-After", "0"),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
-                MockReply::json("429 Too Many Requests", r#"{"success":false,"errors":[{"message":"Still busy"}]}"#)
-                    .with_header("Retry-After", "0"),
-                MockReply::json("429 Too Many Requests", r#"{"success":false,"errors":[{"message":"Still busy"}]}"#)
-                    .with_header("Retry-After", "0"),
-                MockReply::json("429 Too Many Requests", r#"{"success":false,"errors":[{"message":"Still busy"}]}"#)
-                    .with_header("Retry-After", "0"),
+                MockReply::json(
+                    "429 Too Many Requests",
+                    r#"{"success":false,"errors":[{"message":"Still busy"}]}"#,
+                )
+                .with_header("Retry-After", "0"),
+                MockReply::json(
+                    "429 Too Many Requests",
+                    r#"{"success":false,"errors":[{"message":"Still busy"}]}"#,
+                )
+                .with_header("Retry-After", "0"),
+                MockReply::json(
+                    "429 Too Many Requests",
+                    r#"{"success":false,"errors":[{"message":"Still busy"}]}"#,
+                )
+                .with_header("Retry-After", "0"),
             ];
             let (base, seen, handle) = mock_server(replies).await;
             let http = reqwest::Client::new();
             let api = fast_api(&http, &base);
             assert_eq!(api.list_scripts(ACCOUNT).await.unwrap(), Vec::new());
-            assert_eq!(api.list_scripts(ACCOUNT).await, Err(DeployError::RateLimited(String::from("Still busy"))));
+            assert_eq!(
+                api.list_scripts(ACCOUNT).await,
+                Err(DeployError::RateLimited(String::from("Still busy")))
+            );
             assert_eq!(seen.lock().unwrap().len(), 5);
             handle.await.unwrap();
         });
@@ -1278,16 +1385,30 @@ mod tests {
             let (base, seen, handle) = mock_server(replies).await;
             let http = reqwest::Client::new();
             let api = fast_api(&http, &base);
-            assert_eq!(api.script_d1_binding_id(ACCOUNT, "demo", "DB").await.unwrap(), Some(D1_UUID.to_owned()));
-            api.upload_script(ACCOUNT, "demo", "multipart/form-data; boundary=x", b"body".to_vec()).await.unwrap();
-            assert_eq!(api.enable_subdomain(ACCOUNT, "demo").await.unwrap(), "https://demo.co-demo.workers.dev");
-            let applied = api.set_secrets(ACCOUNT, "demo", &[("APP_SECRET", "s1"), ("EMPTY", "  ")]).await.unwrap();
+            assert_eq!(
+                api.script_d1_binding_id(ACCOUNT, "demo", "DB").await.unwrap(),
+                Some(D1_UUID.to_owned())
+            );
+            api.upload_script(ACCOUNT, "demo", "multipart/form-data; boundary=x", b"body".to_vec())
+                .await
+                .unwrap();
+            assert_eq!(
+                api.enable_subdomain(ACCOUNT, "demo").await.unwrap(),
+                "https://demo.co-demo.workers.dev"
+            );
+            let applied = api
+                .set_secrets(ACCOUNT, "demo", &[("APP_SECRET", "s1"), ("EMPTY", "  ")])
+                .await
+                .unwrap();
             assert_eq!(applied, vec!["APP_SECRET"]);
             assert!(!api.delete_secret(ACCOUNT, "demo", "APP_SECRET").await.unwrap());
             assert!(api.remove_script(ACCOUNT, "demo").await.unwrap());
             let reqs = seen.lock().unwrap();
             assert_eq!(reqs[1].method, "PUT");
-            assert_eq!(reqs[6].target, format!("/accounts/{ACCOUNT}/workers/scripts/demo?force=true"));
+            assert_eq!(
+                reqs[6].target,
+                format!("/accounts/{ACCOUNT}/workers/scripts/demo?force=true")
+            );
             handle.await.unwrap();
         });
     }
@@ -1297,10 +1418,21 @@ mod tests {
         run(async {
             let replies = vec![
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
-                MockReply::json("200 OK", format!(r#"{{"success":true,"result":{{"uuid":"{D1_UUID}","name":"app_db"}}}}"#)),
-                MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[{"name":"d1_migrations"}]}]}"#),
+                MockReply::json(
+                    "200 OK",
+                    format!(
+                        r#"{{"success":true,"result":{{"uuid":"{D1_UUID}","name":"app_db"}}}}"#
+                    ),
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"results":[{"name":"d1_migrations"}]}]}"#,
+                ),
                 MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[]}]}"#),
-                MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[{"name":"0001_init.sql"}]}]}"#),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"results":[{"name":"0001_init.sql"}]}]}"#,
+                ),
                 MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[]}]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[]}]}"#),
             ];
@@ -1315,8 +1447,14 @@ mod tests {
                     ACCOUNT,
                     &db.uuid,
                     &[
-                        D1Migration { name: String::from("0001_init.sql"), sql: String::from("SELECT 1;") },
-                        D1Migration { name: String::from("0002_items.sql"), sql: String::from("CREATE TABLE items (id INT);") },
+                        D1Migration {
+                            name: String::from("0001_init.sql"),
+                            sql: String::from("SELECT 1;"),
+                        },
+                        D1Migration {
+                            name: String::from("0002_items.sql"),
+                            sql: String::from("CREATE TABLE items (id INT);"),
+                        },
                     ],
                 )
                 .await
@@ -1365,8 +1503,14 @@ mod tests {
             let five_crons = json!({"success":true,"result":{"schedules":[{"cron":"* * * * *"},{"cron":"0 * * * *"},{"cron":"0 0 * * *"},{"cron":"0 0 * * 0"},{"cron":"0 6 * * *"}]}});
             let replies = vec![
                 MockReply::json("200 OK", r#"{"success":true,"result":[{"id":"a"}]}"#),
-                MockReply::json("403 Forbidden", r#"{"success":false,"errors":[{"code":10000,"message":"no d1 perm"}]}"#),
-                MockReply::json("200 OK", r#"{"success":true,"result":{"schedules":[{"cron":"0 0 * * 0"}]}}"#),
+                MockReply::json(
+                    "403 Forbidden",
+                    r#"{"success":false,"errors":[{"code":10000,"message":"no d1 perm"}]}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":{"schedules":[{"cron":"0 0 * * 0"}]}}"#,
+                ),
                 MockReply::json("200 OK", r#"{"success":true,"result":[{"id":"a"}]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 MockReply::json("200 OK", five_crons.to_string()),
