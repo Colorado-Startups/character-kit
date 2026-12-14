@@ -36,8 +36,8 @@ flowchart TB
 | `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` live (`run 49209139306`), synced with `wiki/` |
 | `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `68` crate Rust + `3-OS` CI green |
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`; `v0.1.0-alpha.1` + Linken canary merged |
-| `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
-| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | 🔄 Next | `Q5` npm OIDC provenance + auto-merge |
+| `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
+| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | 🔄 Active | PR `#31` merged (`packages/app/` + `packages/connect/`); next `v1.1.0` OIDC (`Q5`) & Guildalf canary |
 | `#7` | Phase 4: 5-step conformance & 7-app rollout (Wave 1 + Wave 2) | ⏳ Planned | `9/9` on skeleton & `<= 5` crons |
 | `#8` | Phase 5: 9 free Linux OSS shells, thin wrappers & `product.lock` | ⏳ Planned | `9/9` Linux apps + unified CI pin |
 

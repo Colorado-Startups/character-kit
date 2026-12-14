@@ -152,3 +152,37 @@ jobs:
             prerelease+=(--prerelease)
           fi
           gh release create "$TAG" --verify-tag --repo "$REPO" --title "character-kit $TAG" "${prerelease[@]}" --generate-notes
+
+  npm_publish:
+    needs: publish
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && vars.NPM_OIDC_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify package tag version matches package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+            const tagVer = process.env.TAG.replace(/^v/, "");
+            if (pkg.version !== tagVer) {
+              throw new Error(`package.json version ${pkg.version} does not match tag ${process.env.TAG}`);
+            }
+          '
+
+      - name: Publish @colorado-startups/character-kit via OIDC provenance
+        run: npm publish --provenance --access public

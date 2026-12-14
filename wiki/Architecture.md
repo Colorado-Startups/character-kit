@@ -23,9 +23,9 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 |---|---|---|
 | `crates/character-kit-core/` | Pure Rust OAuth, Cloudflare, GitHub, secrets, approval, and bundle logic tested against mocks | Phase 1 |
 | `crates/tauri-plugin-character-kit/` | Shared Tauri commands, generated `build.rs` permissions, and approval-window capability | Phase 1 |
-| `packages/app/` | Type-stripped Setup UI modules (`ipc`, `wizard`, `persist`, `approve`, `ai-clients`, `zip`, `png`, `quests`, `demo`, `disconnect`, `test-kit`) | Phase 2 |
+| `packages/app/` | Pure Web Standards Setup UI modules (`ipc`, `wizard`, `persist`, `approve`, `ai-clients`, `quests`, `disconnect`) | Phase 2 (Shipped) |
 | `packages/worker/` | Unified `/mcp` endpoint handler, SEP-2127 server cards, gates, security headers, and three auth modes | Phase 3 |
-| `packages/connect/` | Config-file writer with atomic mode `0600`, TOML support, backups, and symlink checks | Phase 2 |
+| `packages/connect/` | Atomic mode `0600` local config-file writer supporting JSONC comment preservation, TOML, YAML, backups, and symlink checks | Phase 2 (Shipped) |
 | `packages/pack/` | Generators for `server.json`, `.mcpb`, OpenAI Agent Plugins ZIP (`--openai-zip`), `annotations.title`, plugin manifests, and Microsoft 365 packages | Phase 3 |
 | `registry/` | `ai-clients.json` and pure ESM recipe helper: single dated non-PRC source of truth for 14 AI desktop and CLI connectors | Phase 3 |
 | `store/` | Store packaging templates, policy tests, and doc templates | Phase 1 |

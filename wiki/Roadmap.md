@@ -25,8 +25,8 @@ flowchart LR
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` live and synced with `wiki/` |
 | `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & `sample-app` green on 3 OSes) |
 | `#4` | **1c. Store CI & Canary** | `Linken App` + Spike `#3` | ✅ PRs `#23`, `#24`, `#25` merged, `v0.1.0-alpha.1` live, Linken canary merged |
-| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | ✅ `/mcp` + SEP-2127 server cards, `packages/pack/` (`--openai-zip`, M365, MCPB, `annotations.title`), `registry/ai-clients.json`, `conformance/` MCP suite `<= 10 ms` CPU |
-| `#6` | **2. Setup UI** | `Guildalf App` | 🔄 `packages/app/`, `packages/connect/`, npm OIDC + auto-merge (`Q5`), Guildalf canary |
+| `#5` | **3. Worker Base (Parallel)** | `Linken` + `Guildalf` + `website` seam | ✅ PRs `#27`-`#30` merged: `/mcp` + SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, `conformance/` MCP suite `<= 10 ms` CPU |
+| `#6` | **2. Setup UI** | `Guildalf App` | 🔄 PR `#31` merged (`packages/app/`, `packages/connect/`); next npm OIDC + auto-merge (`Q5`), `v1.1.0`, Guildalf canary |
 | `#7` | **4. 7-App Rollout** | Wave 1 then Wave 2 | `9/9` pass 5-step skeleton conformance and ACLs; crons drop to `<= 5` |
 | `#8` | **5. One Shell & Pins** | All 18 product repos + hubs | `9/9` free Linux OSS builds (`Q3`), thin store wrappers, unified `product.lock`, `1` CI pin |
 
