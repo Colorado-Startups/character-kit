@@ -54,6 +54,8 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
     'example.cn:8080',
     'https://api.example.cn:8443/mcp',
     'foo@minimaxi.com',
+    'x=01.ai',
+    'example.cn\\foo',
   ]) {
     assert.equal(isAllowedAiClient(blocked), false, `expected ${blocked} to be blocked`);
   }
@@ -132,9 +134,21 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
 
   // Custom client entries must satisfy full entry and deeplink safety rules.
   const baseCustom = AI_CLIENTS.find((c) => c.id === 'goose');
+  const httpsDeeplink = renderClientRecipe({
+    ...baseCustom,
+    deeplinkTemplate: 'https://insiders.vscode.dev/redirect/mcp/install?name={encodedName}&config={encodedUrl}',
+  }, cfg);
+  assert.ok(httpsDeeplink.deeplink?.startsWith('https://insiders.vscode.dev/redirect/mcp/install?name=Demo%20%22App%22&config='));
+  const upperHttpsDeeplink = renderClientRecipe({
+    ...baseCustom,
+    deeplinkTemplate: 'HTTPS://insiders.vscode.dev/redirect/mcp/install?id={slug}',
+  }, cfg);
+  assert.equal(upperHttpsDeeplink.deeplink, 'HTTPS://insiders.vscode.dev/redirect/mcp/install?id=demo');
+
   for (const badDeeplink of [
     'javascript:alert(1)',
     'http://insecure.example.com/{encodedUrl}',
+    'https://chat.deepseek.com/redirect?url={encodedUrl}',
     'goose://extension?url={url}&id={slug}',
     'goose://extension?name={name}&id={slug}',
     'goose://extension?id={slug} with space',

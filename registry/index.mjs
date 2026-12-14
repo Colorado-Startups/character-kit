@@ -146,11 +146,24 @@ function hasUnsafeCliOrControlChars(text) {
   return false;
 }
 
-function isSafeHttpsUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('https://')) {
+const UNSAFE_URI_CHARS = new Set(['`', '$', '\\', ';', '|', '<', '>', '{', '}', '"', "'", ' ']);
+
+function hasUnsafeUriOrControlChars(text) {
+  if (hasControlOrLoneSurrogate(text)) return true;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) <= 32 || UNSAFE_URI_CHARS.has(text[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSafeHttpsUrl(rawUrl, opts = {}) {
+  if (typeof rawUrl !== 'string' || rawUrl.slice(0, 8).toLowerCase() !== 'https://') {
     return false;
   }
-  if (hasUnsafeCliOrControlChars(rawUrl)) {
+  const unsafe = opts.allowQueryChars ? hasUnsafeUriOrControlChars(rawUrl) : hasUnsafeCliOrControlChars(rawUrl);
+  if (unsafe) {
     return false;
   }
   let parsed;
@@ -173,7 +186,7 @@ export function isAllowedAiClient(nameOrId) {
   if (words.length === 0) return false;
   if (words.some((w) => PRC_EXCLUDED_TOKENS.has(w))) return false;
   const lower = raw.toLowerCase();
-  const tokens = lower.split(/[\s/?#:@()[\],;'"<>]+/);
+  const tokens = lower.split(/[\s/?#:@()[\],;'"<>=\\]+/);
   return !tokens.some((token) => token && isBlockedPrcHost(token));
 }
 
@@ -275,7 +288,7 @@ function assertSafeDeeplinkTemplate(template, label) {
   }
   if (scheme === 'https') {
     const sampleUrl = template.replace(PLACEHOLDER_RE, 'demo');
-    if (!isSafeHttpsUrl(sampleUrl)) {
+    if (!isSafeHttpsUrl(sampleUrl, { allowQueryChars: true })) {
       throw new TypeError(`${label} https:// target must be a safe non-PRC host`);
     }
   }
@@ -299,7 +312,7 @@ function validateClientEntry(client) {
   if (!DATE_RE.test(String(client.checkedAt || ''))) {
     throw new TypeError(`Client ${client.id} checkedAt must use YYYY-MM-DD`);
   }
-  if (!isSafeHttpsUrl(client.docUrl)) {
+  if (!isSafeHttpsUrl(client.docUrl, { allowQueryChars: true })) {
     throw new TypeError(`Client ${client.id} docUrl must be a safe https:// URL`);
   }
   if (typeof client.configPath !== 'string' || !client.configPath.trim() || hasControlOrLoneSurrogate(client.configPath)) {
