@@ -1,0 +1,183 @@
+name: bump
+
+# Deterministic same-day lockstep pin-bump fallback (Spike #3) across downstream product repos.
+# Configured target slugs live strictly in encrypted repository secret KIT_BUMP_REPOS so public
+# workflow inputs and logs never expose private repo names, file paths, or PR URLs.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag in Colorado-Startups/character-kit (e.g. v1.0.0)
+        required: true
+        type: string
+      mode:
+        description: Target mode (self validates planner locally; configured reads secret KIT_BUMP_REPOS)
+        required: false
+        default: self
+        type: choice
+        options:
+          - self
+          - configured
+      dry_run:
+        description: Plan edits and lockfile updates without pushing branches or opening PRs
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TARGET_TAG: ${{ inputs.tag }}
+      BUMP_MODE: ${{ inputs.mode }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+      - name: Verify bump planner and resolve tag commit SHA
+        run: |
+          set -euo pipefail
+          node --test tools/bump-plan.test.mjs
+          if [[ ! "$TARGET_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid release tag format"
+            exit 1
+          fi
+          TARGET_SHA="$(git rev-parse --verify "refs/tags/${TARGET_TAG}^{commit}")"
+          echo "TARGET_SHA=$TARGET_SHA" >> "$GITHUB_ENV"
+      - name: Run grouped pin-bump plan across configured repositories
+        if: ${{ inputs.mode == 'configured' }}
+        env:
+          KIT_BUMP_REPOS: ${{ secrets.KIT_BUMP_REPOS }}
+          KIT_BUMP_TOKEN: ${{ secrets.KIT_BUMP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KIT_BUMP_REPOS:-}" ]; then
+            echo "::error::Missing KIT_BUMP_REPOS secret for configured mode"
+            exit 1
+          fi
+          if [ -z "${KIT_BUMP_TOKEN:-}" ]; then
+            echo "::error::Missing KIT_BUMP_TOKEN secret for cross-repo PR creation"
+            exit 1
+          fi
+
+          export GH_TOKEN="$KIT_BUMP_TOKEN"
+          gh auth setup-git >/dev/null 2>&1
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          branch="chore/bump-character-kit-${TARGET_TAG}"
+
+          processed=0
+          changed_repos=0
+          opened_prs=0
+          skipped_open=0
+          failed_repos=0
+
+          IFS=',' read -r -a raw_repos <<< "$KIT_BUMP_REPOS"
+          for raw in "${raw_repos[@]}"; do
+            repo="$(echo "$raw" | xargs)"
+            [ -n "$repo" ] || continue
+            echo "::add-mask::$repo"
+            if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+              echo "::error::Invalid repository entry in KIT_BUMP_REPOS"
+              exit 1
+            fi
+            processed=$((processed + 1))
+
+            target_dir="$work/repo"
+            rm -rf "$target_dir"
+            if ! gh repo clone "$repo" "$target_dir" -- --depth=1 >/dev/null 2>&1; then
+              failed_repos=$((failed_repos + 1))
+              continue
+            fi
+
+            # Resolve Cargo/npm lockfiles without write credentials or noisy stderr in public logs.
+            if ! out_json="$(env -u KIT_BUMP_TOKEN -u KIT_BUMP_REPOS -u GH_TOKEN -u GITHUB_TOKEN \
+              node tools/bump-plan.mjs --dir "$target_dir" --tag "$TARGET_TAG" --sha "$TARGET_SHA" --write --refresh-locks --quiet 2>/dev/null)"; then
+              failed_repos=$((failed_repos + 1))
+              continue
+            fi
+            changed_count="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.changedCount);' "$out_json")"
+            if [ "$changed_count" -eq 0 ]; then
+              continue
+            fi
+            changed_repos=$((changed_repos + 1))
+            if [ "$DRY_RUN" = "true" ]; then
+              continue
+            fi
+
+            open_prs="$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq 'length' 2>/dev/null || echo 0)"
+            if [ "$open_prs" -gt 0 ]; then
+              skipped_open=$((skipped_open + 1))
+              continue
+            fi
+
+            git -C "$target_dir" checkout -q -b "$branch"
+            git -C "$target_dir" config user.name "github-actions[bot]"
+            git -C "$target_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$target_dir" add -A
+            git -C "$target_dir" commit -s -q -m "chore(deps): bump character-kit to ${TARGET_TAG}"
+
+            push_branch="$branch"
+            need_push=1
+            if git -C "$target_dir" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+              if git -C "$target_dir" fetch --depth=1 origin "$branch" >/dev/null 2>&1 \
+                && git -C "$target_dir" diff --quiet HEAD FETCH_HEAD; then
+                need_push=0
+              else
+                push_branch=""
+                for attempt in 2 3 4 5 6 7 8 9; do
+                  cand="chore/bump-character-kit-retries/r${attempt}/${TARGET_TAG}"
+                  cand_open="$(gh pr list --repo "$repo" --head "$cand" --state open --json number --jq 'length' 2>/dev/null || echo 0)"
+                  if [ "$cand_open" -gt 0 ]; then
+                    push_branch="SKIP_OPEN"
+                    break
+                  fi
+                  if ! git -C "$target_dir" ls-remote --exit-code --heads origin "$cand" >/dev/null 2>&1; then
+                    push_branch="$cand"
+                    git -C "$target_dir" branch -m "$push_branch"
+                    break
+                  fi
+                done
+                if [ "$push_branch" = "SKIP_OPEN" ]; then
+                  skipped_open=$((skipped_open + 1))
+                  continue
+                fi
+                if [ -z "$push_branch" ]; then
+                  failed_repos=$((failed_repos + 1))
+                  continue
+                fi
+              fi
+            fi
+
+            if [ "$need_push" -eq 1 ]; then
+              if ! git -C "$target_dir" push -q origin "HEAD:refs/heads/${push_branch}" >/dev/null 2>&1; then
+                failed_repos=$((failed_repos + 1))
+                continue
+              fi
+            fi
+            if ! gh pr create --repo "$repo" --head "$push_branch" \
+              --title "chore(deps): bump character-kit to ${TARGET_TAG}" \
+              --body "Automated lockstep bump of \`Colorado-Startups/character-kit\` references to \`${TARGET_TAG}\` (\`${TARGET_SHA}\`)." >/dev/null 2>&1; then
+              failed_repos=$((failed_repos + 1))
+              continue
+            fi
+            opened_prs=$((opened_prs + 1))
+          done
+
+          echo "Bump summary: tag=$TARGET_TAG dry_run=$DRY_RUN processed=$processed changed=$changed_repos opened=$opened_prs skipped_open=$skipped_open failed=$failed_repos"
+          if [ "$failed_repos" -gt 0 ]; then
+            exit 1
+          fi
