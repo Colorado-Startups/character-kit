@@ -1,0 +1,29 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Main window permissions for character-kit commands (excludes approval-window commands)"
+permissions = [
+  "allow-secret-has",
+  "allow-secret-set",
+  "allow-secret-delete",
+  "allow-secret-clear-all",
+  "allow-secret-get",
+  "allow-cf-connect",
+  "allow-cf-disconnect",
+  "allow-cf-accounts",
+  "allow-cf-deploy",
+  "allow-cf-set-secrets",
+  "allow-cf-remove",
+  "allow-gh-device-start",
+  "allow-gh-device-poll",
+  "allow-gh-disconnect",
+  "allow-gh-orgs",
+  "allow-gh-create-repo",
+  "allow-oauth-loopback-start",
+  "allow-oauth-loopback-wait",
+  "allow-http-request",
+  "allow-fetch-public-https",
+  "allow-save-download",
+  "allow-state-load",
+  "allow-state-save",
+]

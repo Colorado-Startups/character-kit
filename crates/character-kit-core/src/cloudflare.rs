@@ -791,6 +791,17 @@ impl<'a> Api<'a> {
         Ok(all.into_iter().find(|d| d.name == clean_name))
     }
 
+    /// Looks up a D1 database by name without creating one.
+    pub async fn find_d1(
+        &self,
+        account_id: &str,
+        db_name: &str,
+    ) -> Result<Option<D1Database>, DeployError> {
+        let acct = validate_account_id(account_id)?;
+        let clean_name = validate_d1_name(db_name)?;
+        self.find_d1_by_name(acct, &clean_name).await
+    }
+
     /// Returns the D1 database named `db_name`, creating it if missing.
     pub async fn ensure_d1_database(
         &self,

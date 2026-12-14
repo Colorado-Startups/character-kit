@@ -9,11 +9,16 @@ use std::{
     time::Duration,
 };
 
-use serde::Serialize;
+use reqwest::{
+    Method,
+    header::{HeaderMap, HeaderName, HeaderValue},
+};
+use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
 /// Maximum response body bytes buffered by [`fetch_verified_https`] (256 KiB).
 pub const DEFAULT_MAX_BYTES: usize = 256 * 1024;
+const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Why a URL check or verified HTTPS fetch was refused or failed.
@@ -46,6 +51,58 @@ pub struct AuditFetchResult {
     pub has_csp_headers: bool,
     pub body_bytes: usize,
     pub body_prefix: String,
+}
+
+/// Fixed build-time host allowlist enforced by [`http_request_allowed`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostAllowlist {
+    hosts: Vec<String>,
+}
+
+impl HostAllowlist {
+    /// Normalizes allowed HTTPS hostnames (lowercase, stripped trailing dots).
+    pub fn new<I, S>(hosts: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let normalized = hosts
+            .into_iter()
+            .filter_map(|raw| {
+                let clean = raw.as_ref().trim().trim_end_matches('.').to_ascii_lowercase();
+                (!clean.is_empty()).then_some(clean)
+            })
+            .collect();
+        Self { hosts: normalized }
+    }
+
+    /// Returns `true` when `url`'s normalized host matches an allowlisted hostname.
+    pub fn is_allowed(&self, url: &Url) -> bool {
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        let clean = host.trim_end_matches('.').to_ascii_lowercase();
+        self.hosts.iter().any(|allowed| allowed == &clean)
+    }
+}
+
+/// Sanitized HTTPS request forwarded from the web layer through [`http_request_allowed`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpBridgeRequest {
+    pub method: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+/// Response returned by [`http_request_allowed`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpBridgeResponse {
+    pub status: u16,
+    pub body: String,
 }
 
 fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
@@ -136,7 +193,9 @@ pub fn validate_public_https_url(raw: &str) -> Result<Url, NetError> {
 
 async fn build_pinned_client(parsed: &Url) -> Result<reqwest::Client, NetError> {
     let port = parsed.port_or_known_default().unwrap_or(443);
+    // Never honor HTTP(S)_PROXY env vars: an HTTPS proxy bypasses resolve_to_addrs IP pinning.
     let mut builder = reqwest::Client::builder()
+        .no_proxy()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
     match parsed.host() {
@@ -198,6 +257,109 @@ pub async fn fetch_verified_https(
     let checked = validate_public_https_url(parsed.as_str())?;
     let client = build_pinned_client(&checked).await?;
     fetch_with_client(&client, checked, user_agent, max_bytes).await
+}
+
+fn validate_bridge_method(raw: &str) -> Result<Method, NetError> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "GET" => Ok(Method::GET),
+        "POST" => Ok(Method::POST),
+        "PUT" => Ok(Method::PUT),
+        "PATCH" => Ok(Method::PATCH),
+        "DELETE" => Ok(Method::DELETE),
+        "HEAD" => Ok(Method::HEAD),
+        _ => Err(NetError::BadUrl(String::from("Unsupported HTTP method"))),
+    }
+}
+
+fn validate_bridge_headers(raw_headers: &[(String, String)]) -> Result<HeaderMap, NetError> {
+    let mut map = HeaderMap::new();
+    for (name, value) in raw_headers {
+        let clean_name = name.trim();
+        if clean_name.is_empty()
+            || clean_name.chars().any(char::is_control)
+            || value.chars().any(char::is_control)
+        {
+            return Err(NetError::BadUrl(String::from("Invalid HTTP header name or value")));
+        }
+        if matches!(
+            clean_name.to_ascii_lowercase().as_str(),
+            "host" | "content-length" | "transfer-encoding" | "connection" | "user-agent"
+        ) {
+            return Err(NetError::BlockedTarget(format!(
+                "Protected header cannot be overridden: {clean_name}"
+            )));
+        }
+        let header_name = HeaderName::from_bytes(clean_name.as_bytes())
+            .map_err(|_| NetError::BadUrl(String::from("Malformed HTTP header name")))?;
+        let header_val = HeaderValue::from_str(value)
+            .map_err(|_| NetError::BadUrl(String::from("Malformed HTTP header value")))?;
+        map.append(header_name, header_val);
+    }
+    Ok(map)
+}
+
+async fn send_bridge_with_client(
+    client: &reqwest::Client,
+    method: Method,
+    parsed: Url,
+    headers: HeaderMap,
+    body: Option<&str>,
+    user_agent: &str,
+    max_bytes: usize,
+) -> Result<HttpBridgeResponse, NetError> {
+    if let Some(payload) = body
+        && payload.len() > MAX_REQUEST_BODY_BYTES
+    {
+        return Err(NetError::BadUrl(String::from("HTTP request body exceeds size limit")));
+    }
+    let cap = if max_bytes == 0 { DEFAULT_MAX_BYTES } else { max_bytes.min(DEFAULT_MAX_BYTES) };
+    let mut builder =
+        client.request(method, parsed).headers(headers).header("user-agent", user_agent);
+    if let Some(payload) = body {
+        builder = builder.body(payload.to_owned());
+    }
+    let mut resp =
+        builder.send().await.map_err(|e| NetError::Network(e.without_url().to_string()))?;
+    let status = resp.status().as_u16();
+    let mut buf = Vec::new();
+    while let Some(chunk) =
+        resp.chunk().await.map_err(|e| NetError::Network(e.without_url().to_string()))?
+    {
+        let take = cap.saturating_sub(buf.len()).min(chunk.len());
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= cap {
+            break;
+        }
+    }
+    Ok(HttpBridgeResponse { status, body: String::from_utf8_lossy(&buf).into_owned() })
+}
+
+/// Forwards a public HTTPS request only when its host matches the build-time [`HostAllowlist`].
+pub async fn http_request_allowed(
+    allowlist: &HostAllowlist,
+    req: &HttpBridgeRequest,
+    user_agent: &str,
+    max_bytes: usize,
+) -> Result<HttpBridgeResponse, NetError> {
+    let method = validate_bridge_method(&req.method)?;
+    let checked = validate_public_https_url(&req.url)?;
+    if !allowlist.is_allowed(&checked) {
+        return Err(NetError::BlockedTarget(String::from(
+            "Host is not in the build-time allowlist",
+        )));
+    }
+    let headers = validate_bridge_headers(&req.headers)?;
+    let client = build_pinned_client(&checked).await?;
+    send_bridge_with_client(
+        &client,
+        method,
+        checked,
+        headers,
+        req.body.as_deref(),
+        user_agent,
+        max_bytes,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -301,6 +463,103 @@ mod tests {
             let local_blocked = Url::parse(&format!("https://127.0.0.1:{port}/blocked")).unwrap();
             let err = fetch_verified_https(local_blocked, "test-agent/1.0", 128).await.unwrap_err();
             assert!(matches!(err, NetError::BlockedTarget(_)));
+        });
+    }
+
+    #[test]
+    fn host_allowlist_and_bridge_guards_enforce_hosts_methods_and_headers() {
+        run(async {
+            let allowlist = HostAllowlist::new(["Api.Example.ORG."]);
+            assert!(allowlist.is_allowed(&Url::parse("https://api.example.org/v1").unwrap()));
+            assert!(!allowlist.is_allowed(&Url::parse("https://other.example.org/v1").unwrap()));
+
+            let disallowed = HttpBridgeRequest {
+                method: String::from("GET"),
+                url: String::from("https://other.example.org/v1"),
+                headers: vec![],
+                body: None,
+            };
+            assert!(matches!(
+                http_request_allowed(&allowlist, &disallowed, "ua/1", 1024).await,
+                Err(NetError::BlockedTarget(_))
+            ));
+
+            let bad_method = HttpBridgeRequest {
+                method: String::from("TRACE"),
+                url: String::from("https://api.example.org/v1"),
+                headers: vec![],
+                body: None,
+            };
+            assert!(matches!(
+                http_request_allowed(&allowlist, &bad_method, "ua/1", 1024).await,
+                Err(NetError::BadUrl(_))
+            ));
+
+            let bad_host_hdr = HttpBridgeRequest {
+                method: String::from("POST"),
+                url: String::from("https://api.example.org/v1"),
+                headers: vec![(String::from("Host"), String::from("evil.org"))],
+                body: Some(String::from("{}")),
+            };
+            assert!(matches!(
+                http_request_allowed(&allowlist, &bad_host_hdr, "ua/1", 1024).await,
+                Err(NetError::BlockedTarget(_))
+            ));
+
+            let crlf_hdr = HttpBridgeRequest {
+                method: String::from("GET"),
+                url: String::from("https://api.example.org/v1"),
+                headers: vec![(String::from("X-Test"), String::from("a\r\nb"))],
+                body: None,
+            };
+            assert!(matches!(
+                http_request_allowed(&allowlist, &crlf_hdr, "ua/1", 1024).await,
+                Err(NetError::BadUrl(_))
+            ));
+
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp =
+                    "HTTP/1.1 201 Created\r\nContent-Length: 7\r\nConnection: close\r\n\r\ncreated";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+            let local_client = reqwest::Client::new();
+            let headers = validate_bridge_headers(&[(
+                String::from("content-type"),
+                String::from("application/json"),
+            )])
+            .unwrap();
+            let ok = send_bridge_with_client(
+                &local_client,
+                Method::POST,
+                Url::parse(&format!("http://127.0.0.1:{port}/items")).unwrap(),
+                headers,
+                Some(r#"{"ok":true}"#),
+                "ua/1",
+                1024,
+            )
+            .await
+            .unwrap();
+            assert_eq!(ok.status, 201);
+            assert_eq!(ok.body, "created");
+        });
+    }
+
+    #[test]
+    fn pinned_client_builds_with_no_proxy_and_rejects_private_host() {
+        run(async {
+            let public = validate_public_https_url("https://example.com/").unwrap();
+            assert!(public.host_str() == Some("example.com"));
+            assert!(matches!(
+                validate_public_https_url("https://127.0.0.1/"),
+                Err(NetError::BlockedTarget(_))
+            ));
+            let ip_url = Url::parse("https://93.184.216.34/").unwrap();
+            assert!(build_pinned_client(&ip_url).await.is_ok());
         });
     }
 }
