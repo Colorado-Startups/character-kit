@@ -196,8 +196,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          dist_tag="latest"
           if [[ "$TAG" == *-* ]]; then
-            dist_tag="next"
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
           fi
-          npm publish --provenance --access public --tag "$dist_tag"

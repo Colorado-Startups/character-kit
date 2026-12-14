@@ -49,7 +49,7 @@ flowchart LR
 | **Q2. AI Desktop Tiers** | Assume buyers use top-tier AI Desktop plans (Max, Ultra, Team); ship 1 dedicated `/mcp` Worker per app | No shared family proxy needed in Phase 3 |
 | **Q3. Linux OSS Shells** | Open-source the 3 remaining private desktop shells (`Linken`, `Assistwen`, `Legallas`) in Phase 5 | `9/9` free Linux apps build on public runners. Store repos become thin wrappers |
 | **Q4. CF OAuth PKCE** | Keep 1 public Cloudflare OAuth PKCE client per app (`5` wired today; `4` toggled Public when reached) | Clean per-app buyer consent and revocation |
-| **Q5. Package Rollout** | Publish `@colorado-startups/character-kit` via npm OIDC provenance in Phase 2 (after owner creates initial npmjs.com package record and binds `release.yml` as Trusted Publisher before enabling `NPM_OIDC_ENABLED`) and enable GitHub auto-merge on green CI | Fast 18-repo automated kit updates |
+| **Q5. Package Rollout** | Publish `@colorado-startups/character-kit` via npm OIDC provenance in Phase 2 and enable GitHub auto-merge on green CI. Owner creates the initial npmjs.com package record and Trusted Publisher binding before enabling `NPM_OIDC_ENABLED`. | Fast 18-repo automated kit updates |
 
 ## Phase 0 Empirical Spikes
 
