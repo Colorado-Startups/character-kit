@@ -260,15 +260,37 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     );
     assert.equal(validateStoreApp(dir).ok, true);
 
-    // 10. XML comments (including commented placeholders/overlapping sequences) and namespace prefixes work cleanly.
+    // 10. XML comments, CDATA literals, processing instructions, and namespace prefixes work cleanly.
     writeFileSync(cargoPath, origCargo);
     writeFileSync(
       xmlPath,
       origXml
-        .replace('<Applications>', '<!<!-- <Application Executable="old.exe" /> --><Applications>')
+        .replace('<Applications>', '<!-- <Application Executable="old.exe" /> --><Applications>')
         .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
     );
     assert.equal(validateStoreApp(dir).ok, true);
+
+    // Well-formed CDATA containing literal <!--, unmatched quote, and > does not truncate or spoof Application.
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace(
+          '<Applications>',
+          '<CustomNote><![CDATA[<!-- \'unclosed > <Application Executable="fake.exe" />]]></CustomNote><Applications>'
+        )
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<!-- unterminated comment <Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const unterminatedRes = validateStoreApp(dir);
+    assert.equal(unterminatedRes.ok, false);
+    assert.ok(unterminatedRes.errors.some((e) => e.includes('unterminated XML comment')));
 
     writeFileSync(
       xmlPath,

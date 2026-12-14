@@ -306,7 +306,7 @@ export function validateStoreApp(appDir, opts = {}) {
       errors.push('Missing windows/AppxManifest.xml');
     } else {
       const rawXml = readFileSync(manifestPath, 'utf8');
-      const xml = stripXmlComments(rawXml);
+      const { cleanXml: xml, elements: xmlElements } = parseXmlStructure(rawXml, errors);
       for (const ph of STORE_REQUIRED_PLACEHOLDERS) {
         if (!xml.includes(ph)) {
           errors.push(`AppxManifest.xml missing placeholder ${ph}`);
@@ -332,7 +332,7 @@ export function validateStoreApp(appDir, opts = {}) {
       if (existsSync(cargoPath)) {
         const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
         const FOUNDATION_NS = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
-        const appElements = extractXmlElements(xml).filter(
+        const appElements = xmlElements.filter(
           (el) =>
             el.localName === 'Application' &&
             ((el.prefix === '' && (!el.ns[''] || el.ns[''] === FOUNDATION_NS)) ||
@@ -397,35 +397,51 @@ function normalizeCargoPath(p) {
     .join('/');
 }
 
-function stripXmlComments(rawXml) {
-  let out = '';
-  let i = 0;
-  while (i < rawXml.length) {
-    const start = rawXml.indexOf('<!--', i);
-    if (start === -1) {
-      out += rawXml.slice(i);
-      break;
-    }
-    out += rawXml.slice(i, start);
-    const end = rawXml.indexOf('-->', start + 4);
-    if (end === -1) break;
-    i = end + 3;
-  }
-  return out;
-}
-
-function extractXmlElements(cleanXml) {
+function parseXmlStructure(rawXml, errors) {
+  const cleanParts = [];
   const elements = [];
   const nsStack = [Object.create(null)];
   let i = 0;
-  const n = cleanXml.length;
+  const n = rawXml.length;
   while (i < n) {
-    const lt = cleanXml.indexOf('<', i);
-    if (lt === -1) break;
+    const lt = rawXml.indexOf('<', i);
+    if (lt === -1) {
+      cleanParts.push(rawXml.slice(i));
+      break;
+    }
+    if (lt > i) cleanParts.push(rawXml.slice(i, lt));
+    if (rawXml.startsWith('<!--', lt)) {
+      const end = rawXml.indexOf('-->', lt + 4);
+      if (end === -1) {
+        errors.push('AppxManifest.xml has unterminated XML comment');
+        break;
+      }
+      i = end + 3;
+      continue;
+    }
+    if (rawXml.startsWith('<![CDATA[', lt)) {
+      const end = rawXml.indexOf(']]>', lt + 9);
+      if (end === -1) {
+        errors.push('AppxManifest.xml has unterminated CDATA section');
+        break;
+      }
+      i = end + 3;
+      continue;
+    }
+    if (rawXml.startsWith('<?', lt)) {
+      const end = rawXml.indexOf('?>', lt + 2);
+      if (end === -1) {
+        errors.push('AppxManifest.xml has unterminated processing instruction');
+        break;
+      }
+      cleanParts.push(rawXml.slice(lt, end + 2));
+      i = end + 2;
+      continue;
+    }
     let j = lt + 1;
     let quote = '';
     while (j < n) {
-      const ch = cleanXml[j];
+      const ch = rawXml[j];
       if (quote) {
         if (ch === quote) quote = '';
       } else if (ch === '"' || ch === "'") {
@@ -435,10 +451,15 @@ function extractXmlElements(cleanXml) {
       }
       j += 1;
     }
-    if (j >= n) break;
-    const rawTag = cleanXml.slice(lt + 1, j).trim();
+    if (j >= n) {
+      errors.push('AppxManifest.xml has unterminated XML tag');
+      break;
+    }
+    const rawFragment = rawXml.slice(lt, j + 1);
+    cleanParts.push(rawFragment);
+    const rawTag = rawXml.slice(lt + 1, j).trim();
     i = j + 1;
-    if (!rawTag || rawTag.startsWith('?') || rawTag.startsWith('!')) continue;
+    if (!rawTag || rawTag.startsWith('!')) continue;
     if (rawTag.startsWith('/')) {
       if (nsStack.length > 1) nsStack.pop();
       continue;
@@ -469,7 +490,7 @@ function extractXmlElements(cleanXml) {
     elements.push({ prefix, localName, attrs, ns });
     if (!selfClosing) nsStack.push(ns);
   }
-  return elements;
+  return { cleanXml: cleanParts.join(''), elements };
 }
 
 function unquoteTomlKeyPart(raw) {
