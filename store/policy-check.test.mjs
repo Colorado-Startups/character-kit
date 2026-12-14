@@ -25,6 +25,9 @@ function buildFixtureStoreApp(dir) {
 
   copyFileSync(join(TEMPLATES_DIR, 'Entitlements.plist'), join(srcTauri, 'Entitlements.plist'));
   copyFileSync(join(TEMPLATES_DIR, 'Info.plist'), join(srcTauri, 'Info.plist'));
+  for (const logo of ['Square44x44Logo.png', 'Square150x150Logo.png', 'StoreLogo.png']) {
+    copyFileSync(join(srcTauri, 'icons', '32x32.png'), join(srcTauri, 'icons', logo));
+  }
   mkdirSync(join(srcTauri, 'windows'), { recursive: true });
   const rawXml = readFileSync(join(TEMPLATES_DIR, 'AppxManifest.xml'), 'utf8')
     .replaceAll('{{DISPLAY_NAME}}', 'Sample Character')
@@ -78,9 +81,34 @@ test('validateStoreApp accepts sample-app in non-store mode and blocks version, 
     const bad = validateStoreApp(dir);
     assert.equal(bad.ok, false);
     assert.ok(bad.errors.some((e) => e.includes('MSIX requirement')));
-    assert.ok(bad.errors.some((e) => e.includes('must match Cargo package')));
+    assert.ok(bad.errors.some((e) => e.includes('must match Cargo target')));
     assert.ok(bad.errors.some((e) => e.includes('app-sandbox')));
     assert.ok(bad.errors.some((e) => e.includes('forbidden permission "allow-secret-get"')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoreApp rejects unexpanded template placeholders and missing MSIX logos, and supports [[bin]] renames', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-bin-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+
+    // Renamed [[bin]] target matching AppxManifest Executable passes cleanly.
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    writeFileSync(cargoPath, `${readFileSync(cargoPath, 'utf8')}\n[[bin]]\nname = "custom-bin"\n`);
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('sample-character.exe', 'custom-bin.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // Unsubstituted build-time placeholder and missing StoreLogo fail cleanly.
+    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('Sample Character', '{{DISPLAY_NAME}}'));
+    rmSync(join(srcTauri, 'icons', 'StoreLogo.png'));
+    const failRes = validateStoreApp(dir);
+    assert.equal(failRes.ok, false);
+    assert.ok(failRes.errors.some((e) => e.includes('unsubstituted')));
+    assert.ok(failRes.errors.some((e) => e.includes('icons/StoreLogo.png')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

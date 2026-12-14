@@ -203,6 +203,15 @@ export function validateStoreApp(appDir, opts = {}) {
   }
 
   if (requireMsix) {
+    for (const logo of ['Square44x44Logo.png', 'Square150x150Logo.png', 'StoreLogo.png']) {
+      const logoPath = join(srcTauri, 'icons', logo);
+      if (!existsSync(logoPath) || statSync(logoPath).size === 0) {
+        errors.push(`Missing or empty MSIX asset icons/${logo}`);
+      } else {
+        checkPngHeader(readFileSync(logoPath), `icons/${logo}`, errors);
+      }
+    }
+
     const manifestPath = join(srcTauri, 'windows', 'AppxManifest.xml');
     const cargoPath = join(srcTauri, 'Cargo.toml');
     if (!existsSync(manifestPath)) {
@@ -227,22 +236,16 @@ export function validateStoreApp(appDir, opts = {}) {
         .replaceAll('{{IDENTITY_NAME}}', 'Placeholder.App')
         .replaceAll('{{VERSION}}', '1.0.0.0')
         .replaceAll('{{PUBLISHER}}', 'CN=Placeholder')
-        .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder')
-        .replaceAll('{{DISPLAY_NAME}}', 'Sample App')
-        .replaceAll('{{DESCRIPTION}}', 'Sample App Description')
-        .replaceAll('{{APP_ID}}', 'SampleApp')
-        .replaceAll('{{EXECUTABLE}}', 'sample-app.exe');
+        .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder');
       if (/\{\{[A-Z_]+\}\}/.test(substituted)) {
         errors.push('AppxManifest.xml retains unsubstituted {{...}} placeholder');
       }
       if (existsSync(cargoPath)) {
-        const cargo = readFileSync(cargoPath, 'utf8');
-        const pkgMatch = /^name\s*=\s*"([^"]+)"/m.exec(cargo);
+        const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'));
         const exeMatch = /Executable="([^"]+)"/.exec(xml);
-        if (pkgMatch && exeMatch && !exeMatch[1].includes('{{')) {
-          const expectedExe = `${pkgMatch[1]}.exe`;
-          if (exeMatch[1] !== expectedExe) {
-            errors.push(`AppxManifest.xml Executable "${exeMatch[1]}" must match Cargo package "${expectedExe}"`);
+        if (validExes.length > 0 && exeMatch && !exeMatch[1].includes('{{')) {
+          if (!validExes.includes(exeMatch[1])) {
+            errors.push(`AppxManifest.xml Executable "${exeMatch[1]}" must match Cargo target (${validExes.join(', ')})`);
           }
         }
       }
@@ -250,6 +253,35 @@ export function validateStoreApp(appDir, opts = {}) {
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+function cargoExecutableNames(cargoToml) {
+  let section = '';
+  let pkgName = '';
+  let defaultRun = '';
+  const binNames = [];
+  for (const rawLine of cargoToml.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const secMatch = /^(\[\[?[^\]]+\]\]?)$/.exec(line);
+    if (secMatch) {
+      section = secMatch[1];
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_-]+)\s*=\s*"([^"]+)"/.exec(line);
+    if (!kv) continue;
+    if (section === '[package]') {
+      if (kv[1] === 'name') pkgName = kv[2];
+      if (kv[1] === 'default-run') defaultRun = kv[2];
+    } else if (section === '[[bin]]' && kv[1] === 'name') {
+      binNames.push(kv[2]);
+    }
+  }
+  const names = new Set();
+  if (defaultRun) names.add(`${defaultRun}.exe`);
+  for (const b of binNames) names.add(`${b}.exe`);
+  if (pkgName && binNames.length === 0 && !defaultRun) names.add(`${pkgName}.exe`);
+  return [...names];
 }
 
 function main() {
