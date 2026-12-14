@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "approve",
+  "description": "Approval window capabilities restricted strictly to digest verification and prompt response.",
+  "windows": [
+    "approve-*"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "character-kit:approve"
+  ]
+}

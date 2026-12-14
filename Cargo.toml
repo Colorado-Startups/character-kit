@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/character-kit-core", "crates/tauri-plugin-character-kit"]
+exclude = ["sample-app/src-tauri"]
 
 [workspace.package]
 edition = "2024"
