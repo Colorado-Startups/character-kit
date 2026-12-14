@@ -69,14 +69,17 @@ export interface McpWorkerHandlerConfig {
     name: string;
     version: string;
   };
-  tools: Array<McpToolDefinition<Record<string, unknown>, McpToolContext>>;
-  resources?: unknown[];
-  prompts?: unknown[];
+  tools: Array<McpToolDefinition<any, McpToolContext>>;
+  resources?: Array<Record<string, unknown>>;
+  readResource?: (uri: string, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+  prompts?: Array<Record<string, unknown>>;
+  getPrompt?: (name: string, args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
   instructions?: string;
   mcpPath?: string;
   maxBodyBytes?: number;
   csp?: string;
   publicDiscovery?: boolean;
+  trustForwardedHeaders?: boolean;
   auth?: AuthGateConfig;
   csrf?: {
     csrfHeader?: string;
@@ -92,6 +95,7 @@ export interface McpWorkerHandlerConfig {
   fallback?: (request: Request, ctx: Record<string, unknown>) => Promise<Response | null> | Response | null;
 }
 
+export const AUTH_MODES: ReadonlySet<AuthMode>;
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[];
 export const DEFAULT_CSP: string;
 export const DEFAULT_MAX_BODY_BYTES: number;

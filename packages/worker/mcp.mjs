@@ -17,9 +17,84 @@ const JSONRPC_INVALID_REQUEST = -32600;
 const JSONRPC_METHOD_NOT_FOUND = -32601;
 const JSONRPC_INVALID_PARAMS = -32602;
 const JSONRPC_INTERNAL_ERROR = -32603;
+const MAX_BATCH_SIZE = 50;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function matchesSchemaType(value, expected) {
+  switch (expected) {
+    case 'null': return value === null;
+    case 'boolean': return typeof value === 'boolean';
+    case 'string': return typeof value === 'string';
+    case 'number': return typeof value === 'number' && Number.isFinite(value);
+    case 'integer': return typeof value === 'number' && Number.isInteger(value);
+    case 'array': return Array.isArray(value);
+    case 'object': return isPlainObject(value);
+    default: return true;
+  }
+}
+
+function validateAgainstSchema(schema, value, path = 'arguments') {
+  if (!isPlainObject(schema)) return null;
+  if (schema.type !== undefined) {
+    const allowedTypes = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (!allowedTypes.some((t) => matchesSchemaType(value, t))) {
+      return `${path} must be ${allowedTypes.join(' or ')}`;
+    }
+  }
+  if (Array.isArray(schema.enum) && !schema.enum.some((v) => Object.is(v, value))) {
+    return `${path} must match one of the allowed enum values`;
+  }
+  if (typeof value === 'string') {
+    if (typeof schema.minLength === 'number' && value.length < schema.minLength) {
+      return `${path} length must be >= ${schema.minLength}`;
+    }
+    if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) {
+      return `${path} length must be <= ${schema.maxLength}`;
+    }
+  }
+  if (typeof value === 'number') {
+    if (typeof schema.minimum === 'number' && value < schema.minimum) {
+      return `${path} must be >= ${schema.minimum}`;
+    }
+    if (typeof schema.maximum === 'number' && value > schema.maximum) {
+      return `${path} must be <= ${schema.maximum}`;
+    }
+  }
+  if (Array.isArray(value) && isPlainObject(schema.items)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const err = validateAgainstSchema(schema.items, value[i], `${path}[${i}]`);
+      if (err) return err;
+    }
+  }
+  if (isPlainObject(value)) {
+    if (Array.isArray(schema.required)) {
+      for (const reqKey of schema.required) {
+        if (!Object.hasOwn(value, reqKey) || value[reqKey] === undefined) {
+          return `${path}.${reqKey} is required`;
+        }
+      }
+    }
+    const props = isPlainObject(schema.properties) ? schema.properties : null;
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) {
+        if (!props || !Object.hasOwn(props, key)) {
+          return `${path}.${key} is not allowed`;
+        }
+      }
+    }
+    if (props) {
+      for (const [key, propSchema] of Object.entries(props)) {
+        if (Object.hasOwn(value, key) && value[key] !== undefined) {
+          const err = validateAgainstSchema(propSchema, value[key], `${path}.${key}`);
+          if (err) return err;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 function validateTools(tools) {
@@ -61,7 +136,7 @@ function validateTools(tools) {
 
 function normalizeCorsOrigin(request, allowlist) {
   const reqOrigin = request.headers.get('origin');
-  if (!reqOrigin) return null;
+  if (!reqOrigin || reqOrigin === '*' || reqOrigin === 'null') return null;
   if (typeof allowlist === 'function') {
     return allowlist(reqOrigin, request) ? reqOrigin : null;
   }
@@ -96,6 +171,9 @@ export function createMcpWorkerHandler(config) {
     ? (config.mcpPath.startsWith('/') ? config.mcpPath : `/${config.mcpPath}`)
     : '/mcp';
   const maxBodyBytes = config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  if (!Number.isInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+    throw new RangeError('config.maxBodyBytes must be a positive integer');
+  }
   const securityOpts = {
     ...(typeof config.csp === 'string' ? { csp: config.csp } : {}),
   };
@@ -103,6 +181,16 @@ export function createMcpWorkerHandler(config) {
   const { map: toolMap, listed: toolList } = validateTools(config.tools || []);
   const resources = Array.isArray(config.resources) ? config.resources : [];
   const prompts = Array.isArray(config.prompts) ? config.prompts : [];
+  const hasResourceRead = typeof config.readResource === 'function'
+    || resources.some((r) => isPlainObject(r) && (r.text !== undefined || r.blob !== undefined));
+  const hasPromptGet = typeof config.getPrompt === 'function'
+    || prompts.some((p) => isPlainObject(p) && Array.isArray(p.messages));
+  const resourceMap = new Map(
+    resources.filter((r) => isPlainObject(r) && typeof r.uri === 'string').map((r) => [r.uri, r]),
+  );
+  const promptMap = new Map(
+    prompts.filter((p) => isPlainObject(p) && typeof p.name === 'string').map((p) => [p.name, p]),
+  );
   const authGate = createAuthGate(config.auth || { mode: 'none' });
   const limiter = config.rateLimit === false
     ? null
@@ -110,11 +198,14 @@ export function createMcpWorkerHandler(config) {
 
   function rateLimitKey(request) {
     if (typeof config.rateLimitKey === 'function') return config.rateLimitKey(request);
-    return (
-      request.headers.get('cf-connecting-ip')
-      || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      || 'anonymous'
-    );
+    // Trust edge-set cf-connecting-ip; ignore client-controlled x-forwarded-for unless opted in.
+    const cfIp = request.headers.get('cf-connecting-ip')?.trim();
+    if (cfIp) return cfIp;
+    if (config.trustForwardedHeaders === true) {
+      const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    return 'direct';
   }
 
   return async function handleMcpRequest(request, runtimeCtx = {}) {
@@ -123,6 +214,14 @@ export function createMcpWorkerHandler(config) {
     const method = String(request.method || 'GET').toUpperCase();
     const corsOrigin = normalizeCorsOrigin(request, config.corsOrigins);
     const respSecurity = { ...securityOpts, ...(corsOrigin ? { corsOrigin } : {}) };
+
+    try {
+      return await routeRequest();
+    } catch {
+      return jsonResponse({ error: 'internal_error' }, 500, {}, respSecurity);
+    }
+
+    async function routeRequest() {
 
     if (url.pathname === '/.well-known/oauth-protected-resource'
       || url.pathname === `/.well-known/oauth-protected-resource${mcpPath}`) {
@@ -218,6 +317,15 @@ export function createMcpWorkerHandler(config) {
     }
 
     if (method === 'GET' || method === 'HEAD') {
+      const accept = String(request.headers.get('accept') || '').toLowerCase();
+      if (method === 'GET' && accept.includes('text/event-stream') && !accept.includes('application/json')) {
+        return jsonResponse(
+          { error: 'method_not_allowed', detail: 'Server does not offer GET SSE streams' },
+          405,
+          { allow: 'POST, DELETE, OPTIONS' },
+          respSecurity,
+        );
+      }
       const prm = authGate.protectedResourceMetadata(origin, mcpPath);
       const card = {
         service: serverName,
@@ -240,87 +348,203 @@ export function createMcpWorkerHandler(config) {
       return jsonResponse({ error: bodyRead.error }, bodyRead.status, {}, respSecurity);
     }
 
-    let rpc;
+    let parsed;
     try {
-      rpc = JSON.parse(bodyRead.text);
+      parsed = JSON.parse(bodyRead.text);
     } catch {
       return rpcError(null, JSONRPC_PARSE_ERROR, 'Parse error', 400, {}, respSecurity);
     }
 
-    if (!isPlainObject(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || !rpc.method) {
-      return rpcError(isPlainObject(rpc) ? rpc.id : null, JSONRPC_INVALID_REQUEST, 'Invalid Request', 400, {}, respSecurity);
+    async function executeSingle(rpc) {
+      if (!isPlainObject(rpc) || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string' || !rpc.method) {
+        return {
+          status: 400,
+          payload: { jsonrpc: '2.0', id: isPlainObject(rpc) ? (rpc.id ?? null) : null, error: { code: JSONRPC_INVALID_REQUEST, message: 'Invalid Request' } },
+        };
+      }
+      const id = Object.hasOwn(rpc, 'id') ? rpc.id : undefined;
+      const isNotification = id === undefined;
+      if (rpc.method === 'notifications/initialized' || isNotification) {
+        return null;
+      }
+
+      switch (rpc.method) {
+        case 'initialize': {
+          const params = isPlainObject(rpc.params) ? rpc.params : {};
+          const reqVersion = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+          const negotiated = SUPPORTED_PROTOCOL_VERSIONS.includes(reqVersion)
+            ? reqVersion
+            : SUPPORTED_PROTOCOL_VERSIONS[0];
+          return {
+            status: 200,
+            headers: { 'mcp-protocol-version': negotiated },
+            payload: {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                protocolVersion: negotiated,
+                capabilities: {
+                  tools: { listChanged: false },
+                  ...(resources.length > 0 && hasResourceRead ? { resources: { listChanged: false } } : {}),
+                  ...(prompts.length > 0 && hasPromptGet ? { prompts: { listChanged: false } } : {}),
+                },
+                serverInfo: {
+                  name: serverName,
+                  version: serverVersion,
+                },
+                ...(config.instructions ? { instructions: String(config.instructions) } : {}),
+              },
+            },
+          };
+        }
+        case 'ping':
+          return { status: 200, payload: { jsonrpc: '2.0', id, result: {} } };
+        case 'tools/list':
+          return { status: 200, payload: { jsonrpc: '2.0', id, result: { tools: toolList } } };
+        case 'tools/call': {
+          const params = isPlainObject(rpc.params) ? rpc.params : {};
+          const name = typeof params.name === 'string' ? params.name : '';
+          const entry = toolMap.get(name);
+          if (!entry) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown tool: ${name}` } } };
+          }
+          const args = params.arguments === undefined ? {} : params.arguments;
+          if (!isPlainObject(args)) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: 'Tool arguments must be an object' } } };
+          }
+          const schemaErr = validateAgainstSchema(entry.spec.inputSchema, args);
+          if (schemaErr) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: schemaErr } } };
+          }
+          try {
+            const raw = await entry.handler(args, { ...runtimeCtx, request, url, tool: entry.spec });
+            return { status: 200, payload: { jsonrpc: '2.0', id, result: normalizeToolResult(raw) } };
+          } catch (err) {
+            if (err && err.rpcCode !== undefined) {
+              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: Number(err.rpcCode) || JSONRPC_INTERNAL_ERROR, message: err.message || 'Tool failed' } } };
+            }
+            const message = err instanceof Error ? err.message : String(err);
+            return { status: 200, payload: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: message }], isError: true } } };
+          }
+        }
+        case 'resources/list':
+          return {
+            status: 200,
+            payload: {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                resources: resources.map(({ text: _t, blob: _b, ...meta }) => meta),
+              },
+            },
+          };
+        case 'resources/read': {
+          if (!hasResourceRead) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_METHOD_NOT_FOUND, message: 'Method not found: resources/read' } } };
+          }
+          const params = isPlainObject(rpc.params) ? rpc.params : {};
+          const uri = typeof params.uri === 'string' ? params.uri : '';
+          if (!uri) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: 'Resource uri is required' } } };
+          }
+          const staticRes = resourceMap.get(uri);
+          if (typeof config.readResource === 'function') {
+            const loaded = await config.readResource(uri, { ...runtimeCtx, request, url, resource: staticRes || null });
+            if (!loaded) {
+              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown resource: ${uri}` } } };
+            }
+            const contents = Array.isArray(loaded.contents) ? loaded.contents : [loaded];
+            return { status: 200, payload: { jsonrpc: '2.0', id, result: { contents } } };
+          }
+          if (!staticRes || (staticRes.text === undefined && staticRes.blob === undefined)) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown resource: ${uri}` } } };
+          }
+          const item = {
+            uri: staticRes.uri,
+            ...(staticRes.mimeType ? { mimeType: staticRes.mimeType } : {}),
+            ...(staticRes.text !== undefined ? { text: staticRes.text } : { blob: staticRes.blob }),
+          };
+          return { status: 200, payload: { jsonrpc: '2.0', id, result: { contents: [item] } } };
+        }
+        case 'prompts/list':
+          return {
+            status: 200,
+            payload: {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                prompts: prompts.map(({ messages: _m, ...meta }) => meta),
+              },
+            },
+          };
+        case 'prompts/get': {
+          if (!hasPromptGet) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_METHOD_NOT_FOUND, message: 'Method not found: prompts/get' } } };
+          }
+          const params = isPlainObject(rpc.params) ? rpc.params : {};
+          const name = typeof params.name === 'string' ? params.name : '';
+          if (!name) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: 'Prompt name is required' } } };
+          }
+          const args = params.arguments === undefined ? {} : params.arguments;
+          if (!isPlainObject(args)) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: 'Prompt arguments must be an object' } } };
+          }
+          const staticPrompt = promptMap.get(name);
+          if (typeof config.getPrompt === 'function') {
+            const loaded = await config.getPrompt(name, args, { ...runtimeCtx, request, url, prompt: staticPrompt || null });
+            if (!loaded) {
+              return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown prompt: ${name}` } } };
+            }
+            return { status: 200, payload: { jsonrpc: '2.0', id, result: loaded } };
+          }
+          if (!staticPrompt || !Array.isArray(staticPrompt.messages)) {
+            return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_INVALID_PARAMS, message: `Unknown prompt: ${name}` } } };
+          }
+          return {
+            status: 200,
+            payload: {
+              jsonrpc: '2.0',
+              id,
+              result: {
+                ...(staticPrompt.description ? { description: staticPrompt.description } : {}),
+                messages: staticPrompt.messages,
+              },
+            },
+          };
+        }
+        default:
+          return { status: 200, payload: { jsonrpc: '2.0', id, error: { code: JSONRPC_METHOD_NOT_FOUND, message: `Method not found: ${rpc.method}` } } };
+      }
     }
 
-    const id = Object.hasOwn(rpc, 'id') ? rpc.id : undefined;
-    const isNotification = id === undefined;
+    if (Array.isArray(parsed)) {
+      if (parsed.length === 0 || parsed.length > MAX_BATCH_SIZE) {
+        return rpcError(null, JSONRPC_INVALID_REQUEST, 'Invalid Request', 400, {}, respSecurity);
+      }
+      const results = [];
+      let batchHeaders = {};
+      for (const item of parsed) {
+        const out = await executeSingle(item);
+        if (out !== null) {
+          results.push(out.payload);
+          if (out.headers) batchHeaders = { ...batchHeaders, ...out.headers };
+        }
+      }
+      if (results.length === 0) {
+        return applySecurityHeaders(new Response(null, { status: 202 }), respSecurity);
+      }
+      return jsonResponse(results, 200, batchHeaders, respSecurity);
+    }
 
-    if (rpc.method === 'notifications/initialized' || isNotification) {
+    const single = await executeSingle(parsed);
+    if (single === null) {
       return applySecurityHeaders(new Response(null, { status: 202 }), respSecurity);
     }
-
-    switch (rpc.method) {
-      case 'initialize': {
-        const params = isPlainObject(rpc.params) ? rpc.params : {};
-        const reqVersion = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
-        const negotiated = SUPPORTED_PROTOCOL_VERSIONS.includes(reqVersion)
-          ? reqVersion
-          : SUPPORTED_PROTOCOL_VERSIONS[0];
-        return rpcOk(
-          id,
-          {
-            protocolVersion: negotiated,
-            capabilities: {
-              tools: { listChanged: false },
-              ...(resources.length > 0 ? { resources: { listChanged: false } } : {}),
-              ...(prompts.length > 0 ? { prompts: { listChanged: false } } : {}),
-            },
-            serverInfo: {
-              name: serverName,
-              version: serverVersion,
-            },
-            ...(config.instructions ? { instructions: String(config.instructions) } : {}),
-          },
-          { 'mcp-protocol-version': negotiated },
-          respSecurity,
-        );
-      }
-      case 'ping':
-        return rpcOk(id, {}, {}, respSecurity);
-      case 'tools/list':
-        return rpcOk(id, { tools: toolList }, {}, respSecurity);
-      case 'tools/call': {
-        const params = isPlainObject(rpc.params) ? rpc.params : {};
-        const name = typeof params.name === 'string' ? params.name : '';
-        const entry = toolMap.get(name);
-        if (!entry) {
-          return rpcError(id, JSONRPC_INVALID_PARAMS, `Unknown tool: ${name}`, 200, {}, respSecurity);
-        }
-        const args = params.arguments === undefined ? {} : params.arguments;
-        if (!isPlainObject(args)) {
-          return rpcError(id, JSONRPC_INVALID_PARAMS, 'Tool arguments must be an object', 200, {}, respSecurity);
-        }
-        try {
-          const raw = await entry.handler(args, { ...runtimeCtx, request, url, tool: entry.spec });
-          return rpcOk(id, normalizeToolResult(raw), {}, respSecurity);
-        } catch (err) {
-          if (err && err.rpcCode !== undefined) {
-            return rpcError(id, Number(err.rpcCode) || JSONRPC_INTERNAL_ERROR, err.message || 'Tool failed', 200, {}, respSecurity);
-          }
-          const message = err instanceof Error ? err.message : String(err);
-          return rpcOk(
-            id,
-            { content: [{ type: 'text', text: message }], isError: true },
-            {},
-            respSecurity,
-          );
-        }
-      }
-      case 'resources/list':
-        return rpcOk(id, { resources }, {}, respSecurity);
-      case 'prompts/list':
-        return rpcOk(id, { prompts }, {}, respSecurity);
-      default:
-        return rpcError(id, JSONRPC_METHOD_NOT_FOUND, `Method not found: ${rpc.method}`, 200, {}, respSecurity);
+    if (single.status !== 200) {
+      return jsonResponse(single.payload, single.status, single.headers || {}, respSecurity);
+    }
+    return jsonResponse(single.payload, 200, single.headers || {}, respSecurity);
     }
   };
 }

@@ -268,18 +268,38 @@ test('readBoundedBody enforces streaming size cap and UTF-8 checks, rate limiter
     rateLimit: { maxRequests: 2, windowMs: 60_000, maxKeys: 4 },
   });
 
-  // Allowlisted CORS vs disallowed CORS.
+  // Invalid maxBodyBytes rejected at construction.
+  assert.throws(() => createMcpWorkerHandler({ server: { name: 'x', version: '1.0' }, tools: [], maxBodyBytes: 0 }), RangeError);
+  assert.throws(() => createMcpWorkerHandler({ server: { name: 'x', version: '1.0' }, tools: [], auth: { mode: 'bearer', bearerSecret: 'short' } }), TypeError);
+
+  // Allowlisted CORS vs disallowed CORS, plus '*' and 'null' blocked even with permissive predicate.
   const okCors = await handler(new Request(`${BASE}/mcp`, { method: 'OPTIONS', headers: { origin: 'https://allowed.example' } }));
   assert.equal(okCors.status, 204);
   assert.equal(okCors.headers.get('access-control-allow-origin'), 'https://allowed.example');
   const badCors = await handler(new Request(`${BASE}/mcp`, { method: 'OPTIONS', headers: { origin: 'https://evil.example' } }));
   assert.equal(badCors.status, 403);
+  const wildcardHandler = createMcpWorkerHandler({ server: { name: 'w', version: '1.0.0' }, tools: [], corsOrigins: () => true });
+  assert.equal((await wildcardHandler(new Request(`${BASE}/mcp`, { method: 'OPTIONS', headers: { origin: 'null' } }))).status, 403);
 
-  // Declared content-length overflow -> 413.
-  const tooBigHeader = await handler(rpcReq(`${BASE}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'a'.repeat(100) } })));
+  // Declared content-length overflow -> 413 and invalid content-length -> 400 with no-store.
+  const tooBigHeader = await handler(
+    rpcReq(`${BASE}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'a'.repeat(100) } }), { 'cf-connecting-ip': '203.0.113.10' }),
+  );
   assert.equal(tooBigHeader.status, 413);
+  assert.equal(tooBigHeader.headers.get('cache-control'), 'no-store');
+  const badLen = await handler(
+    new Request(`${BASE}/mcp`, { method: 'POST', headers: { 'content-length': 'abc', 'cf-connecting-ip': '203.0.113.11' }, body: '{}' }),
+  );
+  assert.equal(badLen.status, 400);
 
-  // Streaming chunked body without content-length -> 413 once total exceeds cap.
+  // Invalid UTF-8 bytes -> 400 invalid_utf8.
+  const badUtf8 = await handler(
+    new Request(`${BASE}/mcp`, { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.12' }, body: new Uint8Array([0xff, 0xfe]) }),
+  );
+  assert.equal(badUtf8.status, 400);
+  assert.equal((await badUtf8.json()).error, 'invalid_utf8');
+
+  // Streaming chunked body without content-length cancels early once total exceeds cap.
   let reads = 0;
   const stream = new ReadableStream({
     pull(controller) {
@@ -292,8 +312,16 @@ test('readBoundedBody enforces streaming size cap and UTF-8 checks, rate limiter
   const streamRes = await readBoundedBody(streamReq, 64);
   assert.equal(streamRes.ok, false);
   assert.equal(streamRes.status, 413);
+  assert.ok(reads <= 3, `expected early stream cancellation within 3 reads, got ${reads}`);
 
-  // Rate limit blocks 3rd call from same IP with 429 + Retry-After.
+  // Unverified x-forwarded-for is ignored by default (shares 'direct' bucket unless trustForwardedHeaders: true).
+  const spoofa = { 'x-forwarded-for': '198.51.100.1' };
+  const spoofb = { 'x-forwarded-for': '198.51.100.2' };
+  assert.equal((await handler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 1, method: 'ping' }, spoofa))).status, 200);
+  assert.equal((await handler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 2, method: 'ping' }, spoofb))).status, 200);
+  assert.equal((await handler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 3, method: 'ping' }, spoofb))).status, 429);
+
+  // Edge-set cf-connecting-ip isolates quotas and returns Retry-After.
   const ipHeaders = { 'cf-connecting-ip': '203.0.113.9' };
   assert.equal((await handler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 1, method: 'ping' }, ipHeaders))).status, 200);
   assert.equal((await handler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 2, method: 'ping' }, ipHeaders))).status, 200);
@@ -306,7 +334,7 @@ test('readBoundedBody enforces streaming size cap and UTF-8 checks, rate limiter
   for (let i = 0; i < 10; i += 1) bounded.check(`k-${i}`, 1000);
   assert.equal(bounded.size(), 3);
 
-  // HTML CSP + escaping + cookie + timingSafeEqual checks.
+  // HTML CSP + escaping + cookie hardening + timingSafeEqual checks.
   const html = applySecurityHeaders(new Response('<h1>Hi</h1>', { headers: { 'content-type': 'text/html; charset=utf-8' } }));
   assert.equal(html.headers.get('content-security-policy'), DEFAULT_CSP);
   assert.equal(escapeHtml('<script>"\'&'), '&lt;script&gt;&quot;&#39;&amp;');
@@ -314,8 +342,162 @@ test('readBoundedBody enforces streaming size cap and UTF-8 checks, rate limiter
   assert.equal(await timingSafeEqual('abc', 'abcd'), false);
   assert.equal(parseCookies(new Request(`${BASE}/`, { headers: { cookie: 'a=1; b=two%3D2' } })).get('a'), '1');
   assert.match(formatSessionCookie('sid', 'val', 60), /^sid=val; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=60$/);
+  assert.throws(() => formatSessionCookie('sid', 'a;b', 60), TypeError);
+  assert.throws(() => formatSessionCookie('sid', 'val', Number.NaN), TypeError);
   const badOrigin = await checkOriginAndCsrf(new Request(`${BASE}/mcp`, { method: 'POST', headers: { origin: 'https://evil.example' } }), BASE);
   assert.equal(badOrigin.ok, false);
+});
+
+test('schema validation, resources/read, prompts/get, 2025-03-26 batches, SSE 405, issuer PRM, and error-boundary headers', async () => {
+  let handlerCalls = 0;
+  const hmacSecret = 'fictional-hmac-signing-secret-key';
+  const expectedCsrf = 'fictional-csrf-token-value-12345';
+
+  // Trailing slash / uppercase host bypass attempt without AS endpoints must fail closed.
+  const slashBypass = createMcpWorkerHandler({
+    server: { name: 'slash-oauth', version: '1.0.0' },
+    tools: [],
+    auth: {
+      mode: 'oauth',
+      authorizationServers: ['https://EXAMPLE.WORKERS.DEV/'],
+      verifyToken: async () => false,
+    },
+  });
+  assert.equal((await slashBypass(new Request(`${BASE}/.well-known/oauth-protected-resource`))).status, 404);
+
+  const handler = createMcpWorkerHandler({
+    server: { name: 'full-app', version: '1.0.0' },
+    tools: [
+      {
+        name: 'typed_tool',
+        description: 'Requires string text.',
+        inputSchema: {
+          type: 'object',
+          properties: { text: { type: 'string', minLength: 1 } },
+          required: ['text'],
+          additionalProperties: false,
+        },
+        annotations: { title: 'Typed Tool' },
+        handler: async ({ text }) => {
+          handlerCalls += 1;
+          return { text };
+        },
+      },
+    ],
+    resources: [{ uri: 'notes://welcome', name: 'welcome', mimeType: 'text/plain', text: 'Welcome to the kit' }],
+    prompts: [{ name: 'kickoff', description: 'Start a session', messages: [{ role: 'user', content: { type: 'text', text: 'Go' } }] }],
+    csrf: { csrfHeader: 'x-app-csrf', expectedCsrf },
+    auth: {
+      mode: 'oauth',
+      authorizationServer: {
+        issuer: 'https://login.example',
+        authorization_endpoint: 'https://login.example/authorize',
+        token_endpoint: 'https://login.example/token',
+      },
+      verifyToken: async (t) => (t === 'ok-tok' ? { sub: 'alice' } : null),
+      verifySession: async (_req, cookies) => {
+        const sid = cookies.get('app_session');
+        if (!sid) return null;
+        const [u, sig] = sid.split('.');
+        return (await verifyHmacSha256(hmacSecret, u, sig)) ? { sub: u } : null;
+      },
+    },
+  });
+
+  // External issuer propagates into PRM authorization_servers.
+  const prm = await (await handler(new Request(`${BASE}/.well-known/oauth-protected-resource`))).json();
+  assert.deepEqual(prm.authorization_servers, ['https://login.example']);
+
+  // GET /mcp requesting SSE when streaming unsupported returns 405.
+  const sseGet = await handler(
+    new Request(`${BASE}/mcp`, {
+      headers: { accept: 'text/event-stream', authorization: 'Bearer ok-tok' },
+    }),
+  );
+  assert.equal(sseGet.status, 405);
+
+  // Valid schema vs invalid argument type/missing required/extra field never calls handler.
+  const badType = await (await handler(
+    rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'typed_tool', arguments: { text: 17 } } }, { authorization: 'Bearer ok-tok' }),
+  )).json();
+  assert.equal(badType.error.code, -32602);
+  const missingReq = await (await handler(
+    rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'typed_tool', arguments: {} } }, { authorization: 'Bearer ok-tok' }),
+  )).json();
+  assert.equal(missingReq.error.code, -32602);
+  assert.equal(handlerCalls, 0);
+
+  // Initialize advertises resources + prompts and resources/read + prompts/get resolve.
+  const initJson = await (await handler(
+    rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 3, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, { authorization: 'Bearer ok-tok' }),
+  )).json();
+  assert.equal(initJson.result.protocolVersion, '2025-03-26');
+  assert.ok(initJson.result.capabilities.resources);
+  assert.ok(initJson.result.capabilities.prompts);
+
+  const readRes = await (await handler(
+    rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'notes://welcome' } }, { authorization: 'Bearer ok-tok' }),
+  )).json();
+  assert.equal(readRes.result.contents[0].text, 'Welcome to the kit');
+
+  const promptRes = await (await handler(
+    rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 5, method: 'prompts/get', params: { name: 'kickoff' } }, { authorization: 'Bearer ok-tok' }),
+  )).json();
+  assert.equal(promptRes.result.messages[0].content.text, 'Go');
+
+  // 2025-03-26 JSON-RPC batch executes non-notification entries and skips notifications; empty batch fails with 400.
+  const emptyBatch = await handler(rpcReq(`${BASE}/mcp`, [], { authorization: 'Bearer ok-tok' }));
+  assert.equal(emptyBatch.status, 400);
+  const batchRes = await handler(
+    rpcReq(
+      `${BASE}/mcp`,
+      [
+        { jsonrpc: '2.0', id: 10, method: 'ping' },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 11, method: 'resources/read', params: { uri: 'notes://missing' } },
+      ],
+      { authorization: 'Bearer ok-tok' },
+    ),
+  );
+  assert.equal(batchRes.status, 200);
+  const batchJson = await batchRes.json();
+  assert.equal(batchJson.length, 2);
+  assert.equal(batchJson[0].id, 10);
+  assert.equal(batchJson[1].error.code, -32602);
+
+  // POST CSRF mismatch fails with 403; authorized DELETE /mcp returns 204.
+  const sig = await signHmacSha256(hmacSecret, 'alice');
+  const badCsrf = await handler(
+    rpcReq(
+      `${BASE}/mcp`,
+      { jsonrpc: '2.0', id: 12, method: 'ping' },
+      { cookie: `app_session=alice.${sig}`, origin: BASE, 'sec-fetch-site': 'same-origin', 'x-app-csrf': 'wrong' },
+    ),
+  );
+  assert.equal(badCsrf.status, 403);
+  const okDelete = await handler(
+    new Request(`${BASE}/mcp`, {
+      method: 'DELETE',
+      headers: { cookie: `app_session=alice.${sig}`, origin: BASE, 'sec-fetch-site': 'same-origin', 'x-app-csrf': expectedCsrf },
+    }),
+  );
+  assert.equal(okDelete.status, 204);
+
+  // Uncaught throw inside verifier preserves security headers on 500 response.
+  const brokenAuth = createMcpWorkerHandler({
+    server: { name: 'err-app', version: '1.0.0' },
+    tools: [],
+    auth: {
+      mode: 'bearer',
+      verifyBearer: () => {
+        throw new Error('boom');
+      },
+    },
+  });
+  const errRes = await brokenAuth(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 1, method: 'ping' }, { authorization: 'Bearer x' }));
+  assert.equal(errRes.status, 500);
+  assert.equal(errRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(errRes.headers.get('cache-control'), 'no-store');
 });
 
 test('warm MCP Worker calls execute well under the 10 ms Workers CPU/wall budget', async () => {

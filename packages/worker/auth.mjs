@@ -49,16 +49,27 @@ export function parseCookies(request) {
   return cookies;
 }
 
+const CONTROL_OR_SEMI_RE = /[;\r\n\u0000-\u001f\u007f]/;
+
 export function formatSessionCookie(name, value, maxAgeSeconds, opts = {}) {
   if (typeof name !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(name)) {
     throw new TypeError('Cookie name contains invalid characters');
   }
+  const cleanValue = String(value ?? '');
+  const cleanSameSite = String(opts.sameSite || 'Lax');
+  const cleanPath = String(opts.path || '/');
+  if (CONTROL_OR_SEMI_RE.test(cleanValue) || CONTROL_OR_SEMI_RE.test(cleanSameSite) || CONTROL_OR_SEMI_RE.test(cleanPath)) {
+    throw new TypeError('Cookie attributes cannot contain control characters or semicolons');
+  }
+  if (!Number.isFinite(maxAgeSeconds)) {
+    throw new TypeError('Cookie maxAgeSeconds must be finite');
+  }
   const parts = [
-    `${name}=${value}`,
+    `${name}=${cleanValue}`,
     'HttpOnly',
     opts.secure === false ? '' : 'Secure',
-    `SameSite=${opts.sameSite || 'Lax'}`,
-    `Path=${opts.path || '/'}`,
+    `SameSite=${cleanSameSite}`,
+    `Path=${cleanPath}`,
     `Max-Age=${Math.max(0, Math.trunc(maxAgeSeconds))}`,
   ].filter(Boolean);
   return parts.join('; ');
@@ -78,6 +89,16 @@ function hasValidAuthServerEndpoints(asMeta) {
     && typeof asMeta.token_endpoint === 'string'
     && asMeta.token_endpoint.trim().length > 0,
   );
+}
+
+function originOfServer(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
 }
 
 export function createAuthGate(config = {}) {
@@ -117,11 +138,17 @@ export function createAuthGate(config = {}) {
 
   function protectedResourceMetadata(origin, mcpPath = '/mcp') {
     if (mode !== 'oauth') return null;
-    const rawServers = Array.isArray(config.authorizationServers) ? config.authorizationServers.filter(Boolean) : [];
-    const authServers = rawServers.length > 0 ? rawServers : (authorizationServerMetadata(origin) ? [origin] : []);
+    const asMeta = authorizationServerMetadata(origin);
+    const rawServers = Array.isArray(config.authorizationServers)
+      ? config.authorizationServers
+        .filter((s) => typeof s === 'string' && s.trim().length > 0)
+        .map((s) => s.trim())
+      : [];
+    const authServers = rawServers.length > 0 ? rawServers : (asMeta ? [asMeta.issuer] : []);
     if (authServers.length === 0) return null;
     // Refuse serving metadata pointing at our own origin unless sign-in endpoints exist here.
-    if (authServers.includes(origin) && !authorizationServerMetadata(origin)) {
+    const cleanOrigin = originOfServer(origin);
+    if (authServers.some((s) => originOfServer(s) === cleanOrigin) && !asMeta) {
       return null;
     }
     const cleanPath = mcpPath.startsWith('/') ? mcpPath : `/${mcpPath}`;
