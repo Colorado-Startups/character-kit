@@ -181,6 +181,84 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
       `${origCargo}\n[features]\ndefault = ["desktop"]\ndesktop = ["gui"]\ngui = []\n\n[[bin]]\nname = "desktop"\nrequired-features = ["gui"]\n`
     );
     assert.equal(validateStoreApp(dir).ok, true);
+
+    // 5. Equivalent src/bin/./helper.rs path retires inferred helper.exe cleanly.
+    rmSync(join(srcTauri, 'src', 'bin', 'helper'), { recursive: true, force: true });
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[[bin]]\nname = "custom"\npath = "src/bin/./helper.rs"\n`
+    );
+    writeFileSync(join(srcTauri, 'src', 'bin', 'helper.rs'), 'fn main() {}\n');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'custom.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    // 6. Dot-prefixed entries under src/bin are ignored like Cargo.
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(join(srcTauri, 'src', 'bin', '.hidden.rs'), 'fn main() {}\n');
+    mkdirSync(join(srcTauri, 'src', 'bin', '.secret'), { recursive: true });
+    writeFileSync(join(srcTauri, 'src', 'bin', '.secret', 'main.rs'), 'fn main() {}\n');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', '.hidden.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', '.secret.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    // 7. External dep/feature strings do not satisfy Store Executable offline.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[features]\ndefault = ["tools"]\ntools = ["codec/fast"]\n\n[[bin]]\nname = "helper"\npath = "src/bin/helper.rs"\nrequired-features = ["codec/fast"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    assert.equal(validateStoreApp(dir).ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('validateStoreApp enforces wildcard window isolation, prefixed approve permissions, CSP, and non-empty Executable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-iso-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const defaultCapPath = join(srcTauri, 'capabilities', 'default.json');
+    const approveCapPath = join(srcTauri, 'capabilities', 'approve.json');
+    const confPath = join(srcTauri, 'tauri.conf.json');
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+
+    // Prefixed approve permissions allowed in approve.json, forbidden in default.json.
+    const origApprove = JSON.parse(readFileSync(approveCapPath, 'utf8'));
+    writeFileSync(
+      approveCapPath,
+      JSON.stringify({
+        ...origApprove,
+        permissions: ['core:event:allow-listen', 'character-kit:allow-approve-ready', 'character-kit:allow-approve-answer'],
+      })
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    const origDefault = JSON.parse(readFileSync(defaultCapPath, 'utf8'));
+    writeFileSync(
+      defaultCapPath,
+      JSON.stringify({
+        ...origDefault,
+        windows: ['*'],
+        permissions: [...origDefault.permissions, 'character-kit:allow-approve-ready'],
+      })
+    );
+    writeFileSync(approveCapPath, JSON.stringify({ ...origApprove, windows: ['settings'] }));
+    const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+    conf.app.security.csp += "; style-src 'unsafe-inline'";
+    writeFileSync(confPath, JSON.stringify(conf, null, 2));
+    writeFileSync(xmlPath, readFileSync(xmlPath, 'utf8').replace('sample-character.exe', ''));
+
+    const bad = validateStoreApp(dir);
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.includes('including "*"')));
+    assert.ok(bad.errors.some((e) => e.includes('character-kit:allow-approve-ready')));
+    assert.ok(bad.errors.some((e) => e.includes('target only approve-* windows')));
+    assert.ok(bad.errors.some((e) => e.includes('unsafe-inline')));
+    assert.ok(bad.errors.some((e) => e.includes('non-empty Executable')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -14,6 +14,15 @@ const SAFE_APPROVE_PERMS = new Set([
   'core:event:allow-listen',
   'core:event:allow-unlisten',
   'character-kit:approve',
+  'character-kit:allow-approve-ready',
+  'character-kit:allow-approve-answer',
+  'allow-approve-ready',
+  'allow-approve-answer',
+]);
+const APPROVAL_ONLY_PERMS = new Set([
+  'character-kit:approve',
+  'character-kit:allow-approve-ready',
+  'character-kit:allow-approve-answer',
   'allow-approve-ready',
   'allow-approve-answer',
 ]);
@@ -85,6 +94,16 @@ function validateCsp(csp, errors) {
   if (!/form-action\s+'none'/.test(raw)) {
     errors.push("tauri.conf.json app.security.csp must include form-action 'none'");
   }
+  if (/'unsafe-inline'|'unsafe-eval'/.test(raw) || /(?:^|[\s;])\*(?:[\s;]|$)/.test(raw)) {
+    errors.push("tauri.conf.json app.security.csp must not allow 'unsafe-inline', 'unsafe-eval', or * wildcards");
+  }
+}
+
+function windowGlobMatchesApprove(pattern) {
+  const s = String(pattern ?? '');
+  if (!s.includes('*')) return s.startsWith('approve-');
+  const prefix = s.slice(0, s.indexOf('*'));
+  return prefix.length > 0 ? 'approve-prompt'.startsWith(prefix) : s === '*' || s.includes('approve');
 }
 
 function validateCapabilities(srcTauriDir, errors) {
@@ -106,7 +125,7 @@ function validateCapabilities(srcTauriDir, errors) {
       : [];
     const isApproveCap = cap.identifier === 'approve' || windows.some((w) => String(w).startsWith('approve'));
     if (isApproveCap) {
-      if (windows.some((w) => w === 'main' || w === '*')) {
+      if (windows.length === 0 || windows.some((w) => !String(w).startsWith('approve-'))) {
         errors.push(`capabilities/${name}: approval capability must target only approve-* windows`);
       }
       for (const perm of perms) {
@@ -114,10 +133,16 @@ function validateCapabilities(srcTauriDir, errors) {
           errors.push(`capabilities/${name}: forbidden permission "${perm}" in approval window`);
         }
       }
-    } else if (
-      perms.some((p) => p === 'character-kit:approve' || p === 'allow-approve-ready' || p === 'allow-approve-answer')
-    ) {
-      errors.push(`capabilities/${name}: main/other windows must never receive approval-only commands`);
+    } else {
+      if (windows.some((w) => windowGlobMatchesApprove(w))) {
+        errors.push(`capabilities/${name}: non-approval capability must not match approve-* windows (including "*")`);
+      }
+      for (const perm of perms) {
+        if (APPROVAL_ONLY_PERMS.has(perm)) {
+          errors.push(`capabilities/${name}: main/other windows must never receive approval-only permission "${perm}"`);
+          break;
+        }
+      }
     }
   }
 }
@@ -242,10 +267,12 @@ export function validateStoreApp(appDir, opts = {}) {
       }
       if (existsSync(cargoPath)) {
         const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
-        const exeMatch = /Executable="([^"]+)"/.exec(xml);
+        const exeMatch = /Executable="([^"]*)"/.exec(xml);
         if (validExes.length === 0) {
           errors.push('Cargo.toml declares no default-enabled Store executable');
-        } else if (exeMatch && !exeMatch[1].includes('{{')) {
+        } else if (!exeMatch || !exeMatch[1].trim()) {
+          errors.push('AppxManifest.xml Application missing non-empty Executable attribute');
+        } else if (!exeMatch[1].includes('{{')) {
           if (!validExes.includes(exeMatch[1])) {
             errors.push(`AppxManifest.xml Executable "${exeMatch[1]}" must match built Cargo target (${validExes.join(', ')})`);
           }
@@ -286,7 +313,11 @@ function parseTomlStringArray(raw) {
 }
 
 function normalizeCargoPath(p) {
-  return p.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+  return p
+    .replaceAll('\\', '/')
+    .split('/')
+    .filter((seg) => seg !== '' && seg !== '.')
+    .join('/');
 }
 
 function cargoExecutableNames(cargoToml, srcTauriDir = '') {
@@ -359,7 +390,7 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
     const deps = featureMap.get(feat);
     if (deps) {
       for (const dep of deps) {
-        if (!enabledFeatures.has(dep)) queue.push(dep);
+        if (featureMap.has(dep) && !enabledFeatures.has(dep)) queue.push(dep);
       }
     }
   }
@@ -386,6 +417,7 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
     const binDir = join(srcTauriDir, 'src', 'bin');
     if (existsSync(binDir)) {
       for (const entry of readdirSync(binDir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue;
         if (entry.isFile() && entry.name.endsWith('.rs')) {
           const binName = entry.name.slice(0, -3);
           const relPath = `src/bin/${entry.name}`;
