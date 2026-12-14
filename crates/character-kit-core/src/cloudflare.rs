@@ -24,6 +24,7 @@ const MAX_ACCOUNT_PAGES: u64 = 20;
 const LIVE_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const NOT_FOUND: u64 = 10007;
 const NOT_ENTITLED: u64 = 10015;
+const ROUTING_ERROR: u64 = 7003;
 const PLAN_LIMITS: [u64; 4] = [10027, 10037, 10054, 10055];
 
 /// One Cloudflare account reachable by the token.
@@ -260,9 +261,26 @@ pub fn validate_secret_name(name: &str) -> Result<&str, DeployError> {
     Ok(trimmed)
 }
 
-/// First 32 lowercase hex characters of SHA-256, matching Cloudflare's asset upload manifest.
+/// First 32 lowercase hex characters of SHA-256 over raw asset bytes.
 pub fn asset_hash_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex[..32].to_owned()
+}
+
+/// First 32 lowercase hex characters of SHA-256 over `(content_type, bytes)`, so identical bytes
+/// with distinct MIME types get distinct manifest hashes.
+pub fn asset_manifest_hash_hex(content_type: &str, bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update((content_type.len() as u64).to_le_bytes());
+    hasher.update(content_type.as_bytes());
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
+    let digest = hasher.finalize();
     let mut hex = String::with_capacity(64);
     for byte in digest {
         use fmt::Write as _;
@@ -482,12 +500,14 @@ impl<'a> Api<'a> {
 
     async fn find(&self, method: Method, path: &str) -> Result<Option<Value>, DeployError> {
         let (status, answer) = self.send(method, path, None, None).await?;
-        if status == 404 {
+        let is_routing_error =
+            |a: &Value| a["success"] != true && has_code(api_errors(a), &[ROUTING_ERROR]);
+        if status == 404 && !answer.as_ref().is_some_and(is_routing_error) {
             return Ok(None);
         }
         let is_not_found =
             |a: &Value| a["success"] != true && has_code(api_errors(a), &[NOT_FOUND]);
-        if matches!(status, 200 | 400 | 404) && answer.as_ref().is_some_and(is_not_found) {
+        if matches!(status, 200 | 400) && answer.as_ref().is_some_and(is_not_found) {
             return Ok(None);
         }
         self.decode_result(status, answer, None).map(Some)
@@ -570,11 +590,11 @@ impl<'a> Api<'a> {
             .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
     }
 
-    /// Returns whether `script` already exists on `account_id`.
+    /// Returns whether `script` already exists on `account_id` via its JSON settings endpoint.
     pub async fn script_exists(&self, account_id: &str, script: &str) -> Result<bool, DeployError> {
         let acct = validate_account_id(account_id)?;
         let script = validate_script_name(script)?;
-        self.find(Method::GET, &format!("/accounts/{acct}/workers/scripts/{script}"))
+        self.find(Method::GET, &format!("/accounts/{acct}/workers/scripts/{script}/settings"))
             .await
             .map(|found| found.is_some())
     }
@@ -725,16 +745,50 @@ impl<'a> Api<'a> {
         .map(|found| found.is_some())
     }
 
-    /// Lists D1 databases on `account_id`.
+    /// Lists D1 databases on `account_id`, paging across all result pages.
     pub async fn list_d1_databases(
         &self,
         account_id: &str,
     ) -> Result<Vec<D1Database>, DeployError> {
         let acct = validate_account_id(account_id)?;
-        let res =
-            self.call(Method::GET, &format!("/accounts/{acct}/d1/database"), None, None).await?;
-        serde_json::from_value(res)
-            .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
+        let mut dbs = Vec::new();
+        for page in 1..=MAX_ACCOUNT_PAGES {
+            let (status, answer) = self
+                .send(
+                    Method::GET,
+                    &format!("/accounts/{acct}/d1/database?per_page=50&page={page}"),
+                    None,
+                    None,
+                )
+                .await?;
+            let total_pages =
+                answer.as_ref().and_then(|a| a["result_info"]["total_pages"].as_u64());
+            let page_value = self.decode_result(status, answer, None)?;
+            let batch: Vec<D1Database> = serde_json::from_value(page_value)
+                .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))?;
+            let is_last = total_pages.map_or(batch.len() < 50, |total| page >= total);
+            dbs.extend(batch);
+            if is_last {
+                break;
+            }
+        }
+        Ok(dbs)
+    }
+
+    async fn find_d1_by_name(
+        &self,
+        acct: &str,
+        clean_name: &str,
+    ) -> Result<Option<D1Database>, DeployError> {
+        let path = format!("/accounts/{acct}/d1/database?name={clean_name}&per_page=50");
+        let res = self.call(Method::GET, &path, None, None).await?;
+        let dbs: Vec<D1Database> = serde_json::from_value(res)
+            .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))?;
+        if let Some(found) = dbs.into_iter().find(|d| d.name == clean_name) {
+            return Ok(Some(found));
+        }
+        let all = self.list_d1_databases(acct).await?;
+        Ok(all.into_iter().find(|d| d.name == clean_name))
     }
 
     /// Returns the D1 database named `db_name`, creating it if missing.
@@ -745,8 +799,7 @@ impl<'a> Api<'a> {
     ) -> Result<D1Database, DeployError> {
         let acct = validate_account_id(account_id)?;
         let clean_name = validate_d1_name(db_name)?;
-        let existing = self.list_d1_databases(acct).await?;
-        if let Some(found) = existing.into_iter().find(|d| d.name == clean_name) {
+        if let Some(found) = self.find_d1_by_name(acct, &clean_name).await? {
             return Ok(found);
         }
         let body = json_body(&json!({ "name": clean_name }))?;
@@ -759,8 +812,9 @@ impl<'a> Api<'a> {
             Err(DeployError::Refused(msg))
                 if msg.to_ascii_lowercase().contains("already exists") =>
             {
-                let dbs = self.list_d1_databases(acct).await?;
-                dbs.into_iter().find(|d| d.name == clean_name).ok_or(DeployError::Refused(msg))
+                self.find_d1_by_name(acct, &clean_name)
+                    .await?
+                    .ok_or(DeployError::Refused(msg))
             }
             Err(err) => Err(err),
         }
@@ -822,8 +876,39 @@ impl<'a> Api<'a> {
         Ok(!rows.is_empty())
     }
 
-    /// Applies ordered migrations using Wrangler's `d1_migrations` ledger table so CLI and native
-    /// deploys never re-run applied migrations. Returns the names of newly applied migrations.
+    /// Executes a transactional D1 batch of SQL statements (`{"batch": [...]}`).
+    pub async fn query_d1_batch(
+        &self,
+        account_id: &str,
+        database_id: &str,
+        statements: &[Value],
+    ) -> Result<Vec<Value>, DeployError> {
+        let acct = validate_account_id(account_id)?;
+        let db = validate_d1_database_id(database_id)?;
+        if statements.is_empty() {
+            return Err(DeployError::Local(String::from("D1 batch cannot be empty")));
+        }
+        let body = json_body(&json!({ "batch": statements }))?;
+        let res = self
+            .call(
+                Method::POST,
+                &format!("/accounts/{acct}/d1/database/{db}/query"),
+                Some(body),
+                None,
+            )
+            .await?;
+        let items = res.as_array().cloned().unwrap_or_default();
+        for item in &items {
+            if item.get("success").and_then(Value::as_bool) == Some(false) {
+                let err = item["error"].as_str().unwrap_or("D1 batch statement failed");
+                return Err(DeployError::Refused(self.clean_text(err, None)));
+            }
+        }
+        Ok(items)
+    }
+
+    /// Applies ordered migrations transactionally using Wrangler's `d1_migrations` ledger table
+    /// (`{"batch": [migration_sql, ledger_insert]}`) so partial writes cannot replay on retry.
     pub async fn apply_d1_migrations(
         &self,
         account_id: &str,
@@ -855,17 +940,23 @@ impl<'a> Api<'a> {
         let mut newly_applied = Vec::new();
         for migration in migrations {
             let name = migration.name.trim();
-            if name.is_empty() || applied.iter().any(|done| done == name) {
+            if name.is_empty()
+                || applied.iter().any(|done| done == name)
+                || newly_applied.iter().any(|done| done == name)
+            {
                 continue;
             }
-            self.query_d1(account_id, database_id, &migration.sql, &[]).await?;
-            self.query_d1(
-                account_id,
-                database_id,
-                "INSERT INTO d1_migrations (name) VALUES (?)",
-                &[Value::String(name.to_owned())],
-            )
-            .await?;
+            if migration.sql.trim().is_empty() {
+                return Err(DeployError::Local(format!("D1 migration {name} has empty SQL")));
+            }
+            let batch = [
+                json!({ "sql": migration.sql }),
+                json!({
+                    "sql": "INSERT INTO d1_migrations (name) VALUES (?)",
+                    "params": [name]
+                }),
+            ];
+            self.query_d1_batch(account_id, database_id, &batch).await?;
             newly_applied.push(name.to_owned());
         }
         Ok(newly_applied)
@@ -909,9 +1000,11 @@ impl<'a> Api<'a> {
             } else {
                 format!("/{}", asset.path)
             };
-            let hash = asset_hash_hex(asset.bytes);
+            let hash = asset_manifest_hash_hex(asset.content_type, asset.bytes);
             manifest.insert(path, json!({ "hash": hash, "size": asset.bytes.len() }));
-            by_hash.push((hash, asset.content_type, asset.bytes));
+            if !by_hash.iter().any(|(h, _, _)| h == &hash) {
+                by_hash.push((hash, asset.content_type, asset.bytes));
+            }
         }
         let session_body = json_body(&json!({ "manifest": Value::Object(manifest) }))?;
         let session = self
@@ -1009,16 +1102,20 @@ impl<'a> Api<'a> {
         if adding_crons > 0 {
             let mut schedule_forbidden = false;
             for script in &scripts {
+                let Ok(clean_script) = validate_script_name(&script.id) else {
+                    continue;
+                };
                 match self
                     .find(
                         Method::GET,
-                        &format!("/accounts/{acct}/workers/scripts/{}/schedules", script.id),
+                        &format!("/accounts/{acct}/workers/scripts/{clean_script}/schedules"),
                     )
                     .await
                 {
                     Ok(Some(res)) => {
-                        cron_triggers +=
+                        let count =
                             res.get("schedules").and_then(Value::as_array).map_or(0, Vec::len);
+                        cron_triggers = cron_triggers.saturating_add(count);
                     }
                     Ok(None) => {}
                     Err(DeployError::NoAccess | DeployError::Expired) => {
@@ -1032,7 +1129,7 @@ impl<'a> Api<'a> {
                 warnings.push(String::from(
                     "Skipped cron count check: token cannot read script schedules",
                 ));
-            } else if cron_triggers + adding_crons > FREE_CRONS_LIMIT {
+            } else if cron_triggers.saturating_add(adding_crons) > FREE_CRONS_LIMIT {
                 return Err(DeployError::PlanLimit(format!(
                     "Deploying adds {adding_crons} cron(s) to {cron_triggers} existing (free limit is {FREE_CRONS_LIMIT})"
                 )));
@@ -1414,9 +1511,45 @@ mod tests {
     }
 
     #[test]
-    fn d1_ensure_and_wrangler_migrations_are_idempotent() {
+    fn script_exists_and_routing_error_checks() {
         run(async {
             let replies = vec![
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":7003,"message":"Could not route"}]}"#,
+                ),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"not found"}]}"#,
+                ),
+            ];
+            let (base, seen, handle) = mock_server(replies).await;
+            let http = reqwest::Client::new();
+            let api = fast_api(&http, &base);
+            assert!(api.list_d1_databases(ACCOUNT).await.unwrap().is_empty());
+            assert!(matches!(api.workers_subdomain(ACCOUNT).await, Err(DeployError::Refused(_))));
+            assert!(api.script_exists(ACCOUNT, "demo").await.unwrap());
+            assert!(!api.script_exists(ACCOUNT, "missing").await.unwrap());
+            handle.await.unwrap();
+            let reqs = seen.lock().unwrap();
+            assert_eq!(
+                reqs[2].target,
+                format!("/accounts/{ACCOUNT}/workers/scripts/demo/settings")
+            );
+            assert_eq!(
+                reqs[3].target,
+                format!("/accounts/{ACCOUNT}/workers/scripts/missing/settings")
+            );
+        });
+    }
+
+    #[test]
+    fn d1_ensure_and_transactional_migrations_work_and_roll_back_on_error() {
+        run(async {
+            let replies = vec![
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 MockReply::json(
                     "200 OK",
@@ -1433,8 +1566,22 @@ mod tests {
                     "200 OK",
                     r#"{"success":true,"result":[{"results":[{"name":"0001_init.sql"}]}]}"#,
                 ),
-                MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[]}]}"#),
-                MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[]}]}"#),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"success":true},{"success":true}]}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"results":[]}]}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"results":[{"name":"0001_init.sql"}]}]}"#,
+                ),
+                MockReply::json(
+                    "500 Internal Server Error",
+                    r#"{"success":false,"errors":[{"code":1,"message":"batch failed"}]}"#,
+                ),
             ];
             let (base, seen, handle) = mock_server(replies).await;
             let http = reqwest::Client::new();
@@ -1455,22 +1602,48 @@ mod tests {
                             name: String::from("0002_items.sql"),
                             sql: String::from("CREATE TABLE items (id INT);"),
                         },
+                        D1Migration {
+                            name: String::from("0002_items.sql"),
+                            sql: String::from("CREATE TABLE items (id INT);"),
+                        },
                     ],
                 )
                 .await
                 .unwrap();
             assert_eq!(ran, vec!["0002_items.sql"]);
-            assert!(seen.lock().unwrap()[6].body.contains("0002_items.sql"));
+
+            let fail_res = api
+                .apply_d1_migrations(
+                    ACCOUNT,
+                    &db.uuid,
+                    &[D1Migration {
+                        name: String::from("0003_fail.sql"),
+                        sql: String::from("CREATE TABLE fail (id INT);"),
+                    }],
+                )
+                .await;
+            assert!(matches!(fail_res, Err(DeployError::Network(_))));
+
             handle.await.unwrap();
+            let reqs = seen.lock().unwrap();
+            let batch_body = &reqs[6].body;
+            assert!(batch_body.contains("\"batch\""));
+            assert!(batch_body.contains("CREATE TABLE items"));
+            assert!(batch_body.contains("0002_items.sql"));
         });
     }
 
     #[test]
-    fn r2_and_static_assets_upload_session_work_against_mock() {
+    fn r2_and_static_assets_distinguish_mime_types_for_identical_bytes() {
         run(async {
-            let index = b"<h1>Hello</h1>";
-            let h = asset_hash_hex(index);
-            let session = json!({"success":true,"result":{"jwt":"sess_jwt","buckets":[[h]]}});
+            let body_bytes = b"body { color: #000; }";
+            let txt_hash = asset_manifest_hash_hex("text/plain", body_bytes);
+            let css_hash = asset_manifest_hash_hex("text/css", body_bytes);
+            assert_ne!(txt_hash, css_hash);
+            let session = json!({
+                "success": true,
+                "result": { "jwt": "sess_jwt", "buckets": [[txt_hash, css_hash]] }
+            });
             let replies = vec![
                 MockReply::json("404 Not Found", r#"{"success":false,"errors":[]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":{"name":"media"}}"#),
@@ -1485,7 +1658,14 @@ mod tests {
                 .upload_static_assets(
                     ACCOUNT,
                     "demo",
-                    &[StaticAsset { path: "/index.html", content_type: "text/html", bytes: index }],
+                    &[
+                        StaticAsset {
+                            path: "/a.txt",
+                            content_type: "text/plain",
+                            bytes: body_bytes,
+                        },
+                        StaticAsset { path: "/a.css", content_type: "text/css", bytes: body_bytes },
+                    ],
                 )
                 .await
                 .unwrap();
@@ -1493,7 +1673,11 @@ mod tests {
             handle.await.unwrap();
             let reqs = seen.lock().unwrap();
             assert_eq!(reqs[3].auth, "Bearer sess_jwt");
-            assert!(reqs[3].body.contains(&STANDARD.encode(index)));
+            assert!(reqs[3].body.contains(&format!("name=\"{txt_hash}\"")));
+            assert!(reqs[3].body.contains("Content-Type: text/plain"));
+            assert!(reqs[3].body.contains(&format!("name=\"{css_hash}\"")));
+            assert!(reqs[3].body.contains("Content-Type: text/css"));
+            assert!(reqs[3].body.contains(&STANDARD.encode(body_bytes)));
         });
     }
 
