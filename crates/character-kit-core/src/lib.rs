@@ -3,7 +3,12 @@
 //! Pure Rust with no Tauri dependency, so every part is tested here against local mock servers.
 //! Tokens this crate obtains stay in native memory: no function returns one to a web layer.
 
+pub mod approval;
 pub mod bundle;
 pub mod cloudflare;
+pub mod files;
 pub mod github;
+pub mod net;
 pub mod oauth;
+pub mod secrets;
+pub mod state;
