@@ -202,4 +202,39 @@ test('runMcpConformance passes end-to-end across none, bearer, and oauth MCP han
     sampleToolCall: { name: 'ping', arguments: {} },
   });
   assert.equal(strictReport.passed, true);
+
+  // Trailing-slash mcpPath (/mcp/) preserves exact path matching and SEP-2127 lookup.
+  const trailingSlashHandler = createMcpWorkerHandler({
+    server: { name: 'trailing-slash', version: '1.0.0' },
+    mcpPath: '/mcp/',
+    tools: sampleTools(),
+    rateLimit: false,
+  });
+  const trailingReport = await runMcpConformance(trailingSlashHandler, {
+    baseUrl: BASE,
+    mcpPath: '/mcp/',
+    expectedTools: ['status_check'],
+    sampleToolCall: { name: 'status_check', arguments: {} },
+    serverCardHandler: cardHandler,
+  });
+  assert.equal(trailingReport.passed, true);
+
+  // RFC 8414 forbids query/fragment characters in OAuth authorization_servers entries.
+  const badIssuerOauth = async (request) => {
+    const url = new URL(request.url);
+    if (url.pathname === '/.well-known/oauth-protected-resource') {
+      return Response.json({
+        resource: `${BASE}/mcp`,
+        authorization_servers: ['https://oauth.example.com/tenant?bad=1'],
+      });
+    }
+    return new Response(JSON.stringify({ error: 'unauthorized' }), {
+      status: 401,
+      headers: { 'www-authenticate': 'Bearer' },
+    });
+  };
+  await assert.rejects(
+    () => runMcpConformance(badIssuerOauth, { baseUrl: BASE, authMode: 'oauth' }),
+    /RFC 8414 prohibits query\/fragment/,
+  );
 });

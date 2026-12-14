@@ -125,14 +125,16 @@ export function createAuthGate(config?: AuthGateConfig): {
 };
 export function createMcpWorkerHandler(config: McpWorkerHandlerConfig): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>;
 
-export interface ServerCardInput {
+export interface ServerCardBase {
   name: string;
   title: string;
   description: string;
   version: string;
-  remoteUrl?: string;
-  remotes?: ReadonlyArray<{ readonly type: 'streamable-http'; readonly url: string }>;
 }
+
+export type ServerCardInput =
+  | (ServerCardBase & { remoteUrl: string; remotes?: undefined })
+  | (ServerCardBase & { remoteUrl?: undefined; remotes: ReadonlyArray<{ readonly type: 'streamable-http'; readonly url: string }> });
 
 export interface ServerCardDocument {
   readonly $schema: string;
@@ -158,7 +160,7 @@ export const SERVER_CARD_MEDIA_TYPE: string;
 export const SERVER_CARD_CACHE_CONTROL: string;
 export const SERVER_CARD_CORS_HEADERS: ReadonlyArray<readonly [string, string]>;
 
-export function makeServerCardEtag(body: string | Record<string, unknown>): string;
+export function makeServerCardEtag(body: string | ServerCardDocument | Record<string, unknown>): string;
 export function etagMatches(ifNoneMatch: string | null, etag: string): boolean;
 export function buildServerCard(input: ServerCardInput): ServerCardDocument;
 export function createServerCardHandler(

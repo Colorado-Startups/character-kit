@@ -35,15 +35,22 @@ async function assertRpcSuccess(handler, url, body, headers) {
   return payload.result;
 }
 
+function stripTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export async function runMcpConformance(handler, options = {}) {
   if (typeof handler !== 'function') {
     throw new TypeError('runMcpConformance expects a Web Standards fetch handler function');
   }
-  const baseUrl = String(options.baseUrl || 'https://example.workers.dev').replace(/\/$/, '');
+  const baseUrl = stripTrailingSlashes(String(options.baseUrl || 'https://example.workers.dev').trim() || 'https://example.workers.dev');
   const baseOrigin = new URL(baseUrl).origin;
   const rawMcpPath = String(options.mcpPath || '/mcp').trim() || '/mcp';
-  const cleanMcpPath = rawMcpPath.startsWith('/') ? rawMcpPath : `/${rawMcpPath}`;
-  const mcpPath = cleanMcpPath.length > 1 ? cleanMcpPath.replace(/\/$/, '') : cleanMcpPath;
+  const mcpPath = rawMcpPath.startsWith('/') ? rawMcpPath : `/${rawMcpPath}`;
   const endpoint = `${baseUrl}${mcpPath}`;
   const authMode = options.authMode || 'none';
   if (authMode !== 'none' && authMode !== 'bearer' && authMode !== 'oauth') {
@@ -72,8 +79,11 @@ export async function runMcpConformance(handler, options = {}) {
     assert.ok(Array.isArray(prmJson.authorization_servers) && prmJson.authorization_servers.length > 0);
     let hasSameOriginAs = false;
     for (const issuer of prmJson.authorization_servers) {
+      assert.ok(typeof issuer === 'string' && !issuer.includes('?') && !issuer.includes('#'), `RFC 8414 prohibits query/fragment in OAuth issuer URL: ${issuer}`);
       const parsedIssuer = new URL(issuer);
       assert.equal(parsedIssuer.protocol, 'https:', `authorization_servers entry must use https://: ${issuer}`);
+      assert.equal(parsedIssuer.search, '', `OAuth issuer must not include search query: ${issuer}`);
+      assert.equal(parsedIssuer.hash, '', `OAuth issuer must not include hash fragment: ${issuer}`);
       if (parsedIssuer.origin === baseOrigin) {
         hasSameOriginAs = true;
       }
@@ -202,7 +212,8 @@ export async function runMcpConformance(handler, options = {}) {
 
   // 6. Optional SEP-2127 Server Card handler check
   if (typeof options.serverCardHandler === 'function') {
-    const cardPath = options.serverCardPath || `${mcpPath}/server-card`;
+    const baseCardPath = mcpPath.length > 1 ? stripTrailingSlashes(mcpPath) : '';
+    const cardPath = options.serverCardPath || `${baseCardPath}/server-card`;
     const cardRes = await options.serverCardHandler(new Request(`${baseUrl}${cardPath}`));
     assert.equal(cardRes?.status, 200);
     assert.equal(cardRes?.headers.get('access-control-allow-origin'), '*');
