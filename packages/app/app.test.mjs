@@ -152,6 +152,16 @@ test('quests, persistence, AI client cards, and disconnectAll behave determinist
   assert.equal(loaded.schemaVersion, 2);
   assert.equal(loaded.count, 3);
   assert.equal(Object.hasOwn(sanitizePlainData(JSON.parse('{"__proto__":{"x":1}}')), '__proto__'), false);
+  const scrubbed = sanitizePlainData({
+    githubWebhookConfigured: true,
+    device_code: 'secret_dc',
+    nested: { apiToken: 'tok_123', access_token: 'tok_456', label: 'ok' },
+  });
+  assert.equal(scrubbed.githubWebhookConfigured, true);
+  assert.equal('device_code' in scrubbed, false);
+  assert.equal('apiToken' in scrubbed.nested, false);
+  assert.equal('access_token' in scrubbed.nested, false);
+  assert.equal(scrubbed.nested.label, 'ok');
 
   const appConfig = { slug: 'guildalf', name: 'Guildalf', mcpUrl: 'https://guildalf.workers.dev/mcp' };
   const storeCards = buildClientCards({ clientIds: ['claude', 'zed'], appConfig, distribution: 'store' });
