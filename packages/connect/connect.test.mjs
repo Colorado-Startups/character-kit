@@ -135,7 +135,7 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
       slug: 'guildalf',
       name: 'Guildalf',
       mcpUrl: 'https://guildalf.workers.dev/mcp',
-    }), /flow mapping/);
+    }), /Unsupported inline YAML value/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
