@@ -1,0 +1,231 @@
+name: linux-build
+
+# Reusable open-source Linux desktop build (.deb and .AppImage across x64 and arm64).
+# Excludes helper AppImages (linuxdeploy / appimagetool) when collecting release bundles and
+# attaches release assets only when attach-release=true on tag pushes.
+on:
+  workflow_call:
+    inputs:
+      app-dir:
+        description: Folder holding src-tauri/
+        type: string
+        default: desktop
+      tauri-cli:
+        description: Version of @tauri-apps/cli
+        type: string
+        default: 2.13.0
+      node-version:
+        description: Node.js major version
+        type: string
+        default: "26"
+      architectures:
+        description: Comma-separated with no spaces, from x64 and arm64
+        type: string
+        default: x64,arm64
+      bundle-command:
+        description: Optional shell command run from repo root before Tauri build to stage assets
+        type: string
+        default: ""
+      extra-config:
+        description: Optional JSON or config path passed to tauri build --config
+        type: string
+        default: ""
+      flatpak-manifest:
+        description: Optional repo-relative Flatpak manifest path copied alongside packages
+        type: string
+        default: ""
+      artifact-prefix:
+        description: Prefix for uploaded workflow artifacts
+        type: string
+        default: linux
+      attach-release:
+        description: When true on a tag push, upload built Linux bundles to the GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    env:
+      ARCHS: ${{ inputs.architectures }}
+    steps:
+      - name: Validate architectures input
+        run: |
+          set -euo pipefail
+          if [[ ",$ARCHS," != *",x64,"* && ",$ARCHS," != *",arm64,"* ]]; then
+            echo "::error::architectures must include x64 or arm64 (got '$ARCHS')"
+            exit 1
+          fi
+
+  build-x64:
+    needs: validate
+    if: ${{ contains(format(',{0},', inputs.architectures), ',x64,') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      APP_DIR: ${{ inputs.app-dir }}
+      TAURI_CLI: ${{ inputs.tauri-cli }}
+      BUNDLE_CMD: ${{ inputs.bundle-command }}
+      EXTRA_CONFIG: ${{ inputs.extra-config }}
+      FLATPAK_MANIFEST: ${{ inputs.flatpak-manifest }}
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('package-lock.json') != ''
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('package-lock.json') == ''
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64
+      - name: Check active Rust toolchain
+        run: rustup show active-toolchain
+      - name: Run optional bundle preparation command
+        if: ${{ inputs.bundle-command != '' }}
+        run: |
+          set -euo pipefail
+          bash -c "$BUNDLE_CMD"
+      - name: Build x64 deb and AppImage packages
+        working-directory: ${{ inputs.app-dir }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EXTRA_CONFIG" ]; then
+            npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles deb,appimage --config "$EXTRA_CONFIG" -- --locked
+          else
+            npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles deb,appimage -- --locked
+          fi
+      - name: Collect x64 bundles and checksums
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out-x64"
+          mkdir -p "$out"
+          find "$APP_DIR/src-tauri/target/release/bundle/deb" -maxdepth 2 -type f -name '*.deb' -exec cp {} "$out/" \;
+          find "$APP_DIR/src-tauri/target/release/bundle/appimage" -maxdepth 2 -type f -name '*.AppImage' ! -name 'linuxdeploy*.AppImage' ! -name 'appimagetool*.AppImage' -exec cp {} "$out/" \;
+          test -n "$(find "$out" -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$(find "$out" -maxdepth 1 -name '*.AppImage' -print -quit)"
+          if [ -n "$FLATPAK_MANIFEST" ]; then
+            cp "$FLATPAK_MANIFEST" "$out/"
+          fi
+          cd "$out"
+          sha256sum -- * > SHA256SUMS-x64.txt
+          cat SHA256SUMS-x64.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-x64
+          path: ${{ runner.temp }}/out-x64/
+          if-no-files-found: error
+
+  build-arm64:
+    needs: validate
+    if: ${{ contains(format(',{0},', inputs.architectures), ',arm64,') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      APP_DIR: ${{ inputs.app-dir }}
+      TAURI_CLI: ${{ inputs.tauri-cli }}
+      BUNDLE_CMD: ${{ inputs.bundle-command }}
+      EXTRA_CONFIG: ${{ inputs.extra-config }}
+      FLATPAK_MANIFEST: ${{ inputs.flatpak-manifest }}
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('package-lock.json') != ''
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('package-lock.json') == ''
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64
+      - name: Check active Rust toolchain
+        run: rustup show active-toolchain
+      - name: Run optional bundle preparation command
+        if: ${{ inputs.bundle-command != '' }}
+        run: |
+          set -euo pipefail
+          bash -c "$BUNDLE_CMD"
+      - name: Build arm64 deb and AppImage packages
+        working-directory: ${{ inputs.app-dir }}
+        run: |
+          set -euo pipefail
+          if [ -n "$EXTRA_CONFIG" ]; then
+            npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles deb,appimage --config "$EXTRA_CONFIG" -- --locked
+          else
+            npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles deb,appimage -- --locked
+          fi
+      - name: Collect arm64 bundles and checksums
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out-arm64"
+          mkdir -p "$out"
+          find "$APP_DIR/src-tauri/target/release/bundle/deb" -maxdepth 2 -type f -name '*.deb' -exec cp {} "$out/" \;
+          find "$APP_DIR/src-tauri/target/release/bundle/appimage" -maxdepth 2 -type f -name '*.AppImage' ! -name 'linuxdeploy*.AppImage' ! -name 'appimagetool*.AppImage' -exec cp {} "$out/" \;
+          test -n "$(find "$out" -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$(find "$out" -maxdepth 1 -name '*.AppImage' -print -quit)"
+          if [ -n "$FLATPAK_MANIFEST" ]; then
+            cp "$FLATPAK_MANIFEST" "$out/"
+          fi
+          cd "$out"
+          sha256sum -- * > SHA256SUMS-arm64.txt
+          cat SHA256SUMS-arm64.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-prefix }}-arm64
+          path: ${{ runner.temp }}/out-arm64/
+          if-no-files-found: error
+
+  attach-release:
+    needs: [build-x64, build-arm64]
+    if: ${{ !cancelled() && (needs.build-x64.result == 'success' || needs.build-arm64.result == 'success') && (needs.build-x64.result != 'failure' && needs.build-arm64.result != 'failure') && inputs.attach-release && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download built artifacts and attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/release-assets"
+          mkdir -p "$dest"
+          gh run download "$RUN_ID" --repo "$REPO" --dir "$dest"
+          assets=()
+          while IFS= read -r -d '' f; do
+            assets+=("$f")
+          done < <(find "$dest" -type f -print0)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No Linux release artifacts downloaded for $TAG"
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber --repo "$REPO"
+          else
+            gh release create "$TAG" "${assets[@]}" --repo "$REPO" --title "$TAG" --generate-notes
+          fi

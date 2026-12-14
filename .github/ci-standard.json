@@ -6,6 +6,30 @@
         "runner"
       ],
       "why": "Compile-verifies the reference Tauri 2 host across Linux, macOS, and Windows targets on path-filtered PRs and main pushes."
+    },
+    "store-build.yml/mac": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Unsigned universal macOS .app packaging uses macos-latest."
+    },
+    "store-build.yml/mac-signed": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Signed Mac App Store .pkg packaging requires Xcode codesign and productbuild on macos-latest on refs/heads/main."
+    },
+    "store-build.yml/windows": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Windows Tauri build and makeappx.exe MSIX packaging run only on windows-latest."
+    },
+    "linux-build.yml/build-arm64": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Builds native Linux ARM64 .deb and .AppImage bundles on ubuntu-24.04-arm."
     }
   }
 }
