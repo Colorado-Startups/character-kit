@@ -492,7 +492,7 @@ pub async fn oauth_loopback_start<R: Runtime>(
 
     let slot = {
         let mut map = state.oauth_pending.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = map.entry(provider_id.clone()).or_insert_with(PendingOAuth::default);
+        let entry = map.entry(provider_id.clone()).or_default();
         let (generation, cancel_rx) = entry.slot.begin();
         entry.generation = generation;
         entry.flow = None;
