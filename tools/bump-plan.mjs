@@ -86,22 +86,64 @@ function stripTomlComment(line) {
   return line.trim();
 }
 
-function isDepsSectionHeader(sectionNoSpace) {
-  if (
-    /^\[(?:workspace\.)?(?:build-|dev-)?dependencies\]$/.test(sectionNoSpace) ||
-    /^\[target\.(?:'[^']+'|"[^"]+"|[A-Za-z0-9_.-]+)\.(?:build-|dev-)?dependencies\]$/.test(sectionNoSpace)
-  ) {
-    return { kind: 'table', crateKey: '' };
+function parseTomlKeyToken(src, pos) {
+  if (pos >= src.length) return null;
+  if (src[pos] === '"' || src[pos] === "'") {
+    const q = src[pos];
+    let i = pos + 1;
+    let escaped = false;
+    let out = '';
+    while (i < src.length) {
+      const ch = src[i];
+      if (q === '"' && ch === '\\' && !escaped) {
+        escaped = true;
+        i += 1;
+        continue;
+      }
+      if (ch === q && !escaped) {
+        return { key: out, next: i + 1 };
+      }
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else {
+        out += ch;
+      }
+      i += 1;
+    }
+    return null;
   }
-  const sub =
-    /^\[(?:workspace\.)?(?:build-|dev-)?dependencies\.([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\]$/.exec(
-      sectionNoSpace
-    ) ??
-    /^\[target\.(?:'[^']+'|"[^"]+"|[A-Za-z0-9_.-]+)\.(?:build-|dev-)?dependencies\.([A-Za-z0-9_-]+|"[^"]+"|'[^']+')\]$/.exec(
-      sectionNoSpace
-    );
-  if (sub) {
-    return { kind: 'subtable', crateKey: unquoteTomlKey(sub[1]) };
+  let i = pos;
+  while (i < src.length && /[A-Za-z0-9_.-]/.test(src[i]) && src[i] !== '.') {
+    i += 1;
+  }
+  return i > pos ? { key: src.slice(pos, i), next: i } : null;
+}
+
+function isDepsSectionHeader(sectionNoSpace) {
+  if (!sectionNoSpace.startsWith('[') || !sectionNoSpace.endsWith(']')) {
+    return { kind: 'other', crateKey: '' };
+  }
+  let inner = sectionNoSpace.slice(1, -1);
+  if (inner.startsWith('target.')) {
+    const parsedTarget = parseTomlKeyToken(inner, 7);
+    if (!parsedTarget || inner[parsedTarget.next] !== '.') {
+      return { kind: 'other', crateKey: '' };
+    }
+    inner = inner.slice(parsedTarget.next + 1);
+  } else if (inner.startsWith('workspace.')) {
+    inner = inner.slice(10);
+  }
+  for (const depPrefix of ['dependencies', 'dev-dependencies', 'build-dependencies']) {
+    if (inner === depPrefix) {
+      return { kind: 'table', crateKey: '' };
+    }
+    if (inner.startsWith(`${depPrefix}.`)) {
+      const parsedCrate = parseTomlKeyToken(inner, depPrefix.length + 1);
+      if (parsedCrate && parsedCrate.next === inner.length) {
+        return { kind: 'subtable', crateKey: parsedCrate.key };
+      }
+    }
   }
   return { kind: 'other', crateKey: '' };
 }
@@ -269,10 +311,17 @@ function findAncestorLockDir(startDir, rootDir, lockName) {
 }
 
 function defaultRunCommand(cmd, args, opts) {
-  execFileSync(cmd, args, { ...opts, stdio: 'pipe' });
+  try {
+    execFileSync(cmd, args, { ...opts, stdio: opts.quietErrors ? 'ignore' : 'pipe' });
+  } catch (err) {
+    if (opts.quietErrors) {
+      throw new Error(`${cmd} lockfile refresh exited with status ${err?.status ?? 1}`);
+    }
+    throw err;
+  }
 }
 
-function detectKitCratesInLock(lockText) {
+function detectKitCratesInLock(lockText, manifestText = '') {
   const pkgs = new Set();
   let curName = '';
   let curSource = '';
@@ -295,11 +344,15 @@ function detectKitCratesInLock(lockText) {
     if (src) curSource = src[1];
   }
   flush();
-  for (const crate of KIT_CRATES) pkgs.add(crate);
+  if (pkgs.size === 0 && manifestText) {
+    for (const crate of KIT_CRATES) {
+      if (manifestText.includes(crate)) pkgs.add(crate);
+    }
+  }
   return [...pkgs];
 }
 
-function refreshAffectedLockfiles(absDir, changedFiles, runCommand) {
+function refreshAffectedLockfiles(absDir, changedFiles, runCommand, quietErrors) {
   const cleanEnv = sanitizeSubprocessEnv();
   const extraChanged = [];
   const cargoDirs = new Set();
@@ -318,13 +371,16 @@ function refreshAffectedLockfiles(absDir, changedFiles, runCommand) {
 
   for (const lockDir of cargoDirs) {
     const lockPath = join(lockDir, 'Cargo.lock');
+    const manifestPath = join(lockDir, 'Cargo.toml');
     const prev = readFileSync(lockPath, 'utf8');
-    const pkgs = detectKitCratesInLock(prev);
-    const args = ['update', '--manifest-path', join(lockDir, 'Cargo.toml')];
+    const manifestText = existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : '';
+    const pkgs = detectKitCratesInLock(prev, manifestText);
+    if (pkgs.length === 0) continue;
+    const args = ['update', '--manifest-path', manifestPath];
     for (const pkg of pkgs) {
       args.push('-p', pkg);
     }
-    runCommand('cargo', args, { cwd: lockDir, env: cleanEnv });
+    runCommand('cargo', args, { cwd: lockDir, env: cleanEnv, quietErrors });
     const next = readFileSync(lockPath, 'utf8');
     if (next !== prev) {
       extraChanged.push(relative(absDir, lockPath).replaceAll('\\', '/'));
@@ -337,6 +393,7 @@ function refreshAffectedLockfiles(absDir, changedFiles, runCommand) {
     runCommand('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], {
       cwd: lockDir,
       env: cleanEnv,
+      quietErrors,
     });
     const next = readFileSync(lockPath, 'utf8');
     if (next !== prev) {
@@ -350,7 +407,7 @@ function refreshAffectedLockfiles(absDir, changedFiles, runCommand) {
 /** Applies character-kit Cargo, workflow SHA, npm bumps, and optional lockfile refreshes across `repoDir`. */
 export function applyBumpPlan(
   repoDir,
-  { tag, sha, write = false, refreshLocks = false, runCommand = defaultRunCommand }
+  { tag, sha, write = false, refreshLocks = false, quietErrors = false, runCommand = defaultRunCommand }
 ) {
   const validTag = validateTag(tag);
   const validSha = validateSha(sha);
@@ -376,7 +433,7 @@ export function applyBumpPlan(
   }
 
   if (write && refreshLocks && changed.length > 0) {
-    for (const lockRel of refreshAffectedLockfiles(absDir, changed, runCommand)) {
+    for (const lockRel of refreshAffectedLockfiles(absDir, changed, runCommand, quietErrors)) {
       if (!changed.includes(lockRel)) changed.push(lockRel);
     }
   }
@@ -392,6 +449,7 @@ function main() {
   let sha = '';
   let write = false;
   let refreshLocks = false;
+  let quiet = false;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--dir' && args[i + 1]) {
       dir = args[i + 1];
@@ -406,6 +464,8 @@ function main() {
       write = true;
     } else if (args[i] === '--refresh-locks') {
       refreshLocks = true;
+    } else if (args[i] === '--quiet') {
+      quiet = true;
     } else {
       console.error(`Unknown or incomplete argument: ${args[i]}`);
       process.exit(2);
@@ -413,13 +473,17 @@ function main() {
   }
   if (!dir || !tag || !sha) {
     console.error(
-      'Usage: node tools/bump-plan.mjs --dir <path> --tag <vX.Y.Z> --sha <40-hex> [--write] [--refresh-locks]'
+      'Usage: node tools/bump-plan.mjs --dir <path> --tag <vX.Y.Z> --sha <40-hex> [--write] [--refresh-locks] [--quiet]'
     );
     process.exit(2);
   }
   try {
-    const result = applyBumpPlan(dir, { tag, sha, write, refreshLocks });
-    console.log(JSON.stringify(result, null, 2));
+    const result = applyBumpPlan(dir, { tag, sha, write, refreshLocks, quietErrors: quiet });
+    if (quiet) {
+      console.log(JSON.stringify({ tag: result.tag, changedCount: result.changed.length }));
+    } else {
+      console.log(JSON.stringify(result, null, 2));
+    }
   } catch (err) {
     console.error(err.message);
     process.exit(2);

@@ -50,6 +50,9 @@ test('rewriteCargoToml handles bare/quoted keys, case-insensitive URLs, inline a
     'git = "https://github.com/colorado-startups/character-kit.git"',
     'tag = "v0.1.0-alpha.1"',
     '',
+    '[target."cfg(target_os = \\"linux\\")".dependencies]',
+    'character-kit-core = { git = "https://github.com/Colorado-Startups/character-kit.git", tag = "v0.1.0-alpha.1" }',
+    '',
   ].join('\n');
 
   const out = rewriteCargoToml(input, 'v1.0.0');
@@ -69,6 +72,10 @@ test('rewriteCargoToml handles bare/quoted keys, case-insensitive URLs, inline a
   assert.match(
     out,
     /\[target\.'cfg\(desktop\)'\.dependencies\."tauri-plugin-character-kit"\]\ngit = "https:\/\/github\.com\/colorado-startups\/character-kit\.git"\ntag = "v1\.0\.0"/
+  );
+  assert.match(
+    out,
+    /\[target\."cfg\(target_os = \\"linux\\"\)"\.dependencies\]\ncharacter-kit-core = \{ git = "https:\/\/github\.com\/Colorado-Startups\/character-kit\.git", tag = "v1\.0\.0" \}/
   );
 });
 
@@ -193,8 +200,13 @@ test('applyBumpPlan respects write and refreshLocks flags with credential-stripp
       'package.json',
     ]);
     assert.equal(calls.length, 2);
-    assert.equal(calls[0].cmd, 'cargo');
-    assert.ok(calls[0].args.includes('update'));
+    assert.deepEqual(calls[0].args, [
+      'update',
+      '--manifest-path',
+      join(dir, 'app', 'src-tauri', 'Cargo.toml'),
+      '-p',
+      'character-kit-core',
+    ]);
     assert.equal(calls[1].cmd, 'npm');
     assert.ok(calls[1].args.includes('--ignore-scripts'));
     assert.ok(calls[1].args.includes('--package-lock-only'));
