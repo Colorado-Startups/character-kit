@@ -295,6 +295,61 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     writeFileSync(
       xmlPath,
       origXml
+        .replace('<Applications>', '<CustomNote><![CDATA[unterminated cdata</CustomNote><Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const badCdataRes = validateStoreApp(dir);
+    assert.equal(badCdataRes.ok, false);
+    assert.ok(badCdataRes.errors.some((e) => e.includes('unterminated CDATA section')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<?custom unterminated pi <Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const badPiRes = validateStoreApp(dir);
+    assert.equal(badPiRes.ok, false);
+    assert.ok(badPiRes.errors.some((e) => e.includes('unterminated processing instruction')));
+
+    writeFileSync(
+      xmlPath,
+      `${origXml.replace('Executable="sample-character.exe"', 'Executable="helper.exe"')}<BrokenTag attr="1"`
+    );
+    const badTagRes = validateStoreApp(dir);
+    assert.equal(badTagRes.ok, false);
+    assert.ok(badTagRes.errors.some((e) => e.includes('unterminated XML tag')));
+
+    // Processing instruction with <!--, >, or fake Application tag is safely ignored; quoted > in attrs works;
+    // CDATA-wrapped required placeholder passes while PI cannot satisfy structural manifest capabilities.
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace(
+          '{{PUBLISHER_DISPLAY_NAME}}',
+          '<![CDATA[{{PUBLISHER_DISPLAY_NAME}}]]>'
+        )
+        .replace(
+          '<Applications>',
+          '<?custom <!-- > <Application Executable="fake.exe" /> ?><CustomAttr Label="A > B" /><Applications>'
+        )
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<rescap:Capability Name="runFullTrust" />', '<?custom <rescap:Capability Name="runFullTrust" /> ?>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    const piCapRes = validateStoreApp(dir);
+    assert.equal(piCapRes.ok, false);
+    assert.ok(piCapRes.errors.some((e) => e.includes('runFullTrust')));
+
+    writeFileSync(
+      xmlPath,
+      origXml
         .replace('<Applications>', '<!-- {{EXECUTABLE}} --><Applications>')
         .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
     );
