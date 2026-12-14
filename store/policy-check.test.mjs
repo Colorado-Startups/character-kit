@@ -233,6 +233,50 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
       origXml.replace('Executable="sample-character.exe"', "Executable = 'helper.exe'")
     );
     assert.equal(validateStoreApp(dir).ok, true);
+
+    // 9. Target cfg predicates (any/all/not) evaluate accurately for Windows Store builds.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(any(windows, unix))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(not(unix))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(not(windows))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    // 10. XML comments and namespace prefixes on Application are handled cleanly.
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(
+      xmlPath,
+      origXml
+        .replace('<Applications>', '<!-- <Application Executable="stale.exe" /> --><Applications>')
+        .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    const prefixedXml = origXml
+      .replace(
+        '<Package',
+        '<Package xmlns:foundation="http://schemas.microsoft.com/appx/manifest/foundation/windows10"'
+      )
+      .replace('<Application ', '<foundation:Application ')
+      .replace('</Application>', '</foundation:Application>')
+      .replace('Executable="sample-character.exe"', 'Executable="helper.exe"');
+    writeFileSync(xmlPath, prefixedXml);
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(xmlPath, prefixedXml.replace('Executable="helper.exe"', 'Executable="wrong.exe"'));
+    assert.equal(validateStoreApp(dir).ok, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -260,8 +304,8 @@ test('validateStoreApp enforces wildcard window isolation, prefixed approve perm
     assert.equal(validateStoreApp(dir).ok, true);
 
     const origDefault = JSON.parse(readFileSync(defaultCapPath, 'utf8'));
-    // Glob patterns beyond literal "*" that match approve-* (e.g. "*-1", "?pprove-*", "[a]pprove-*") are blocked.
-    for (const badGlob of ['*-1', '?pprove-*', '[a]pprove-*', '**']) {
+    // Glob patterns beyond literal "*" that match approve-* (including numbered dialogs like *approve-?? and *-2) are blocked.
+    for (const badGlob of ['*-1', '*-2', '*approve-??', '?pprove-*', '[a]pprove-*', '**']) {
       writeFileSync(
         defaultCapPath,
         JSON.stringify({ ...origDefault, windows: [badGlob] })

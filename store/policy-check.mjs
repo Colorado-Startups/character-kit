@@ -122,38 +122,51 @@ function matchCharClass(pattern, idx, ch) {
   return { matched: ch === '[', nextIdx: idx + 1 };
 }
 
-function globMatch(pattern, text) {
-  const m = pattern.length;
-  const n = text.length;
+const APPROVE_PREFIX = 'approve-';
+
+function charClassHasMatch(pattern, idx) {
+  let nextIdx = idx + 1;
+  for (let code = 32; code <= 126; code += 1) {
+    const cls = matchCharClass(pattern, idx, String.fromCharCode(code));
+    nextIdx = cls.nextIdx;
+    if (cls.matched) return { any: true, nextIdx };
+  }
+  return { any: false, nextIdx };
+}
+
+function windowGlobMatchesApprove(pattern) {
+  const p = String(pattern ?? '');
+  if (!p) return false;
+  const m = p.length;
   const memo = new Map();
-  const dp = (pi, ti) => {
-    const key = `${pi}:${ti}`;
+  const dp = (pi, stage) => {
+    const key = `${pi}:${stage}`;
     if (memo.has(key)) return memo.get(key);
     let res = false;
     if (pi === m) {
-      res = ti === n;
-    } else if (pattern[pi] === '*') {
-      res = dp(pi + 1, ti) || (ti < n && dp(pi, ti + 1));
-    } else if (ti < n && pattern[pi] === '?') {
-      res = dp(pi + 1, ti + 1);
-    } else if (ti < n && pattern[pi] === '[') {
-      const cls = matchCharClass(pattern, pi, text[ti]);
-      res = cls.matched && dp(cls.nextIdx, ti + 1);
-    } else if (ti < n && pattern[pi] === text[ti]) {
-      res = dp(pi + 1, ti + 1);
+      res = stage === APPROVE_PREFIX.length;
+    } else if (stage < APPROVE_PREFIX.length) {
+      const ch = APPROVE_PREFIX[stage];
+      if (p[pi] === '*') {
+        res = dp(pi + 1, stage) || dp(pi, stage + 1);
+      } else if (p[pi] === '?') {
+        res = dp(pi + 1, stage + 1);
+      } else if (p[pi] === '[') {
+        const cls = matchCharClass(p, pi, ch);
+        res = cls.matched && dp(cls.nextIdx, stage + 1);
+      } else {
+        res = p[pi] === ch && dp(pi + 1, stage + 1);
+      }
+    } else if (p[pi] === '[') {
+      const cls = charClassHasMatch(p, pi);
+      res = cls.any && dp(cls.nextIdx, stage);
+    } else {
+      res = dp(pi + 1, stage);
     }
     memo.set(key, res);
     return res;
   };
   return dp(0, 0);
-}
-
-function windowGlobMatchesApprove(pattern) {
-  const s = String(pattern ?? '');
-  if (!s) return false;
-  return ['approve-', 'approve-1', 'approve-prompt', 'approve-sign', 'approve-abcdefgh'].some((label) =>
-    globMatch(s, label)
-  );
 }
 
 function validateCapabilities(srcTauriDir, errors) {
@@ -292,7 +305,8 @@ export function validateStoreApp(appDir, opts = {}) {
     if (!existsSync(manifestPath)) {
       errors.push('Missing windows/AppxManifest.xml');
     } else {
-      const xml = readFileSync(manifestPath, 'utf8');
+      const rawXml = readFileSync(manifestPath, 'utf8');
+      const xml = rawXml.replace(/<!--[\s\S]*?-->/g, '');
       for (const ph of STORE_REQUIRED_PLACEHOLDERS) {
         if (!xml.includes(ph)) {
           errors.push(`AppxManifest.xml missing placeholder ${ph}`);
@@ -317,15 +331,27 @@ export function validateStoreApp(appDir, opts = {}) {
       }
       if (existsSync(cargoPath)) {
         const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
-        const exeMatch = /<Application\b[^>]*\bExecutable\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(xml);
-        const exeVal = (exeMatch?.[1] ?? exeMatch?.[2] ?? '').trim();
+        const FOUNDATION_NS = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
+        const appElements = extractXmlElements(xml).filter(
+          (el) =>
+            el.localName === 'Application' &&
+            ((el.prefix === '' && (!el.ns[''] || el.ns[''] === FOUNDATION_NS)) ||
+              (el.prefix !== '' && el.ns[el.prefix] === FOUNDATION_NS))
+        );
         if (validExes.length === 0) {
           errors.push('Cargo.toml declares no default-enabled Store executable');
-        } else if (!exeMatch || !exeVal) {
-          errors.push('AppxManifest.xml Application missing non-empty Executable attribute');
-        } else if (!exeVal.includes('{{')) {
-          if (!validExes.includes(exeVal)) {
-            errors.push(`AppxManifest.xml Executable "${exeVal}" must match built Cargo target (${validExes.join(', ')})`);
+        } else if (appElements.length === 0) {
+          errors.push('AppxManifest.xml missing foundation Application element');
+        } else {
+          for (const appEl of appElements) {
+            const exeVal = String(appEl.attrs.Executable ?? '').trim();
+            if (!exeVal) {
+              errors.push('AppxManifest.xml Application missing non-empty Executable attribute');
+            } else if (!exeVal.includes('{{') && !validExes.includes(exeVal)) {
+              errors.push(
+                `AppxManifest.xml Executable "${exeVal}" must match built Cargo target (${validExes.join(', ')})`
+              );
+            }
           }
         }
       }
@@ -371,8 +397,167 @@ function normalizeCargoPath(p) {
     .join('/');
 }
 
-function isWindowsTargetClause(clause) {
-  return /windows/i.test(clause) && !/(?:unix|linux|macos|darwin|apple)/i.test(clause);
+function extractXmlElements(cleanXml) {
+  const elements = [];
+  const nsStack = [Object.create(null)];
+  let i = 0;
+  const n = cleanXml.length;
+  while (i < n) {
+    const lt = cleanXml.indexOf('<', i);
+    if (lt === -1) break;
+    let j = lt + 1;
+    let quote = '';
+    while (j < n) {
+      const ch = cleanXml[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j += 1;
+    }
+    if (j >= n) break;
+    const rawTag = cleanXml.slice(lt + 1, j).trim();
+    i = j + 1;
+    if (!rawTag || rawTag.startsWith('?') || rawTag.startsWith('!')) continue;
+    if (rawTag.startsWith('/')) {
+      if (nsStack.length > 1) nsStack.pop();
+      continue;
+    }
+    const selfClosing = rawTag.endsWith('/');
+    const body = selfClosing ? rawTag.slice(0, -1).trim() : rawTag;
+    const nameMatch = /^([A-Za-z_][A-Za-z0-9_.:-]*)/.exec(body);
+    if (!nameMatch) continue;
+    const fullName = nameMatch[1];
+    const colonIdx = fullName.indexOf(':');
+    const prefix = colonIdx === -1 ? '' : fullName.slice(0, colonIdx);
+    const localName = colonIdx === -1 ? fullName : fullName.slice(colonIdx + 1);
+    const ns = Object.assign(Object.create(null), nsStack[nsStack.length - 1]);
+    const attrs = Object.create(null);
+    const attrSrc = body.slice(fullName.length);
+    const attrRe = /([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    for (let m = attrRe.exec(attrSrc); m !== null; m = attrRe.exec(attrSrc)) {
+      const aName = m[1];
+      const aVal = m[2] ?? m[3] ?? '';
+      if (aName === 'xmlns') {
+        ns[''] = aVal;
+      } else if (aName.startsWith('xmlns:')) {
+        ns[aName.slice(6)] = aVal;
+      } else {
+        attrs[aName] = aVal;
+      }
+    }
+    elements.push({ prefix, localName, attrs, ns });
+    if (!selfClosing) nsStack.push(ns);
+  }
+  return elements;
+}
+
+function unquoteTomlKeyPart(raw) {
+  const t = raw.trim();
+  if (t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1);
+  if (t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).replaceAll('\\"', '"').replaceAll('\\\\', '\\');
+  }
+  return t;
+}
+
+function tokenizeCfgExpr(src) {
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+    } else if (ch === '(' || ch === ')' || ch === ',' || ch === '=') {
+      tokens.push({ type: 'sym', val: ch });
+      i += 1;
+    } else if (ch === '"' || ch === "'") {
+      const q = ch;
+      i += 1;
+      let val = '';
+      while (i < src.length && src[i] !== q) {
+        if (q === '"' && src[i] === '\\' && i + 1 < src.length) {
+          i += 1;
+        }
+        val += src[i];
+        i += 1;
+      }
+      if (i >= src.length) return null;
+      i += 1;
+      tokens.push({ type: 'str', val });
+    } else if (/[A-Za-z0-9_-]/.test(ch)) {
+      let id = '';
+      while (i < src.length && /[A-Za-z0-9_-]/.test(src[i])) {
+        id += src[i];
+        i += 1;
+      }
+      tokens.push({ type: 'ident', val: id });
+    } else {
+      return null;
+    }
+  }
+  return tokens;
+}
+
+function evalWindowsCfgKv(key, val) {
+  if (key === 'target_os') return val === 'windows';
+  if (key === 'target_family') return val === 'windows';
+  if (key === 'target_env') return val === 'msvc';
+  if (key === 'target_arch') return val === 'x86_64';
+  if (key === 'target_pointer_width') return val === '64';
+  if (key === 'target_endian') return val === 'little';
+  if (key === 'target_vendor') return val === 'pc';
+  if (key === 'target_has_atomic') return ['8', '16', '32', '64', 'ptr'].includes(val);
+  return false;
+}
+
+function isWindowsTargetClause(rawClause) {
+  const clause = unquoteTomlKeyPart(rawClause);
+  if (!clause.startsWith('cfg(') || !clause.endsWith(')')) {
+    return /windows/i.test(clause) && !/(?:unix|linux|macos|darwin|apple|wasm)/i.test(clause);
+  }
+  const tokens = tokenizeCfgExpr(clause.slice(4, -1));
+  if (!tokens || tokens.length === 0) return false;
+  let pos = 0;
+  const parseExpr = () => {
+    const tok = tokens[pos];
+    if (!tok || tok.type !== 'ident') return null;
+    pos += 1;
+    const next = tokens[pos];
+    if (next && next.type === 'sym' && next.val === '(') {
+      pos += 1;
+      const args = [];
+      while (pos < tokens.length && !(tokens[pos].type === 'sym' && tokens[pos].val === ')')) {
+        const arg = parseExpr();
+        if (arg === null) return null;
+        args.push(arg);
+        if (tokens[pos]?.type === 'sym' && tokens[pos].val === ',') {
+          pos += 1;
+        } else {
+          break;
+        }
+      }
+      if (!(tokens[pos]?.type === 'sym' && tokens[pos].val === ')')) return null;
+      pos += 1;
+      if (tok.val === 'not') return args.length === 1 ? !args[0] : null;
+      if (tok.val === 'all') return args.every(Boolean);
+      if (tok.val === 'any') return args.some(Boolean);
+      return false;
+    }
+    if (next && next.type === 'sym' && next.val === '=') {
+      pos += 1;
+      const rhs = tokens[pos];
+      if (!rhs || rhs.type !== 'str') return null;
+      pos += 1;
+      return evalWindowsCfgKv(tok.val, rhs.val);
+    }
+    return tok.val === 'windows';
+  };
+  const res = parseExpr();
+  return res === true && pos === tokens.length;
 }
 
 function classifyDepsSection(section) {
