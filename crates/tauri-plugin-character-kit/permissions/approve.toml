@@ -1,0 +1,7 @@
+[[set]]
+identifier = "approve"
+description = "Approval window permissions only (approve_ready and approve_answer)"
+permissions = [
+  "allow-approve-ready",
+  "allow-approve-answer",
+]

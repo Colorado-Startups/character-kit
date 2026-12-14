@@ -1,0 +1,94 @@
+//! Shared Tauri 2 plugin providing the 25 standard native commands across all character apps.
+
+pub mod commands;
+pub mod config;
+pub mod keyring_store;
+pub mod state;
+
+use tauri::{
+    Manager, Runtime, WindowEvent,
+    plugin::{Builder, TauriPlugin},
+};
+
+pub use config::PluginConfig;
+pub use state::PluginState;
+
+/// Registers the 25 shared native commands and approval-window cleanup hooks on Tauri.
+pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> {
+    let plugin_state = PluginState::new(config)?;
+    Ok(Builder::new("character-kit")
+        .setup(move |app, _api| {
+            app.manage(plugin_state);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            let label = window.label();
+            if commands::is_approval_window_label(label)
+                && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed)
+            {
+                window.app_handle().state::<PluginState>().approval.cancel(label);
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::secret_has,
+            commands::secret_set,
+            commands::secret_delete,
+            commands::secret_clear_all,
+            commands::secret_get,
+            commands::approve_ready,
+            commands::approve_answer,
+            commands::cf_connect,
+            commands::cf_disconnect,
+            commands::cf_accounts,
+            commands::cf_deploy,
+            commands::cf_set_secrets,
+            commands::cf_remove,
+            commands::gh_device_start,
+            commands::gh_device_poll,
+            commands::gh_disconnect,
+            commands::gh_orgs,
+            commands::gh_create_repo,
+            commands::oauth_loopback_start,
+            commands::oauth_loopback_wait,
+            commands::http_request,
+            commands::fetch_public_https,
+            commands::save_download,
+            commands::state_load,
+            commands::state_save,
+        ])
+        .build())
+}
+
+#[cfg(test)]
+mod tests {
+    use character_kit_core::secrets::MemoryStore;
+
+    use super::*;
+
+    #[test]
+    fn config_validation_enforces_readable_subset_paths_and_approval_label_guard() {
+        let mut cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        cfg.writable_secrets = vec![String::from("app-secret"), String::from("webhook-secret")];
+        cfg.readable_secrets = vec![String::from("app-secret")];
+        cfg.validate().unwrap();
+
+        let state = PluginState::with_store(cfg.clone(), Box::new(MemoryStore::new())).unwrap();
+        state.secrets.set(&state.config.service_id, "app-secret", "val-1").unwrap();
+        assert_eq!(
+            state.secrets.get(&state.config.service_id, "app-secret").unwrap().as_deref(),
+            Some("val-1")
+        );
+
+        let mut bad_subset = cfg.clone();
+        bad_subset.readable_secrets = vec![String::from("not-writable")];
+        assert!(bad_subset.validate().is_err());
+
+        let mut bad_approval_path = cfg.clone();
+        bad_approval_path.approval_path = String::from("../approve.html");
+        assert!(bad_approval_path.validate().is_err());
+
+        assert!(commands::is_approval_window_label("approve-1"));
+        assert!(!commands::is_approval_window_label("main"));
+        assert!(!commands::is_approval_window_label("approve-"));
+    }
+}

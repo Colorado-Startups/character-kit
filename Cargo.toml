@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/character-kit-core"]
+members = ["crates/character-kit-core", "crates/tauri-plugin-character-kit"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 license = "Apache-2.0"
 repository = "https://github.com/Colorado-Startups/character-kit"

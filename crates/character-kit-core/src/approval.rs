@@ -11,7 +11,10 @@ use std::{
     },
 };
 
+use serde::Serialize;
 use tokio::sync::oneshot;
+
+use crate::bundle::{constant_time_eq, sha256_hex};
 
 /// One pending approval prompt label (`approve-<n>`) plus its one-shot decision receiver.
 pub struct ApprovalTicket {
@@ -19,8 +22,16 @@ pub struct ApprovalTicket {
     pub receiver: oneshot::Receiver<bool>,
 }
 
+/// Web-safe approval view returned by `approve_ready`: pairs payload text with its SHA-256 digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApprovalView {
+    pub payload: String,
+    pub digest: String,
+}
+
 struct PendingPrompt {
     payload: String,
+    digest: String,
     tx: oneshot::Sender<bool>,
 }
 
@@ -42,16 +53,49 @@ impl ApprovalGate {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let label = format!("approve-{id}");
         let (tx, rx) = oneshot::channel();
+        let digest = sha256_hex(payload.as_bytes());
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(label.clone(), PendingPrompt { payload, tx });
+            .insert(label.clone(), PendingPrompt { payload, digest, tx });
         ApprovalTicket { label, receiver: rx }
     }
 
     /// Returns the stored display payload for `label` while the prompt remains pending.
     pub fn payload(&self, label: &str) -> Option<String> {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).get(label).map(|p| p.payload.clone())
+    }
+
+    /// Returns both payload text and SHA-256 digest for `label` while the prompt remains pending.
+    pub fn view(&self, label: &str) -> Option<ApprovalView> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(label)
+            .map(|p| ApprovalView { payload: p.payload.clone(), digest: p.digest.clone() })
+    }
+
+    /// Records `approved` only after verifying `digest` when `approved == true`.
+    /// Cancelling (`approved == false`) always resolves immediately regardless of digest.
+    pub fn answer_with_digest(&self, label: &str, approved: bool, digest: &str) -> bool {
+        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if !approved {
+            if let Some(entry) = guard.remove(label) {
+                let _ = entry.tx.send(false);
+                return true;
+            }
+            return false;
+        }
+        let matches = guard.get(label).is_some_and(|entry| constant_time_eq(&entry.digest, digest));
+        if !matches {
+            return false;
+        }
+        if let Some(entry) = guard.remove(label) {
+            let _ = entry.tx.send(true);
+            true
+        } else {
+            false
+        }
     }
 
     /// Records the user's `approved` decision, clears state, and returns `true` if one was pending.
@@ -110,6 +154,18 @@ mod tests {
             let t3 = gate.open(String::from("Decline test"));
             assert!(gate.answer(&t3.label, false));
             assert!(!t3.receiver.await.unwrap());
+
+            let t4 = gate.open(String::from("Publish worker"));
+            let view = gate.view(&t4.label).unwrap();
+            assert_eq!(view.payload, "Publish worker");
+            assert!(!gate.answer_with_digest(&t4.label, true, "0000"));
+            assert_eq!(gate.pending_count(), 1);
+            assert!(gate.answer_with_digest(&t4.label, true, &view.digest));
+            assert!(t4.receiver.await.unwrap());
+
+            let t5 = gate.open(String::from("Cancel ignores digest"));
+            assert!(gate.answer_with_digest(&t5.label, false, ""));
+            assert!(!t5.receiver.await.unwrap());
         });
     }
 }
