@@ -145,6 +145,43 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     assert.equal(complexYaml.includes('enabled: false'), false);
     assert.ok(complexYaml.includes('  # keep sibling note'));
     assert.ok(complexYaml.includes('  keep_other:'));
+
+    // 8. Column-0 YAML comment after unmarked extension + blank line survives removal/replacement.
+    const colZeroYamlPath = path.join(dir, 'colzero.yaml');
+    fs.writeFileSync(colZeroYamlPath, 'extensions:\n  guildalf:\n    enabled: true\n\n# Office provider note\nprovider: office\n');
+    removeClientConfig({ filePath: colZeroYamlPath, slug: 'guildalf', clientId: 'goose' });
+    const colZeroAfter = fs.readFileSync(colZeroYamlPath, 'utf8');
+    assert.ok(colZeroAfter.includes('# Office provider note'));
+    assert.ok(colZeroAfter.includes('provider: office'));
+    assert.equal(colZeroAfter.includes('guildalf:'), false);
+
+    // 9. Single-line JSONC closing brace after `//`, trailing comma + comment, and empty object inner comments all survive edits.
+    const compactJsoncPath = path.join(dir, 'compact.json');
+    fs.writeFileSync(compactJsoncPath, '{"servers":{\n// Project servers\n"guildalf": {"type":"http","url":"https://guildalf.workers.dev/mcp"}}}\n');
+    removeClientConfig({ filePath: compactJsoncPath, slug: 'guildalf', clientId: 'copilot-vscode' });
+    const compactAfterRm = fs.readFileSync(compactJsoncPath, 'utf8');
+    assert.ok(compactAfterRm.includes('// Project servers'));
+    writeClientConfig({
+      filePath: compactJsoncPath,
+      clientId: 'copilot-vscode',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    const compactAfterAdd = fs.readFileSync(compactJsoncPath, 'utf8');
+    assert.ok(compactAfterAdd.includes('// Project servers'));
+
+    const trailingInlineCommentPath = path.join(dir, 'inline-comment.json');
+    fs.writeFileSync(
+      trailingInlineCommentPath,
+      '{\n  "servers": {\n    "keep": {"type": "http", "url": "https://keep.example.com/mcp"}, // keep note\n    "guildalf": {"type": "http", "url": "https://guildalf.workers.dev/mcp"}\n  }\n}\n',
+    );
+    removeClientConfig({ filePath: trailingInlineCommentPath, slug: 'guildalf', clientId: 'copilot-vscode' });
+    const inlineCommentAfter = fs.readFileSync(trailingInlineCommentPath, 'utf8');
+    assert.ok(inlineCommentAfter.includes('// keep note'));
+    const parsedInlineAfter = JSON.parse(inlineCommentAfter.replace('// keep note', ''));
+    assert.equal(parsedInlineAfter.servers.keep.url, 'https://keep.example.com/mcp');
+    assert.equal(Object.hasOwn(parsedInlineAfter.servers, 'guildalf'), false);
     const flowYamlPath = path.join(dir, 'flow.yaml');
     fs.writeFileSync(flowYamlPath, 'extensions: { existing: { enabled: true } }\n');
     assert.throws(() => writeClientConfig({

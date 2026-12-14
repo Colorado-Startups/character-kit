@@ -324,9 +324,23 @@ function findJsonObjectProperties(raw, openBraceIdx) {
   return { closeBraceIdx: i, props };
 }
 
+function findLineIndentStart(raw, idx) {
+  let pos = idx;
+  while (pos > 0 && (raw[pos - 1] === ' ' || raw[pos - 1] === '\t')) {
+    pos -= 1;
+  }
+  return pos;
+}
+
 function insertIntoJsonObject(raw, openBraceIdx, closeBraceIdx, props, propText) {
   if (props.length === 0) {
-    return `${raw.slice(0, openBraceIdx + 1)}\n${propText}\n${raw.slice(closeBraceIdx)}`;
+    const closeIndentStart = findLineIndentStart(raw, closeBraceIdx);
+    if (raw.slice(openBraceIdx + 1, closeBraceIdx).trim() === '') {
+      return `${raw.slice(0, openBraceIdx + 1)}\n${propText}\n${raw.slice(closeIndentStart)}`;
+    }
+    const beforeClose = raw.slice(0, closeIndentStart);
+    const sep = beforeClose.endsWith('\n') || beforeClose.endsWith('\r') ? '' : '\n';
+    return `${beforeClose}${sep}${propText}\n${raw.slice(closeIndentStart)}`;
   }
   const last = props[props.length - 1];
   if (last.commaIdx !== -1) {
@@ -360,19 +374,27 @@ function upsertJsonConfig(existingRaw, kind, slug, url) {
   if (existingRaw[rootOpen] === '{') {
     const rootObj = findJsonObjectProperties(existingRaw, rootOpen);
     const rootProp = rootObj.props.find((p) => p.key === spec.rootKey);
+    let candidate = null;
     if (!rootProp) {
       const block = `  ${JSON.stringify(spec.rootKey)}: {\n    ${JSON.stringify(slug)}: ${JSON.stringify(entry, null, 2).replaceAll('\n', '\n    ')}\n  }`;
-      return insertIntoJsonObject(existingRaw, rootOpen, rootObj.closeBraceIdx, rootObj.props, block);
-    }
-    if (existingRaw[rootProp.valStart] === '{') {
+      candidate = insertIntoJsonObject(existingRaw, rootOpen, rootObj.closeBraceIdx, rootObj.props, block);
+    } else if (existingRaw[rootProp.valStart] === '{') {
       const secObj = findJsonObjectProperties(existingRaw, rootProp.valStart);
       const slugProp = secObj.props.find((p) => p.key === slug);
       const formattedVal = JSON.stringify(entry, null, 2).replaceAll('\n', '\n    ');
       if (slugProp) {
-        return `${existingRaw.slice(0, slugProp.valStart)}${formattedVal}${existingRaw.slice(slugProp.valEnd)}`;
+        candidate = `${existingRaw.slice(0, slugProp.valStart)}${formattedVal}${existingRaw.slice(slugProp.valEnd)}`;
+      } else {
+        const line = `    ${JSON.stringify(slug)}: ${formattedVal}`;
+        candidate = insertIntoJsonObject(existingRaw, rootProp.valStart, secObj.closeBraceIdx, secObj.props, line);
       }
-      const line = `    ${JSON.stringify(slug)}: ${formattedVal}`;
-      return insertIntoJsonObject(existingRaw, rootProp.valStart, secObj.closeBraceIdx, secObj.props, line);
+    }
+    if (candidate !== null) {
+      const validated = parseJsonc(candidate);
+      if (!validated || typeof validated !== 'object' || Array.isArray(validated)) {
+        throw new Error('Failed to validate updated JSONC document');
+      }
+      return candidate;
     }
   }
 
@@ -409,23 +431,29 @@ function removeJsonConfig(existingRaw, kind, slug) {
       const idx = secObj.props.findIndex((p) => p.key === slug);
       if (idx !== -1) {
         const target = secObj.props[idx];
-        let start = target.keyStart;
-        while (start > rootProp.valStart + 1 && (existingRaw[start - 1] === ' ' || existingRaw[start - 1] === '\t')) {
-          start -= 1;
-        }
+        const start = findLineIndentStart(existingRaw, target.keyStart);
         let end = target.commaIdx !== -1 ? target.commaIdx + 1 : target.valEnd;
-        if (target.commaIdx === -1 && idx > 0 && secObj.props[idx - 1].commaIdx !== -1) {
-          start = secObj.props[idx - 1].commaIdx;
-          if (existingRaw[start - 1] === '\n' || existingRaw[start - 1] === '\r') {
-            start -= 1;
-          }
+        let checkAfter = end;
+        while (checkAfter < existingRaw.length && (existingRaw[checkAfter] === ' ' || existingRaw[checkAfter] === '\t')) {
+          checkAfter += 1;
         }
-        if (existingRaw[end] === '\r' && existingRaw[end + 1] === '\n') end += 2;
-        else if (existingRaw[end] === '\n') end += 1;
-        else if (start > rootProp.valStart + 1 && existingRaw[start - 1] === '\n') start -= 1;
+        if (existingRaw[checkAfter] === '\r' && existingRaw[checkAfter + 1] === '\n') {
+          end = checkAfter + 2;
+        } else if (existingRaw[checkAfter] === '\n') {
+          end = checkAfter + 1;
+        }
+        let candidate = `${existingRaw.slice(0, start)}${existingRaw.slice(end)}`;
+        if (target.commaIdx === -1 && idx > 0 && secObj.props[idx - 1].commaIdx !== -1) {
+          const prevComma = secObj.props[idx - 1].commaIdx;
+          candidate = `${candidate.slice(0, prevComma)}${candidate.slice(prevComma + 1)}`;
+        }
+        const validated = parseJsonc(candidate);
+        if (!validated || typeof validated !== 'object' || Array.isArray(validated)) {
+          throw new Error('Failed to validate JSONC document after removal');
+        }
         return {
           changed: true,
-          content: `${existingRaw.slice(0, start)}${existingRaw.slice(end)}`,
+          content: candidate,
         };
       }
     }
@@ -687,6 +715,7 @@ function removeYamlExtensionEntry(raw, slug) {
 
   for (const line of lines) {
     if (line === startMarker) {
+      if (skipping) endSkipAndFlush();
       skippingMarkers = true;
       removed = true;
       continue;
@@ -708,7 +737,7 @@ function removeYamlExtensionEntry(raw, slug) {
 
     if (inExtensions) {
       const trimmed = line.trim();
-      if (trimmed === '' || (line.startsWith('  #') && !line.startsWith('   '))) {
+      if (trimmed === '' || (trimmed.startsWith('#') && !line.startsWith('   '))) {
         if (skipping) {
           buffered.push(line);
         } else {
