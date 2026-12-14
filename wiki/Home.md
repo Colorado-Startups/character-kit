@@ -38,29 +38,29 @@ flowchart TB
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.1` (`49aae77`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.1`; npm `@colorado-startups/character-kit` & Trusted Publisher (`release.yml` + `NPM_OIDC_ENABLED=true`) live (`Q5`) |
-| `#7` | Phase 4: `9/9` Store Apps on `character-kit` & `store-build.yml` | ✅ Done | All `9` Store apps migrated; all `9/9` Cloudflare OAuth PKCE clients `Public` + `Verified` (`9/9` DNS TXT live) & `4/4` `Iv23li` GitHub Apps set (`Q4`); `1` store repo defers `ci-standard.yml` |
+| `#7` | Phase 4: `9/9` Store Apps on `character-kit` & `store-build.yml` | ✅ Done | All `9` Store apps migrated, `9/9` Cloudflare OAuth PKCE clients `Public` + `Verified`, and `4/4` fine-grained GitHub Apps set (`Q4`); `1` store repo defers `ci-standard.yml` |
 | `#8` | Phase 5: `9/9` Free Linux OSS Shells, Pin Schema & Family Alignment | ✅ Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), and [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux OSS engines). [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) extended `pin/`, and `11/11` canonical `product.lock` consumers pass `pin/check.mjs`. `0/9` engines publish bare OAuth protected-resource metadata ([`guildalf#43`](https://github.com/Colorado-Startups/guildalf/pull/43), [`leaderbeard#27`](https://github.com/Colorado-Startups/leaderbeard/pull/27), [`perkules#22`](https://github.com/Colorado-Startups/perkules/pull/22)). `1` shared Bastion CI pin covers `36` workflow callers at `0719662`. |
 
 ## Track 6 Remaining Work (Unblocked Post-Q4/Q5)
 
 ```mermaid
 flowchart LR
-  T6A["6A: Assistwen CF Fallback,<br/>Perkules/Webseidon Win Verify<br/>& v1.1.2 OIDC Validation"] --> T6B["6B: Adopt @colorado-startups/character-kit<br/>6 JS Engines (12->18), 51->1 Client Lists,<br/>7->1 MCP Version Sets"]
-  T6B --> T6C["6C: Thin Store Wrappers<br/>7/9 Listeners -> 0/9 Plugin"]
-  T6C --> T6E["6E (Q6): Apple U9VQ794NK3<br/>+ 3 MS Partner Center Reservations"]
+  T6A["6A: Post-Q4/Q5 Verify and v1.1.2 OIDC"] --> T6B["6B: 6 JS Engines on Kit, 1 Registry, 1 MCP Set"]
+  T6B --> T6C["6C: Thin Store Wrappers (0/9 Listeners)"]
+  T6C --> T6E["6E (Q6): Apple Org and 3 Store Listings"]
 ```
 
 | Order | Track | Current (`family-report.mjs`) | Goal |
 |---:|---|---|---|
-| `1` | **6A. Post-Q4/Q5 Verify & OIDC (`v1.1.2`)** | `assistwen-pro#41` fallback + `perkules-pro`/`webseidon-pro` MSIX + `v1.1.2` tag | Validate npm Trusted Publisher before Dec 16, 2026 |
+| `1` | **6A. Post-Q4/Q5 Verify & OIDC (`v1.1.2`)** | Store CF fallback + MSIX verify + `v1.1.2` tag | Validate npm Trusted Publisher before Dec 16, 2026 |
 | `2` | **6B. npm Kit, Registry & MCP Unification** | `12/18` on kit, `51` client lists (`15` repos), `7` MCP version sets | `18/18` on kit, `1` registry, `1` MCP version set |
 | `3` | **6C. Thin Store Wrappers** | `7/9` Store apps have custom sign-in listeners (`11,071` Rust lines) | `0/9` custom listeners via `tauri-plugin-character-kit` |
-| `4` | **6D. Remaining CI Standard** | `16/18` on Bastion `ci-standard.yml` (`legallas-pro#362` deferred) | `18/18` once upstream Bastion tags `>= feedd40` |
-| `5` | **6E. Store Portals (`Q6` Owner Gate)** | Apple `U9VQ794NK3` Pending; MS Partner Center `6/9` apps | Signed Mac `.pkg` + `9/9` Store submissions |
+| `4` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` store repo deferred) | `18/18` once upstream Bastion tags `>= feedd40` |
+| `5` | **6E. Store Portals (`Q6` Owner Gate)** | Apple org enrollment pending; `6/9` Windows listings reserved | Signed Mac `.pkg` + `9/9` Store submissions |
 
 ## Governance Baseline (`19/19` Boards & Wikis Live)
 
-All `19` repositories (`character-kit`, `9` OSS engines, `9` `-pro` Store apps) carry initialized GitHub Wikis and dedicated Project V2 boards synced to these tracks.
+All `19` repositories (`character-kit`, `9` OSS engines, `9` Store apps) carry initialized GitHub Wikis and dedicated Project V2 boards synced to these tracks.
 
 ## Wiki Map
 

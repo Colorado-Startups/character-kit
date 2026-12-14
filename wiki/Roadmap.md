@@ -29,9 +29,9 @@ flowchart LR
 | `#4` | **1c. Store CI & Canary** | `store-build.yml`, `linux-build.yml`, Spike `#3` | ✅ PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml@36b71dfc`), `v1.1.1` (`49aae77`) |
 | `#5` | **3. Worker Base (Parallel)** | `/mcp`, Pack, Registry & Conformance | ✅ PRs `#27`-`#30` merged: SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; `@colorado-startups/character-kit` (`Q5` npm OIDC + `NPM_OIDC_ENABLED=true`) live |
-| `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` | ✅ `9/9` Store apps migrated, `9/9` Cloudflare PKCE `Public` + `Verified`, `4/4` `Iv23li` GitHub Apps set (`Q4`), `9/9` ACLs, `0/9` web Worker overrides, `0/9` classic scopes |
-| `#8` | **5. 9 Linux OSS Shells & Pins** | `legallas`, `assistwen`, `linken` + pins | ✅ `9/9` Linux engines (`legallas#235`, `assistwen#59`, `linken#282`). `PR #39` `pin/` schema + `11/11` `product.lock` pass. `0/9` bare OAuth metadata; `36` CI callers unified at `0719662` (`16/18` on `ci-standard.yml`) |
-| `#9` | **6A-6E. Post-Q4/Q5 Consolidation & Launch** | `character-kit` + `18` product repos | 🚀 **Active:** Track `6A` (`assistwen-pro#41`, `v1.1.2` OIDC validation), Track `6B` (`6` JS engines, `51->1` client lists, `7->1` MCP version sets), Track `6C` (`7/9` Store listeners -> `0`), `Q6` (`U9VQ794NK3` + `3` MS reservations) |
+| `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` | ✅ `9/9` Store apps migrated, `9/9` Cloudflare PKCE `Public` + `Verified`, and `4/4` fine-grained GitHub Apps set (`Q4`) |
+| `#8` | **5. 9 Linux OSS Shells & Pins** | `legallas`, `assistwen`, `linken` + pins | ✅ `9/9` Linux engines (`legallas#235`, `assistwen#59`, `linken#282`). `PR #39` `pin/` + `11/11` `product.lock` pass; `36` CI callers at `0719662` |
+| `#9` | **6A-6E. Post-Q4/Q5 Consolidation & Launch** | `character-kit` + `18` product repos | 🚀 **Active:** Track `6A` (`v1.1.2` OIDC validation), Track `6B` (`6` JS engines, `51->1` client lists, `7->1` MCP sets), Track `6C` (`7/9` listeners -> `0`), `Q6` (Store portals) |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 
@@ -51,7 +51,7 @@ flowchart LR
 | **Q1. Game Mechanics** | Share headless quest/XP state, completion rules, sample mode, and audio mute; keep arenas, art, and themes bespoke | Minimizes Apple Guideline 4.3(a) look-alike risk |
 | **Q2. AI Desktop Tiers** | Assume buyers use top-tier AI Desktop plans (Max, Ultra, Team); ship 1 dedicated `/mcp` Worker per app | No shared family proxy needed in Phase 3 |
 | **Q3. Linux OSS Shells** | Open-source the 3 remaining private desktop shells (`Linken`, `Assistwen`, `Legallas`) in Phase 5 | `9/9` free Linux apps build on public runners. Store repos become thin wrappers |
-| **Q4. CF OAuth & GH Apps** | `9/9` Public & Verified Cloudflare OAuth PKCE clients (`9/9` DNS TXT live) + `4/4` `Iv23li` Device Flow GitHub Apps (`Q4` Done) | Clean per-app buyer consent and zero secret Store builds |
+| **Q4. CF OAuth & GH Apps** | `9/9` Public Cloudflare PKCE clients + `4/4` fine-grained Device Flow GitHub Apps (`Q4` Done) | Per-app buyer consent and secret-free Store builds |
 | **Q5. Package Rollout** | `@colorado-startups/character-kit` published with GitHub Actions Trusted Publisher (`release.yml`) and `NPM_OIDC_ENABLED=true` (`Q5` Done) | Unlocks automated 6-JS-engine npm adoption toward `18/18` |
 
 ## Phase 0 Empirical Spikes
