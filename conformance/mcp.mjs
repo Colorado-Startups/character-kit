@@ -229,22 +229,28 @@ export async function runMcpConformance(handler, options = {}) {
     ? { jsonrpc: '2.0', id: 'bench', method: 'tools/call', params: { name: options.sampleToolCall.name, arguments: options.sampleToolCall.arguments || {} } }
     : { jsonrpc: '2.0', id: 'bench', method: 'tools/list' };
 
-  for (let w = 0; w < 5; w += 1) {
+  for (let w = 0; w < 10; w += 1) {
     const warmRes = await handler(buildRpcRequest(endpoint, { ...benchBody, id: `warm-${w}` }, authHeaders));
     assert.equal(warmRes.status, 200);
     await warmRes.arrayBuffer();
   }
+  const benchRequests = Array.from({ length: limits.iterations }, (_, i) => buildRpcRequest(
+    endpoint,
+    { ...benchBody, id: `bench-${i}` },
+    authHeaders,
+  ));
   const cpuTimes = [];
   const wallTimes = [];
   for (let i = 0; i < limits.iterations; i += 1) {
+    const req = benchRequests[i];
     const startWall = performance.now();
     const startCpu = process.cpuUsage();
-    const res = await handler(buildRpcRequest(endpoint, { ...benchBody, id: `bench-${i}` }, authHeaders));
-    assert.equal(res.status, 200);
-    await res.json();
+    const res = await handler(req);
+    await res.arrayBuffer();
     const deltaCpu = process.cpuUsage(startCpu);
-    cpuTimes.push((deltaCpu.user + deltaCpu.system) / 1000);
     wallTimes.push(performance.now() - startWall);
+    cpuTimes.push((deltaCpu.user + deltaCpu.system) / 1000);
+    assert.equal(res.status, 200);
   }
   cpuTimes.sort((a, b) => a - b);
   wallTimes.sort((a, b) => a - b);

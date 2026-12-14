@@ -182,6 +182,18 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     const parsedInlineAfter = JSON.parse(inlineCommentAfter.replace('// keep note', ''));
     assert.equal(parsedInlineAfter.servers.keep.url, 'https://keep.example.com/mcp');
     assert.equal(Object.hasOwn(parsedInlineAfter.servers, 'guildalf'), false);
+
+    // 10. Marker pair inside an unmarked YAML extension does not strand child fields after `# character-kit:end`.
+    const splitMarkerYamlPath = path.join(dir, 'split-marker.yaml');
+    fs.writeFileSync(
+      splitMarkerYamlPath,
+      'extensions:\n  guildalf:\n    enabled: true\n  # character-kit:begin guildalf\n  # character-kit:end guildalf\n    uri: "https://previous.example/split-mcp"\n  keep:\n    enabled: true\n',
+    );
+    removeClientConfig({ filePath: splitMarkerYamlPath, slug: 'guildalf', clientId: 'goose' });
+    const splitAfterRm = fs.readFileSync(splitMarkerYamlPath, 'utf8');
+    assert.equal(splitAfterRm.includes('/split-mcp'), false);
+    assert.equal(splitAfterRm.includes('guildalf:'), false);
+    assert.ok(splitAfterRm.includes('  keep:\n    enabled: true'));
     const flowYamlPath = path.join(dir, 'flow.yaml');
     fs.writeFileSync(flowYamlPath, 'extensions: { existing: { enabled: true } }\n');
     assert.throws(() => writeClientConfig({

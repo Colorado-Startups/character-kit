@@ -715,7 +715,6 @@ function removeYamlExtensionEntry(raw, slug) {
 
   for (const line of lines) {
     if (line === startMarker) {
-      if (skipping) endSkipAndFlush();
       skippingMarkers = true;
       removed = true;
       continue;
