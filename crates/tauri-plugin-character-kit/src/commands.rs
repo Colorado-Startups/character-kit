@@ -200,18 +200,18 @@ pub async fn cf_connect<R: Runtime>(
 #[tauri::command]
 pub async fn cf_disconnect(state: State<'_, PluginState>) -> Result<(), String> {
     state.cf_slot.cancel();
-    let token = {
+    let (token, clear_res) = {
         let mut guard = state.cf_token.lock().unwrap_or_else(|e| e.into_inner());
         let taken = guard.take();
-        state.clear_cf_token();
-        taken
+        let res = state.clear_cf_token();
+        (taken, res)
     };
     if let (Some(tok), Some(provider)) = (token, state.config.cf_provider.clone())
         && let Some(bearer) = tok.bearer()
     {
         let _ = oauth::revoke(&state.http, &provider, bearer).await;
     }
-    Ok(())
+    clear_res
 }
 
 #[tauri::command]
@@ -263,6 +263,12 @@ pub async fn cf_deploy<R: Runtime>(
         .map(cloudflare::validate_d1_name)
         .transpose()
         .map_err(|e| e.to_string())?;
+    // Pre-validate upload metadata and multipart body before requesting approval or creating D1.
+    bundle
+        .form_with_d1_binding(
+            clean_d1_name.as_ref().map(|_| "00000000-0000-4000-8000-000000000000"),
+        )
+        .map_err(|e| e.to_string())?;
     let exists = api.script_exists(&acct, &clean_script).await.map_err(|e| e.to_string())?;
     let existing_d1 = match clean_d1_name.as_deref() {
         Some(name) => api.find_d1(&acct, name).await.map_err(|e| e.to_string())?,
@@ -293,20 +299,21 @@ pub async fn cf_deploy<R: Runtime>(
     let fresh_bearer = state.cf_bearer()?;
     let api = cloudflare::Api::new(&state.http, &fresh_bearer);
 
-    let d1_id = match clean_d1_name.as_deref() {
+    let (d1_id, d1_plan) = match clean_d1_name.as_deref() {
         Some(name) => {
             let db = api.ensure_d1_database(&acct, name).await.map_err(|e| e.to_string())?;
-            let plan = bundle.migration_plan();
-            if !plan.is_empty() {
-                api.apply_d1_migrations(&acct, &db.uuid, &plan).await.map_err(|e| e.to_string())?;
-            }
-            Some(db.uuid)
+            (Some(db.uuid), bundle.migration_plan())
         }
-        None => None,
+        None => (None, Vec::new()),
     };
 
     let (content_type, body) =
         bundle.form_with_d1_binding(d1_id.as_deref()).map_err(|e| e.to_string())?;
+    if let Some(ref uuid) = d1_id
+        && !d1_plan.is_empty()
+    {
+        api.apply_d1_migrations(&acct, uuid, &d1_plan).await.map_err(|e| e.to_string())?;
+    }
     api.upload_script(&acct, &clean_script, &content_type, body)
         .await
         .map_err(|e| e.to_string())?;
@@ -435,9 +442,8 @@ pub async fn gh_device_poll(state: State<'_, PluginState>) -> Result<PollStatus,
 }
 
 #[tauri::command]
-pub fn gh_disconnect(state: State<'_, PluginState>) {
-    state.gh_auth.disconnect();
-    state.clear_gh_token();
+pub fn gh_disconnect(state: State<'_, PluginState>) -> Result<(), String> {
+    state.disconnect_gh()
 }
 
 #[tauri::command]

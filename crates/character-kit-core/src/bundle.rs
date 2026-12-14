@@ -411,6 +411,7 @@ impl Bundle {
         if let Some(raw_id) = database_id {
             let clean_id = crate::cloudflare::validate_d1_database_id(raw_id)
                 .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+            let target_binding = self.d1_binding_name();
             let mut bindings = match obj.get("bindings") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(items)) => items.clone(),
@@ -423,6 +424,7 @@ impl Bundle {
             let mut updated_existing = false;
             for item in &mut bindings {
                 if item.get("type").and_then(Value::as_str) == Some("d1")
+                    && item.get("name").and_then(Value::as_str) == Some(target_binding.as_str())
                     && let Some(entry) = item.as_object_mut()
                 {
                     entry.insert(String::from("id"), Value::String(clean_id.to_owned()));
@@ -432,14 +434,21 @@ impl Bundle {
             if !updated_existing {
                 bindings.push(json!({
                     "type": "d1",
-                    "name": self.d1_binding_name(),
+                    "name": target_binding,
                     "id": clean_id,
                 }));
             }
             obj.insert(String::from("bindings"), Value::Array(bindings));
             if let Some(Value::Array(dbs)) = obj.get_mut("d1_databases") {
+                let dbs_len = dbs.len();
                 for db in dbs {
-                    if let Some(entry) = db.as_object_mut() {
+                    let matches_target = db
+                        .get("binding")
+                        .or_else(|| db.get("name"))
+                        .and_then(Value::as_str)
+                        .map(|n| n == target_binding)
+                        .unwrap_or(dbs_len == 1);
+                    if matches_target && let Some(entry) = db.as_object_mut() {
                         entry.insert(
                             String::from("database_id"),
                             Value::String(clean_id.to_owned()),
@@ -656,6 +665,14 @@ mod tests {
 
         let (_bound_ct, bound_body) = bundle.form_with_d1_binding(Some(d1_uuid)).unwrap();
         assert!(String::from_utf8_lossy(&bound_body).contains(d1_uuid));
+
+        let mut bad_keep = sample_bundle();
+        bad_keep.metadata = json!({ "keep_bindings": "secret_text" });
+        bad_keep.manifest_sha256 = bad_keep.expected_manifest_sha256();
+        assert!(matches!(
+            bad_keep.form_with_d1_binding(Some(d1_uuid)),
+            Err(BundleError::InvalidMetadata(_))
+        ));
 
         let (ct, body) = bundle.form().unwrap();
         assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));

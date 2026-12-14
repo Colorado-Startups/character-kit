@@ -75,6 +75,7 @@ pub struct PluginState {
     pub cf_slot: SignInSlot,
     pub cf_token: Mutex<Option<Token>>,
     pub gh_auth: GitHubAuth,
+    gh_store_lock: Mutex<()>,
     pub oauth_pending: Mutex<HashMap<String, PendingOAuth>>,
     pub oauth_tokens: Mutex<HashMap<String, Token>>,
     pub approval: ApprovalGate,
@@ -115,6 +116,7 @@ impl PluginState {
             cf_slot: SignInSlot::new(),
             cf_token: Mutex::new(None),
             gh_auth: GitHubAuth::new(),
+            gh_store_lock: Mutex::new(()),
             oauth_pending: Mutex::new(HashMap::new()),
             oauth_tokens: Mutex::new(HashMap::new()),
             approval: ApprovalGate::new(),
@@ -168,7 +170,7 @@ impl PluginState {
     /// Persists the active Cloudflare OAuth token under a native-only keychain slot.
     pub fn persist_cf_token(&self, token: &Token) {
         let Some(bearer) = token.bearer() else {
-            self.clear_cf_token();
+            let _ = self.clear_cf_token();
             return;
         };
         self.persist_token_fields(
@@ -180,20 +182,28 @@ impl PluginState {
     }
 
     /// Clears any persisted Cloudflare OAuth token from native keychain storage.
-    pub fn clear_cf_token(&self) {
-        let _ = self.provider_store.delete(&self.config.service_id, CF_TOKEN_KEY);
+    pub fn clear_cf_token(&self) -> Result<(), String> {
+        self.provider_store.delete(&self.config.service_id, CF_TOKEN_KEY).map_err(|e| e.to_string())
     }
 
-    /// Persists the active GitHub App token under a native-only keychain slot.
+    /// Persists the active GitHub App token under a native-only keychain slot, serialized with disconnect.
     pub fn persist_gh_token(&self) {
+        let _guard = self.gh_store_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((secret, refresh, remaining)) = self.gh_auth.export_token_snapshot() {
             self.persist_token_fields(GH_TOKEN_KEY, &secret, refresh.as_deref(), remaining);
         }
     }
 
+    /// Clears the in-memory and persisted GitHub App session atomically and propagates keychain errors.
+    pub fn disconnect_gh(&self) -> Result<(), String> {
+        let _guard = self.gh_store_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.gh_auth.disconnect();
+        self.clear_gh_token()
+    }
+
     /// Clears any persisted GitHub App token from native keychain storage.
-    pub fn clear_gh_token(&self) {
-        let _ = self.provider_store.delete(&self.config.service_id, GH_TOKEN_KEY);
+    pub fn clear_gh_token(&self) -> Result<(), String> {
+        self.provider_store.delete(&self.config.service_id, GH_TOKEN_KEY).map_err(|e| e.to_string())
     }
 
     /// Returns a current Cloudflare bearer token from memory.

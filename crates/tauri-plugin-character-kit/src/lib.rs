@@ -136,12 +136,21 @@ mod tests {
         assert_eq!(restarted.gh_bearer().unwrap(), "gh-secret");
 
         // Disconnect deletes persisted tokens so subsequent restarts start signed out.
-        restarted.clear_cf_token();
-        restarted.gh_auth.disconnect();
-        restarted.clear_gh_token();
+        restarted.clear_cf_token().unwrap();
+        restarted.disconnect_gh().unwrap();
         let after_disconnect = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
         assert!(after_disconnect.cf_bearer().is_err());
         assert!(after_disconnect.gh_bearer().is_err());
+
+        // Calling persist_gh_token after disconnect must not re-persist a cleared session.
+        after_disconnect.gh_auth.restore_token(Token::with_refresh(
+            String::from("gh-secret-2"),
+            None,
+            900,
+        ));
+        after_disconnect.disconnect_gh().unwrap();
+        after_disconnect.persist_gh_token();
+        assert_eq!(store.get(&cfg.service_id, "__character_kit_gh_token").unwrap(), None);
 
         // Expired persisted entries are ignored and deleted from the store.
         store
@@ -154,5 +163,42 @@ mod tests {
         let after_expired = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
         assert!(after_expired.cf_bearer().is_err());
         assert_eq!(store.get(&cfg.service_id, "__character_kit_cf_token").unwrap(), None);
+    }
+
+    struct FailingDeleteStore {
+        inner: MemoryStore,
+    }
+
+    impl SecretStore for FailingDeleteStore {
+        fn get(&self, service: &str, key: &str) -> Result<Option<String>, SecretError> {
+            self.inner.get(service, key)
+        }
+
+        fn has(&self, service: &str, key: &str) -> Result<bool, SecretError> {
+            self.inner.has(service, key)
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), SecretError> {
+            self.inner.set(service, key, value)
+        }
+
+        fn delete(&self, _service: &str, _key: &str) -> Result<(), SecretError> {
+            Err(SecretError::Backend(String::from("keychain locked")))
+        }
+    }
+
+    #[test]
+    fn provider_disconnect_propagates_keychain_delete_failures() {
+        let store = Arc::new(FailingDeleteStore { inner: MemoryStore::new() });
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = PluginState::with_shared_store(cfg, store).unwrap();
+        state.gh_auth.restore_token(Token::with_refresh(String::from("gh-secret"), None, 900));
+        state.persist_gh_token();
+        let err = state.disconnect_gh().unwrap_err();
+        assert!(err.contains("keychain locked"));
+
+        state.persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900));
+        let cf_err = state.clear_cf_token().unwrap_err();
+        assert!(cf_err.contains("keychain locked"));
     }
 }
