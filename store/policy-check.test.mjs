@@ -204,13 +204,35 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     writeFileSync(xmlPath, origXml.replace('sample-character.exe', '.secret.exe'));
     assert.equal(validateStoreApp(dir).ok, false);
 
-    // 7. External dep/feature strings do not satisfy Store Executable offline.
+    // 7. External dep/feature strings do not satisfy Store Executable offline,
+    // while implicit features from Windows-active optional dependencies do (unless dep: suppresses them).
     writeFileSync(
       cargoPath,
       `${origCargo}\n[features]\ndefault = ["tools"]\ntools = ["codec/fast"]\n\n[[bin]]\nname = "helper"\npath = "src/bin/helper.rs"\nrequired-features = ["codec/fast"]\n`
     );
     writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
     assert.equal(validateStoreApp(dir).ok, false);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
+    assert.equal(validateStoreApp(dir).ok, true);
+
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\ncustom = ["dep:gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+
+    // 8. Valid XML spacing and single quotes around Application Executable attribute are accepted.
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(
+      xmlPath,
+      origXml.replace('Executable="sample-character.exe"', "Executable = 'helper.exe'")
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -238,6 +260,22 @@ test('validateStoreApp enforces wildcard window isolation, prefixed approve perm
     assert.equal(validateStoreApp(dir).ok, true);
 
     const origDefault = JSON.parse(readFileSync(defaultCapPath, 'utf8'));
+    // Glob patterns beyond literal "*" that match approve-* (e.g. "*-1", "?pprove-*", "[a]pprove-*") are blocked.
+    for (const badGlob of ['*-1', '?pprove-*', '[a]pprove-*', '**']) {
+      writeFileSync(
+        defaultCapPath,
+        JSON.stringify({ ...origDefault, windows: [badGlob] })
+      );
+      const globRes = validateStoreApp(dir);
+      assert.equal(globRes.ok, false, `Expected glob "${badGlob}" to be blocked`);
+      assert.ok(globRes.errors.some((e) => e.includes('must not match approve-* windows')));
+    }
+    writeFileSync(
+      defaultCapPath,
+      JSON.stringify({ ...origDefault, windows: ['main', 'worker-*'] })
+    );
+    assert.equal(validateStoreApp(dir).ok, true);
+
     writeFileSync(
       defaultCapPath,
       JSON.stringify({

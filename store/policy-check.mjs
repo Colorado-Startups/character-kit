@@ -99,11 +99,61 @@ function validateCsp(csp, errors) {
   }
 }
 
+function matchCharClass(pattern, idx, ch) {
+  let i = idx + 1;
+  let negate = false;
+  if (i < pattern.length && (pattern[i] === '!' || pattern[i] === '^')) {
+    negate = true;
+    i += 1;
+  }
+  let matched = false;
+  while (i < pattern.length) {
+    if (pattern[i] === ']' && i > idx + (negate ? 2 : 1)) {
+      return { matched: negate ? !matched : matched, nextIdx: i + 1 };
+    }
+    if (i + 2 < pattern.length && pattern[i + 1] === '-' && pattern[i + 2] !== ']') {
+      if (ch >= pattern[i] && ch <= pattern[i + 2]) matched = true;
+      i += 3;
+    } else {
+      if (ch === pattern[i]) matched = true;
+      i += 1;
+    }
+  }
+  return { matched: ch === '[', nextIdx: idx + 1 };
+}
+
+function globMatch(pattern, text) {
+  const m = pattern.length;
+  const n = text.length;
+  const memo = new Map();
+  const dp = (pi, ti) => {
+    const key = `${pi}:${ti}`;
+    if (memo.has(key)) return memo.get(key);
+    let res = false;
+    if (pi === m) {
+      res = ti === n;
+    } else if (pattern[pi] === '*') {
+      res = dp(pi + 1, ti) || (ti < n && dp(pi, ti + 1));
+    } else if (ti < n && pattern[pi] === '?') {
+      res = dp(pi + 1, ti + 1);
+    } else if (ti < n && pattern[pi] === '[') {
+      const cls = matchCharClass(pattern, pi, text[ti]);
+      res = cls.matched && dp(cls.nextIdx, ti + 1);
+    } else if (ti < n && pattern[pi] === text[ti]) {
+      res = dp(pi + 1, ti + 1);
+    }
+    memo.set(key, res);
+    return res;
+  };
+  return dp(0, 0);
+}
+
 function windowGlobMatchesApprove(pattern) {
   const s = String(pattern ?? '');
-  if (!s.includes('*')) return s.startsWith('approve-');
-  const prefix = s.slice(0, s.indexOf('*'));
-  return prefix.length > 0 ? 'approve-prompt'.startsWith(prefix) : s === '*' || s.includes('approve');
+  if (!s) return false;
+  return ['approve-', 'approve-1', 'approve-prompt', 'approve-sign', 'approve-abcdefgh'].some((label) =>
+    globMatch(s, label)
+  );
 }
 
 function validateCapabilities(srcTauriDir, errors) {
@@ -267,14 +317,15 @@ export function validateStoreApp(appDir, opts = {}) {
       }
       if (existsSync(cargoPath)) {
         const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
-        const exeMatch = /Executable="([^"]*)"/.exec(xml);
+        const exeMatch = /<Application\b[^>]*\bExecutable\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(xml);
+        const exeVal = (exeMatch?.[1] ?? exeMatch?.[2] ?? '').trim();
         if (validExes.length === 0) {
           errors.push('Cargo.toml declares no default-enabled Store executable');
-        } else if (!exeMatch || !exeMatch[1].trim()) {
+        } else if (!exeMatch || !exeVal) {
           errors.push('AppxManifest.xml Application missing non-empty Executable attribute');
-        } else if (!exeMatch[1].includes('{{')) {
-          if (!validExes.includes(exeMatch[1])) {
-            errors.push(`AppxManifest.xml Executable "${exeMatch[1]}" must match built Cargo target (${validExes.join(', ')})`);
+        } else if (!exeVal.includes('{{')) {
+          if (!validExes.includes(exeVal)) {
+            errors.push(`AppxManifest.xml Executable "${exeVal}" must match built Cargo target (${validExes.join(', ')})`);
           }
         }
       }
@@ -320,15 +371,33 @@ function normalizeCargoPath(p) {
     .join('/');
 }
 
+function isWindowsTargetClause(clause) {
+  return /windows/i.test(clause) && !/(?:unix|linux|macos|darwin|apple)/i.test(clause);
+}
+
+function classifyDepsSection(section) {
+  if (section === '[dependencies]') return { isWinDeps: true, depName: '' };
+  const depSub = /^\[dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
+  if (depSub) return { isWinDeps: true, depName: depSub[1] };
+  const targetDeps = /^\[target\.(.+)\.dependencies\]$/.exec(section);
+  if (targetDeps && isWindowsTargetClause(targetDeps[1])) return { isWinDeps: true, depName: '' };
+  const targetSub = /^\[target\.(.+)\.dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
+  if (targetSub && isWindowsTargetClause(targetSub[1])) return { isWinDeps: true, depName: targetSub[2] };
+  return { isWinDeps: false, depName: '' };
+}
+
 function cargoExecutableNames(cargoToml, srcTauriDir = '') {
   let section = '';
   let pkgName = '';
   let autobins = true;
   const featureMap = new Map();
+  const windowsOptionalDeps = new Set();
+  const suppressedImplicit = new Set();
   const bins = [];
   let currentBin = null;
   let pendingKey = '';
   let pendingVal = '';
+  let pendingClose = '';
 
   const applyKv = (key, rawVal) => {
     const strMatch = /^(?:"([^"]+)"|'([^']+)')$/.exec(rawVal.trim());
@@ -337,12 +406,23 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
       if (key === 'name' && strVal) pkgName = strVal;
       if (key === 'autobins' && rawVal.trim() === 'false') autobins = false;
     } else if (section === '[features]') {
-      featureMap.set(key, parseTomlStringArray(rawVal));
+      const deps = parseTomlStringArray(rawVal);
+      featureMap.set(key, deps);
+      for (const d of deps) {
+        if (d.startsWith('dep:')) suppressedImplicit.add(d.slice(4));
+      }
     } else if (section === '[[bin]]' && currentBin) {
       if (key === 'name' && strVal) currentBin.name = strVal;
       if (key === 'path' && strVal) currentBin.path = normalizeCargoPath(strVal);
       if (key === 'required-features') {
         currentBin.requiredFeatures = parseTomlStringArray(rawVal);
+      }
+    } else {
+      const { isWinDeps, depName } = classifyDepsSection(section);
+      if (isWinDeps && !depName && /\boptional\s*=\s*true\b/.test(rawVal)) {
+        windowsOptionalDeps.add(key);
+      } else if (isWinDeps && depName && key === 'optional' && rawVal.trim() === 'true') {
+        windowsOptionalDeps.add(depName);
       }
     }
   };
@@ -352,10 +432,11 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
     if (!line) continue;
     if (pendingKey) {
       pendingVal += ` ${line}`;
-      if (line.includes(']')) {
+      if (line.includes(pendingClose)) {
         applyKv(pendingKey, pendingVal);
         pendingKey = '';
         pendingVal = '';
+        pendingClose = '';
       }
       continue;
     }
@@ -376,11 +457,19 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
     if (val.startsWith('[') && !val.includes(']')) {
       pendingKey = kv[1];
       pendingVal = val;
+      pendingClose = ']';
+    } else if (val.startsWith('{') && !val.includes('}')) {
+      pendingKey = kv[1];
+      pendingVal = val;
+      pendingClose = '}';
     } else {
       applyKv(kv[1], val);
     }
   }
 
+  const implicitOptionalFeatures = new Set(
+    [...windowsOptionalDeps].filter((d) => !suppressedImplicit.has(d))
+  );
   const enabledFeatures = new Set();
   const queue = featureMap.has('default') ? ['default'] : [];
   while (queue.length > 0) {
@@ -390,7 +479,9 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
     const deps = featureMap.get(feat);
     if (deps) {
       for (const dep of deps) {
-        if (featureMap.has(dep) && !enabledFeatures.has(dep)) queue.push(dep);
+        if ((featureMap.has(dep) || implicitOptionalFeatures.has(dep)) && !enabledFeatures.has(dep)) {
+          queue.push(dep);
+        }
       }
     }
   }
