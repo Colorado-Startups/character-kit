@@ -353,6 +353,22 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     assert.equal(piPhRes.ok, false);
     assert.ok(piPhRes.errors.some((e) => e.includes('missing placeholder {{PUBLISHER_DISPLAY_NAME}}')));
 
+    for (const splitPh of [
+      '{{PUBLISHER_DISPLAY_NAME<![CDATA[ & Co.]]>}}',
+      '{{PUBLISHER_DISPLAY_NAME<!-- x -->}}',
+      '{{PUBLISHER_DISPLAY_NAME<?pi x?>}}',
+    ]) {
+      writeFileSync(
+        xmlPath,
+        origXml
+          .replace('{{PUBLISHER_DISPLAY_NAME}}', splitPh)
+          .replace('Executable="sample-character.exe"', 'Executable="helper.exe"')
+      );
+      const splitRes = validateStoreApp(dir);
+      assert.equal(splitRes.ok, false, `Expected split placeholder "${splitPh}" to be rejected`);
+      assert.ok(splitRes.errors.some((e) => e.includes('missing placeholder {{PUBLISHER_DISPLAY_NAME}}')));
+    }
+
     writeFileSync(
       xmlPath,
       origXml

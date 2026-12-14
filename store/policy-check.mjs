@@ -416,6 +416,7 @@ function parseXmlStructure(rawXml, errors) {
         errors.push('AppxManifest.xml has unterminated XML comment');
         break;
       }
+      cleanParts.push('\0');
       i = end + 3;
       continue;
     }
@@ -429,6 +430,7 @@ function parseXmlStructure(rawXml, errors) {
       if (/\{\{[A-Za-z0-9_]+\}\}/.test(cdataText)) {
         errors.push('AppxManifest.xml must not place {{...}} placeholders inside CDATA sections');
       }
+      cleanParts.push('\0');
       i = end + 3;
       continue;
     }
@@ -438,6 +440,7 @@ function parseXmlStructure(rawXml, errors) {
         errors.push('AppxManifest.xml has unterminated processing instruction');
         break;
       }
+      cleanParts.push('\0');
       i = end + 2;
       continue;
     }
