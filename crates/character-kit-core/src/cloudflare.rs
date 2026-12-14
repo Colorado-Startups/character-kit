@@ -1256,10 +1256,10 @@ mod tests {
             let got = fast_api(&http, &base).accounts().await.unwrap();
             assert_eq!(got.len(), 2);
             assert_eq!(got[1].name, "Page Two");
+            handle.await.unwrap();
             let reqs = seen.lock().unwrap();
             assert_eq!(reqs[0].target, "/accounts?per_page=50&page=1");
             assert_eq!(reqs[1].target, "/accounts?per_page=50&page=2");
-            handle.await.unwrap();
         });
 
         run(async {
@@ -1403,13 +1403,13 @@ mod tests {
             assert_eq!(applied, vec!["APP_SECRET"]);
             assert!(!api.delete_secret(ACCOUNT, "demo", "APP_SECRET").await.unwrap());
             assert!(api.remove_script(ACCOUNT, "demo").await.unwrap());
+            handle.await.unwrap();
             let reqs = seen.lock().unwrap();
             assert_eq!(reqs[1].method, "PUT");
             assert_eq!(
                 reqs[6].target,
                 format!("/accounts/{ACCOUNT}/workers/scripts/demo?force=true")
             );
-            handle.await.unwrap();
         });
     }
 
@@ -1490,10 +1490,10 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(jwt.as_deref(), Some("final_jwt"));
+            handle.await.unwrap();
             let reqs = seen.lock().unwrap();
             assert_eq!(reqs[3].auth, "Bearer sess_jwt");
             assert!(reqs[3].body.contains(&STANDARD.encode(index)));
-            handle.await.unwrap();
         });
     }
 
