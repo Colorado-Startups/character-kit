@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "exceptions": {
+    "sample-app.yml/check": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Compile-verifies the reference Tauri 2 host across Linux, macOS, and Windows targets on path-filtered PRs and main pushes."
+    }
+  }
+}
