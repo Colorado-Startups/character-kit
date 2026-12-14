@@ -34,11 +34,15 @@ impl fmt::Display for FileError {
 impl std::error::Error for FileError {}
 
 fn is_windows_reserved_stem(stem: &str) -> bool {
-    let base = stem.split('.').next().unwrap_or("");
-    matches!(base.to_ascii_uppercase().as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (base.len() == 4
-            && (base[..3].eq_ignore_ascii_case("COM") || base[..3].eq_ignore_ascii_case("LPT"))
-            && matches!(base.as_bytes()[3], b'1'..=b'9'))
+    let base = stem.split('.').next().unwrap_or("").trim_end();
+    let b = base.as_bytes();
+    base.eq_ignore_ascii_case("CON")
+        || base.eq_ignore_ascii_case("PRN")
+        || base.eq_ignore_ascii_case("AUX")
+        || base.eq_ignore_ascii_case("NUL")
+        || (b.len() == 4
+            && (b[..3].eq_ignore_ascii_case(b"COM") || b[..3].eq_ignore_ascii_case(b"LPT"))
+            && matches!(b[3], b'1'..=b'9'))
 }
 
 fn has_unsafe_filename_char(ch: char) -> bool {
@@ -195,6 +199,7 @@ mod tests {
     fn save_name_and_relative_path_reject_traversal_reserved_and_invalid_extensions() {
         assert_eq!(validate_save_name("Setup.zip", &["zip", "json"]).unwrap(), "Setup.zip");
         assert_eq!(validate_save_name("state.JSON", &[".json"]).unwrap(), "state.JSON");
+        assert_eq!(validate_save_name("aaé.json", &["json"]).unwrap(), "aaé.json");
         for bad in [
             "",
             " ",
@@ -205,8 +210,10 @@ mod tests {
             "a\\b.zip",
             "C:evil.json",
             "CON.txt",
+            "CON .json",
             "nul.zip",
             "com1.json",
+            "com1 .json",
             "run.exe",
         ] {
             assert!(validate_save_name(bad, &["zip", "json"]).is_err(), "{bad} should fail");
@@ -216,6 +223,7 @@ mod tests {
             validate_relative_path("src/routes/index.ts").unwrap(),
             PathBuf::from("src/routes/index.ts")
         );
+        assert_eq!(validate_relative_path("aaé/file.txt").unwrap(), PathBuf::from("aaé/file.txt"));
         for bad in [
             "",
             "/etc/passwd",
