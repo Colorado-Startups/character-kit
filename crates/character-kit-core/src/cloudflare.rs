@@ -812,9 +812,7 @@ impl<'a> Api<'a> {
             Err(DeployError::Refused(msg))
                 if msg.to_ascii_lowercase().contains("already exists") =>
             {
-                self.find_d1_by_name(acct, &clean_name)
-                    .await?
-                    .ok_or(DeployError::Refused(msg))
+                self.find_d1_by_name(acct, &clean_name).await?.ok_or(DeployError::Refused(msg))
             }
             Err(err) => Err(err),
         }
@@ -1570,10 +1568,7 @@ mod tests {
                     "200 OK",
                     r#"{"success":true,"result":[{"success":true},{"success":true}]}"#,
                 ),
-                MockReply::json(
-                    "200 OK",
-                    r#"{"success":true,"result":[{"results":[]}]}"#,
-                ),
+                MockReply::json("200 OK", r#"{"success":true,"result":[{"results":[]}]}"#),
                 MockReply::json(
                     "200 OK",
                     r#"{"success":true,"result":[{"results":[{"name":"0001_init.sql"}]}]}"#,
