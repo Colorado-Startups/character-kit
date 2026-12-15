@@ -42,15 +42,15 @@ flowchart TB
 | `#8` | Phase 5: `9/9` Free Linux OSS Shells, Pin Schema & Family Alignment | ✅ Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), and [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux OSS engines). [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) `pin/` passes `11/11` `product.lock` consumers. `0/9` bare metadata; `1` Bastion CI pin covers `36` workflow callers at `0719662`. |
 | `#9` | **Track 6A-6C**: npm Kit Rollout (`18/18`), Registry Consolidation & `0/9` Custom Listeners | ✅ Done | `v1.1.4` released (`4ba5c35`); all `6` remaining JS engines migrated (`18/18` on kit); `51 -> 16` client-list hits (`0` hand-maintained duplicates); `7/9 -> 0/9` custom sign-in listeners (`11074 -> 10765` native Rust lines) |
 | `#10` | **Track 6F + Wave D**: `9/9` Character Avatars, `v1.1.5` OIDC, & Legacy OAuth App Retirement | ✅ Done | `v1.1.5` OIDC (`49484350527`), [`avatars/`](https://github.com/Colorado-Startups/character-kit/tree/main/avatars) + [`@colorado-startups/character-kit/avatars`](https://www.npmjs.com/package/@colorado-startups/character-kit), [`webseidon#47`](https://github.com/Colorado-Startups/webseidon/pull/47), `0` legacy classic character OAuth Apps left |
-| `#11` | **Wave E**: `.gitignore` / `49 GiB` Hygiene, Dual-Spec MCP, `v1.1.6` Sandbox Fix & Canary | ✅ Done | [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25), [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`v1.1.6` `write_user_selected` via OIDC `49494813747`), [`webseidon-pro#31`](https://github.com/Colorado-Startups/webseidon-pro/pull/31) (`17 -> 2` commands, `10545` Rust LOC) |
+| `#11` | **Wave E**: `.gitignore` / `49 GiB` Hygiene, Dual-Spec MCP, `v1.1.6` Sandbox Fix & Canary | ✅ Done | [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25), [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`v1.1.6` `write_user_selected` via OIDC `49494813747`), `1` Store canary PR (`17 -> 2` commands, `10545` Rust LOC) |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D6["✅ Track 6A-6F + Wave E Done<br/>v1.1.6 Live · 4 MCP Sets · Webseidon Canary (1/9)"] --> WF["1. Wave F: Remaining 8 Store Apps<br/>Adopt tauri-plugin-character-kit v1.1.6"]
-  D6 --> T6D["2. Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
-  D6 --> T6E["3. Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
+  D6["✅ Track 6A-6F + Wave E Done<br/>v1.1.6 Live · 4 MCP Sets · 1/9 Canary"] --> WF["#12 Wave F: Remaining 8 Store Apps<br/>Adopt tauri-plugin-character-kit v1.1.6"]
+  D6 --> T6D["#13 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
+  D6 --> T6E["#14 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
@@ -61,9 +61,9 @@ flowchart LR
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `1` | **Wave F. Remaining 8 Store Apps on Plugin** | `1/9` Store apps (`webseidon-pro#31`) uses `tauri-plugin-character-kit v1.1.6` | Migrate `assistwen-pro`, `calendriel-pro`, `guildalf-pro`, `leaderbeard-pro`, `legallas-pro`, `linken-pro`, `perkules-pro`, `resourzeus-pro` (`104 -> ~18` commands total) |
-| `2` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
-| `3` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+| `#12` | **Wave F. Remaining 8 Store Apps on Plugin** | `1/9` Store canary uses `tauri-plugin-character-kit v1.1.6` | Migrate `8` remaining Store apps (`104 -> ~18` commands total) |
+| `#13` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
+| `#14` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
 
 ## Character Profile Pictures (`9/9` Canonical Avatars)
 
@@ -100,7 +100,7 @@ Read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.
 | Measure | Baseline (2026-12-13) | Track 6C (`v1.1.4`) | Post-Wave E (`v1.1.6`) | Target |
 |---|---:|---:|---:|---:|
 | Store apps and paired engines | `9, 9` | `9, 9` | `9, 9` | `9, 9` |
-| Store apps on `tauri-plugin-character-kit` | `0 of 9` | `0 of 9` | `1 of 9` (`webseidon-pro#31`) | `9 of 9` |
+| Store apps on `tauri-plugin-character-kit` | `0 of 9` | `0 of 9` | `1 of 9` (`1` Store canary PR) | `9 of 9` |
 | Store apps with per-command permission list | `5 of 9` | `9 of 9` | `9 of 9` | `9 of 9` |
 | Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` | `0 of 9` | `0` |
 | Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0 of 9` | `0` |
@@ -119,7 +119,7 @@ Read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
-- **Wave E Complete**: [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`v1.1.6`), [`webseidon-pro#31`](https://github.com/Colorado-Startups/webseidon-pro/pull/31), [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25)
+- **Wave E Complete**: [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`v1.1.6`), `1` Store canary PR, [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25)
 - **Track 6C Complete**: [PR #43](https://github.com/Colorado-Startups/character-kit/pull/43) (`v1.1.4`, `4ba5c35`), [`perkules#24`](https://github.com/Colorado-Startups/perkules/pull/24), and `3` Store app PRs (`0/9` listeners)
 - **Phase 5 Complete**: [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) (`pin/` schema)
 - **Phase 1a-1c Complete**: PRs `#13`, `#16`, `#17`, `#18`, `#20`, `#21`, `#23`, `#24`, `#25`
