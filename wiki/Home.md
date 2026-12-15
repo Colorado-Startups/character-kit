@@ -59,7 +59,7 @@ flowchart LR
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
 | `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `6ad6259`, pre-`feedd40`; `0719662` is untagged `main`) |
-| `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple `U9VQ794NK3` verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+| `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
 
 ## Character Profile Pictures (`9/9` Canonical Avatars)
 

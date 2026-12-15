@@ -22,7 +22,10 @@ export const CHARACTER_AVATARS = Object.freeze(
  * Frozen lookup table mapping lowercase character id to its avatar descriptor.
  */
 export const CHARACTER_AVATAR_BY_ID = Object.freeze(
-  Object.fromEntries(CHARACTER_AVATARS.map((entry) => [entry.id, entry])),
+  Object.assign(
+    Object.create(null),
+    Object.fromEntries(CHARACTER_AVATARS.map((entry) => [entry.id, entry])),
+  ),
 );
 
 /**
@@ -30,5 +33,6 @@ export const CHARACTER_AVATAR_BY_ID = Object.freeze(
  */
 export function getCharacterAvatar(id) {
   if (typeof id !== "string") return undefined;
-  return CHARACTER_AVATAR_BY_ID[id.trim().toLowerCase()];
+  const key = id.trim().toLowerCase();
+  return Object.hasOwn(CHARACTER_AVATAR_BY_ID, key) ? CHARACTER_AVATAR_BY_ID[key] : undefined;
 }

@@ -80,5 +80,8 @@ test("getCharacterAvatar supports case-insensitive lookups and rejects unknown i
   assert.equal(mixed, lower);
   assert.equal(lower.name, "Guildalf");
   assert.equal(getCharacterAvatar("unknown"), undefined);
+  assert.equal(getCharacterAvatar("constructor"), undefined);
+  assert.equal(getCharacterAvatar("__proto__"), undefined);
+  assert.equal(getCharacterAvatar("toString"), undefined);
   assert.equal(getCharacterAvatar(null), undefined);
 });

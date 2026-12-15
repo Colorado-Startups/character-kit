@@ -17,7 +17,6 @@ export interface CharacterAvatarEntry {
   readonly id: string;
   readonly name: string;
   readonly engineRepo: string;
-  readonly storeRepo: string;
   readonly publicUrl: string;
   readonly githubRaw512Url: string;
   readonly githubRaw1024Url: string;
