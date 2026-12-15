@@ -199,7 +199,9 @@ pub fn write_user_selected(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             if matches!(fs::symlink_metadata(path), Ok(m) if m.file_type().is_symlink()) {
-                return Err(FileError::InvalidPath(String::from("refusing to write to a symbolic link")));
+                return Err(FileError::InvalidPath(String::from(
+                    "refusing to write to a symbolic link",
+                )));
             }
             OpenOptions::new()
                 .write(true)
@@ -330,7 +332,10 @@ mod tests {
         {
             let link = dir.join("sym.json");
             std::os::unix::fs::symlink(&target, &link).unwrap();
-            assert!(matches!(write_user_selected(&link, br#"bad"#), Err(FileError::InvalidPath(_))));
+            assert!(matches!(
+                write_user_selected(&link, br#"bad"#),
+                Err(FileError::InvalidPath(_))
+            ));
             assert_eq!(fs::read(&target).unwrap(), br#"{"v":2}"#);
         }
 
