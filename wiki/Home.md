@@ -34,7 +34,7 @@ flowchart TB
 | `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done | PRs `#6`, `#7`, `#9`, `#10`, `#14`; MSIX `200`; MCP `1.29-2.14 ms` |
 | `#1` | Phase 1a: `character-kit-core` (`10` modules incl. `oauth::Loopback` & `registry`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18`, `#26`, `#43` (`74` core Rust tests, `56` Node tests green) |
 | `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` synced automatically from `wiki/` |
-| `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `68` crate Rust + `3-OS` CI green |
+| `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `3` plugin Rust (`68` workspace total in 1b) + `3-OS` CI green |
 | `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.4` (`4ba5c35`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
 | `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.4`; npm `@colorado-startups/character-kit@1.1.4` via GitHub Actions Trusted Publisher (`NPM_OIDC_ENABLED=true`, `Q5`) |
@@ -58,7 +58,7 @@ flowchart LR
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `0719662`) |
+| `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `6ad6259`, pre-`feedd40`; `0719662` is untagged `main`) |
 | `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` brand avatars generated, macOS/Windows CI bundles ready | Apple Developer org verification -> signed Mac `.pkg` builds + Microsoft Partner Center Tax/Payout & MSIX submit clicks |
 
 ## Governance Baseline (`19/19` Boards & Wikis Live)
@@ -84,6 +84,7 @@ Read across `41` clones at `origin/main` (baseline `2026-12-13` vs verified post
 | Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` | `0` |
 | Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0` |
 | Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` |
+| Native command definitions and distinct names | `111, 67` | `114, 62` | one shared set |
 | Non-blank native Rust lines in store apps | not measured | `10765` (down from `11074`) | lower |
 | Store apps with own sign-in listener | `8 of 9` | `0 of 9` (down from `7 of 9`) | `0` |
 | Source files with own AI-client list | `51` in `15` repos | `16` in `10` repos (`0` hand-maintained duplicates) | single catalog |
