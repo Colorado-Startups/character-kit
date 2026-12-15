@@ -117,25 +117,34 @@ test("cronCount groups by Worker name across JSONC and TOML blocks, skipping com
     ),
     3,
   );
-  // Distinct named Workers in TOML also sum across Workers while same-Worker production overrides max.
+  // Distinct named Workers in TOML (inline and dotted triggers) sum; same-Worker production dedupes.
   assert.equal(
     cronCount(
-      'name = "alpha"\n[triggers]\ncrons = ["0 1 * * *"]\n[env.production]\nname = "alpha"\n[env.production.triggers]\ncrons = ["0 1 * * *"]\n[env.jobs]\nname = "alpha-jobs"\n[env.jobs.triggers]\ncrons = ["0 2 * * *", "0 3 * * *"]\n',
+      'name = "alpha"\ntriggers.crons = ["0 1 * * *"]\n[env.production]\nname = "alpha"\ntriggers = { crons = ["0 1 * * *"] }\n[env.jobs]\nname = "alpha-jobs"\ntriggers = { crons = ["0 2 * * *", "0 3 * * *"] }\n',
       true,
     ),
     3,
   );
+  // Unnamed env.production uses <rootName>-production (counts separately from root).
+  assert.equal(
+    cronCount(
+      '{ "name": "api", "triggers": { "crons": ["0 1 * * *"] }, "env": { "production": { "triggers": { "crons": ["0 2 * * *"] } } } }',
+    ),
+    2,
+  );
 });
 
-test("importsKitSubpath matches real imports/requires and ignores comments or descriptions", () => {
+test("importsKitSubpath matches real imports/requires and ignores comments, templates, and strings", () => {
   assert.equal(importsKitSubpath('import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
-  assert.equal(importsKitSubpath("import {\n  createCharacterKitIpc,\n} from '@colorado-startups/character-kit/app';", "app"), true);
+  assert.equal(importsKitSubpath("const re = '/*';\nimport {\n  createCharacterKitIpc,\n} from '@colorado-startups/character-kit/app';", "app"), true);
   assert.equal(importsKitSubpath('export { buildServerJson } from "@colorado-startups/character-kit/pack";', "pack"), true);
   assert.equal(importsKitSubpath('const mod = await import("@colorado-startups/character-kit/app");', "app"), true);
   assert.equal(importsKitSubpath('const mod = require("@colorado-startups/character-kit/pack");', "pack"), true);
   assert.equal(importsKitSubpath('// TODO: migrate to @colorado-startups/character-kit/worker', "worker"), false);
   assert.equal(importsKitSubpath('/* import { x } from "@colorado-startups/character-kit/pack"; */', "pack"), false);
   assert.equal(importsKitSubpath('const note = "See @colorado-startups/character-kit/app for docs";', "app"), false);
+  assert.equal(importsKitSubpath("const ex = 'require(\"@colorado-startups/character-kit/pack\")';", "pack"), false);
+  assert.equal(importsKitSubpath("const tpl = `import x from '@colorado-startups/character-kit/app'`;", "app"), false);
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {

@@ -201,6 +201,25 @@ function regexCronFallback(cleaned) {
   return max;
 }
 
+function resolveWorkerName(rootName, envKey, explicit) {
+  return explicit || `${rootName}-${envKey}`;
+}
+
+function extractTomlCrons(body) {
+  let max = 0;
+  for (const m of body.matchAll(/(?:^|\n)\s*(?:triggers\s*\.\s*)?crons\s*=\s*\[([\s\S]*?)\]/g)) {
+    const count = (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+    if (count > max) max = count;
+  }
+  for (const tm of body.matchAll(/(?:^|\n)\s*triggers\s*=\s*\{([^}]*)\}/g)) {
+    for (const cm of tm[1].matchAll(/\bcrons\s*=\s*\[([\s\S]*?)\]/g)) {
+      const count = (cm[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+      if (count > max) max = count;
+    }
+  }
+  return max;
+}
+
 function parseTomlWorkers(cleaned) {
   const workers = new Map();
   const rootNameMatch = /(?:^|\n)\s*name\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')/.exec(cleaned.split(/\n\s*\[/)[0] ?? "");
@@ -234,18 +253,16 @@ function parseTomlWorkers(cleaned) {
   }
 
   for (const sec of sections) {
-    for (const cm of sec.body.matchAll(/(?:^|\n)\s*crons\s*=\s*\[([\s\S]*?)\]/g)) {
-      const count = (cm[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
-      if (!sec.name || sec.name === "triggers") {
-        recordCron(rootName, count);
-      } else {
-        const em = /^env\.([^.]+)(?:\.triggers)?$/.exec(sec.name);
-        if (em) {
-          const envKey = em[1];
-          const explicit = envWorkerNames.get(envKey);
-          const workerName = explicit || (envKey === "production" ? rootName : `${rootName}::${envKey}`);
-          recordCron(workerName, count);
-        }
+    const count = extractTomlCrons(sec.body);
+    if (count === 0) continue;
+    if (!sec.name || sec.name === "triggers") {
+      recordCron(rootName, count);
+    } else {
+      const em = /^env\.([^.]+)(?:\.triggers)?$/.exec(sec.name);
+      if (em) {
+        const envKey = em[1];
+        const workerName = resolveWorkerName(rootName, envKey, envWorkerNames.get(envKey) ?? "");
+        recordCron(workerName, count);
       }
     }
   }
@@ -257,7 +274,7 @@ function parseTomlWorkers(cleaned) {
 
 /**
  * Cron strings in a Worker config, grouped by Worker name so root and `env.production` for the
- * same Worker do not double-count while distinct Workers defined via `env.<name>` sum accurately.
+ * same Worker do not double-count while distinct Workers (or unnamed envs) sum accurately.
  */
 export function cronCount(text, isToml = false) {
   const cleaned = stripComments(text, isToml);
@@ -278,7 +295,7 @@ export function cronCount(text, isToml = false) {
         for (const [envKey, envCfg] of Object.entries(parsed.env)) {
           if (!envCfg || typeof envCfg !== "object") continue;
           const explicit = typeof envCfg.name === "string" && envCfg.name.trim() ? envCfg.name.trim() : "";
-          const workerName = explicit || (envKey === "production" ? rootName : `${rootName}::${envKey}`);
+          const workerName = resolveWorkerName(rootName, envKey, explicit);
           record(workerName, envCfg.triggers?.crons);
         }
       }
@@ -295,16 +312,138 @@ export function cronCount(text, isToml = false) {
   return regexCronFallback(cleaned);
 }
 
-/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments. */
+function tokenizeJs(source) {
+  const tokens = [];
+  const n = source.length;
+  let i = 0;
+  const tmplBraceStack = [];
+
+  const scanTemplateChunk = () => {
+    while (i < n) {
+      if (source[i] === "\\") {
+        i += 2;
+      } else if (source[i] === "`") {
+        i++;
+        return;
+      } else if (source[i] === "$" && source[i + 1] === "{") {
+        i += 2;
+        tmplBraceStack.push(1);
+        return;
+      } else {
+        i++;
+      }
+    }
+  };
+
+  while (i < n) {
+    const ch = source[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      i = nl < 0 ? n : nl + 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end < 0 ? n : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      let val = "";
+      i++;
+      while (i < n && source[i] !== ch && source[i] !== "\n") {
+        if (source[i] === "\\" && i + 1 < n) {
+          val += source[i + 1];
+          i += 2;
+        } else {
+          val += source[i++];
+        }
+      }
+      if (i < n && source[i] === ch) i++;
+      tokens.push({ type: "str", value: val });
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      tokens.push({ type: "p", value: "`" });
+      scanTemplateChunk();
+      continue;
+    }
+    if (tmplBraceStack.length > 0) {
+      if (ch === "{") tmplBraceStack[tmplBraceStack.length - 1]++;
+      else if (ch === "}") {
+        tmplBraceStack[tmplBraceStack.length - 1]--;
+        if (tmplBraceStack[tmplBraceStack.length - 1] === 0) {
+          tmplBraceStack.pop();
+          i++;
+          scanTemplateChunk();
+          continue;
+        }
+      }
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[\w$]/.test(source[j])) j++;
+      tokens.push({ type: "id", value: source.slice(i, j) });
+      i = j;
+      continue;
+    }
+    tokens.push({ type: "p", value: ch });
+    i++;
+  }
+  return tokens;
+}
+
+/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments and strings. */
 export function importsKitSubpath(source, subpath) {
-  const stripped = stripComments(source, false);
-  const spec = `@colorado-startups/character-kit/${subpath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
-  const staticImportRe = new RegExp(
-    `(^|[;\\n])\\s*(?:import|export)\\s+(?:type\\s+)?(?:\\*(?:\\s+as\\s+[A-Za-z_$][\\w$]*)?|\\{[\\s\\S]*?\\}|[A-Za-z_$][\\w$]*(?:\\s*,\\s*(?:\\{[\\s\\S]*?\\}|\\*\\s+as\\s+[A-Za-z_$][\\w$]*))?)\\s+from\\s+["']${spec}["']`,
-  );
-  const bareImportRe = new RegExp(`(^|[;\\n])\\s*import\\s+["']${spec}["']`);
-  const dynamicCallRe = new RegExp(`\\b(?:import|require)\\s*\\(\\s*["']${spec}["']\\s*\\)`);
-  return staticImportRe.test(stripped) || bareImportRe.test(stripped) || dynamicCallRe.test(stripped);
+  const fullSpec = `@colorado-startups/character-kit/${subpath}`;
+  const tokens = tokenizeJs(source);
+  for (let k = 0; k < tokens.length; k++) {
+    const tok = tokens[k];
+    if (tok.type !== "id") continue;
+    const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
+    if (prevDot) continue;
+
+    if ((tok.value === "import" || tok.value === "require") && tokens[k + 1]?.type === "p" && tokens[k + 1].value === "(") {
+      const arg = tokens[k + 2];
+      const next = tokens[k + 3];
+      if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
+        return true;
+      }
+      continue;
+    }
+
+    if (tok.value === "import" && tokens[k + 1]?.type === "str" && tokens[k + 1].value === fullSpec) {
+      return true;
+    }
+
+    if (tok.value === "import" || tok.value === "export") {
+      let braceDepth = 0;
+      for (let m = k + 1; m < tokens.length; m++) {
+        const cur = tokens[m];
+        if (cur.type === "p" && cur.value === "{") {
+          braceDepth++;
+          continue;
+        }
+        if (cur.type === "p" && cur.value === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+          continue;
+        }
+        if (braceDepth === 0) {
+          if (cur.type === "p" && (cur.value === ";" || cur.value === "(" || cur.value === "=")) break;
+          if (cur.type === "id" && (cur.value === "import" || cur.value === "export")) break;
+          if (cur.type === "id" && cur.value === "from" && tokens[m + 1]?.type === "str") {
+            if (tokens[m + 1].value === fullSpec) return true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function skipRustNonCode(source, i) {
