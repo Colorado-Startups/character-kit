@@ -416,11 +416,7 @@ pub async fn gh_device_start(state: State<'_, PluginState>) -> Result<PublicDevi
         .gh_client_id
         .as_deref()
         .ok_or_else(|| String::from("GitHub App client ID is not configured"))?;
-    state
-        .gh_auth
-        .start(&state.http, github::DEVICE_CODE_URL, client_id)
-        .await
-        .map_err(|e| e.to_string())
+    state.start_gh_device(client_id).await
 }
 
 #[tauri::command]
