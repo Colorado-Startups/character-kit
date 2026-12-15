@@ -206,8 +206,8 @@ function skipRustNonCode(source, i) {
   if (charOffset >= 0) {
     const start = i + charOffset;
     if (source[start + 1] === "\\") {
-      const close = source.indexOf("'", start + 2);
-      if (close > 0 && close - start <= 10) return { next: close + 1, skipped: true };
+      const close = source.indexOf("'", start + 3);
+      if (close > 0 && close - start <= 12) return { next: close + 1, skipped: true };
     } else if (start + 2 < n && source[start + 1] !== "'" && source[start + 2] === "'") {
       return { next: start + 3, skipped: true };
     }
@@ -245,13 +245,23 @@ export function stripRustCfgTest(source) {
     const cfgMatch = /^#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.exec(source.slice(i, i + 32));
     if (cfgMatch) {
       let j = i + cfgMatch[0].length;
+      let parenDepth = 0;
+      let bracketDepth = 0;
       while (j < n) {
         while (j < n && /\s/.test(source[j])) j++;
         const commentOrStr = skipRustNonCode(source, j);
         if (commentOrStr.skipped) { j = commentOrStr.next; continue; }
-        if (source.startsWith("#[", j)) { j = skipRustAttribute(source, j); continue; }
-        if (source[j] === ";") { j++; break; }
-        if (source[j] === "{") {
+        if (parenDepth === 0 && bracketDepth === 0 && source.startsWith("#[", j)) {
+          j = skipRustAttribute(source, j);
+          continue;
+        }
+        const ch = source[j];
+        if (ch === "(") { parenDepth++; j++; continue; }
+        if (ch === ")") { parenDepth = Math.max(0, parenDepth - 1); j++; continue; }
+        if (ch === "[") { bracketDepth++; j++; continue; }
+        if (ch === "]") { bracketDepth = Math.max(0, bracketDepth - 1); j++; continue; }
+        if (parenDepth === 0 && bracketDepth === 0 && ch === ";") { j++; break; }
+        if (parenDepth === 0 && bracketDepth === 0 && ch === "{") {
           let depth = 1;
           j++;
           while (j < n && depth > 0) {
@@ -329,8 +339,8 @@ export function discover(root, ref, skipped = []) {
 }
 
 function grepFiles(repo, ref, pattern, paths, flags = []) {
-  const out = git(repo.dir, ["grep", "-I", "-l", ...flags, "-E", pattern, ref, "--", ...paths]);
-  return lines(out).map((l) => stripRef(l, ref));
+  const out = git(repo.dir, ["grep", "-I", "-l", "-z", ...flags, "-E", pattern, ref, "--", ...paths]);
+  return out ? out.split("\0").filter(Boolean).map((l) => stripRef(l, ref)) : [];
 }
 
 function grepText(repo, ref, pattern, paths, flags = []) {

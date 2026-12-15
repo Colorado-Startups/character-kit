@@ -323,11 +323,19 @@ test("stripRustCfgTest ignores #[cfg(test)] TcpListener binds when measuring lis
     "#[cfg(test)]",
     "#[allow(unused)]",
     "mod tests {",
-    "    fn mock() { let _ = TcpListener::bind(\"127.0.0.1:0\"); let brace = '}'; let s = \"}\"; }",
+    "    fn mock(_buf: [u8; 4]) {",
+    "        let pair = ['\\'', '}'];",
+    "        let uni = '\\u{10FFFF}';",
+    "        let _ = (pair, uni, TcpListener::bind(\"127.0.0.1:0\"));",
+    "    }",
     "}",
+    "#[cfg(test)]",
+    "fn helper_sig(_buf: [u8; 4]) { let _ = TcpListener::bind(\"127.0.0.1:0\"); }",
   ].join("\n");
-  assert.equal(stripRustCfgTest(rust).includes("TcpListener::bind"), true, "comment remains outside cfg(test)");
-  assert.equal(stripRustCfgTest(rust).includes("mod tests"), false);
+  const stripped = stripRustCfgTest(rust);
+  assert.equal(stripped.includes("TcpListener::bind"), true, "comment remains outside cfg(test)");
+  assert.equal(stripped.includes("mod tests"), false);
+  assert.equal(stripped.includes("helper_sig"), false);
 
   const root = mkdtempSync(join(tmpdir(), "family-report-listener-"));
   try {
@@ -342,7 +350,7 @@ test("stripRustCfgTest ignores #[cfg(test)] TcpListener binds when measuring lis
     });
     makeRepo(root, "Prod App", "https://github.com/example/prod-pro.git", {
       "app/src-tauri/tauri.conf.json": "{}\n",
-      "app/src-tauri/src/lib.rs": "fn listen() { let _ = std::net::TcpListener::bind(\"127.0.0.1:0\"); }\n",
+      "app/src-tauri/src/réseau.rs": "pub fn listen() { let _ = std::net::TcpListener::bind(\"127.0.0.1:0\"); }\n",
     });
     const report = measure(discover(root, "origin/main"), { ref: "origin/main", suffix: "-pro" });
     assert.deepEqual(report.detail.listener, ["prod-pro"]);

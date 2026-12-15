@@ -243,7 +243,7 @@ pub fn build_remote_client_bundle(
     });
     let gemini = json!({ "mcpServers": { key: { "httpUrl": url } } });
     let antigravity = json!({ "mcpServers": { key: { "serverUrl": url } } });
-    let grok_build = json!({ "mcpServers": { key: { "type": "streamable-http", "url": url } } });
+    let grok_build = format!("[mcp_servers.{key}]\nurl = \"{url}\"\nenabled = true\n");
     let devin = json!({ "mcpServers": { key: { "type": "http", "url": url } } });
     let opencode = json!({
         "$schema": opencode_schema_url(),
@@ -276,7 +276,7 @@ pub fn build_remote_client_bundle(
             content: serde_json::to_string_pretty(&m365_copilot).unwrap(),
         },
         ClientSnippet {
-            id: String::from("copilot"),
+            id: String::from("github-copilot"),
             name: display_name("github-copilot", "GitHub Copilot"),
             filename: String::from("github-copilot.json"),
             content: serde_json::to_string_pretty(&copilot).unwrap(),
@@ -295,9 +295,9 @@ pub fn build_remote_client_bundle(
         },
         ClientSnippet {
             id: String::from("grok-build"),
-            name: String::from("Grok Build"),
-            filename: String::from("grok-build.json"),
-            content: serde_json::to_string_pretty(&grok_build).unwrap(),
+            name: display_name("grok", "xAI Grok Build"),
+            filename: String::from("grok-build.toml"),
+            content: grok_build,
         },
         ClientSnippet {
             id: String::from("devin"),
@@ -408,8 +408,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pro.len(), 13);
-        let copilot_pro = pro.iter().find(|s| s.id == "copilot").unwrap();
+        let copilot_pro = pro.iter().find(|s| s.id == "github-copilot").unwrap();
         assert!(copilot_pro.content.contains("\"mcpServers\""));
+        let grok_pro = pro.iter().find(|s| s.id == "grok-build").unwrap();
+        assert_eq!(grok_pro.filename, "grok-build.toml");
+        assert!(grok_pro.content.contains("[mcp_servers.perkules]"));
+        assert!(grok_pro.content.contains("https://perkules.coloradostartups.workers.dev/mcp"));
         let opencode_pro = pro.iter().find(|s| s.id == "opencode").unwrap();
         assert!(opencode_pro.content.contains("https://opencode.ai/config.json"));
 
@@ -422,7 +426,10 @@ mod tests {
             false,
         )
         .unwrap();
-        let copilot_oss = oss.iter().find(|s| s.id == "copilot").unwrap();
+        let copilot_oss = oss.iter().find(|s| s.id == "github-copilot").unwrap();
         assert!(copilot_oss.content.contains("\"servers\""));
+        let grok_oss = oss.iter().find(|s| s.id == "grok-build").unwrap();
+        assert_eq!(grok_oss.filename, "grok-build.toml");
+        assert!(grok_oss.content.contains("[mcp_servers.perkules]"));
     }
 }
