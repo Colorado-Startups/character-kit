@@ -312,11 +312,24 @@ export function cronCount(text, isToml = false) {
   return regexCronFallback(cleaned);
 }
 
-function tokenizeJs(source) {
+const EXPR_KEYWORDS = new Set([
+  "return", "throw", "case", "else", "yield", "await", "typeof", "void", "delete", "in", "of", "instanceof", "new",
+]);
+
+function canStartExpr(tokens) {
+  if (tokens.length === 0) return true;
+  const prev = tokens[tokens.length - 1];
+  if (prev.type === "id") return EXPR_KEYWORDS.has(prev.value);
+  return prev.type === "p" && !["}", ")", "]", "++", "--"].includes(prev.value);
+}
+
+function tokenizeJs(source, { jsx = false } = {}) {
   const tokens = [];
   const n = source.length;
   let i = 0;
-  const tmplBraceStack = [];
+  // Modes on stack: { kind: "tmpl", braceDepth } | { kind: "jsxOpen" } | { kind: "jsxText" } | { kind: "jsxExpr", braceDepth }
+  const modeStack = [];
+  const topMode = () => modeStack[modeStack.length - 1] ?? null;
 
   const scanTemplateChunk = () => {
     while (i < n) {
@@ -324,18 +337,77 @@ function tokenizeJs(source) {
         i += 2;
       } else if (source[i] === "`") {
         i++;
+        tokens.push({ type: "tmpl", value: "" });
         return;
       } else if (source[i] === "$" && source[i + 1] === "{") {
         i += 2;
-        tmplBraceStack.push(1);
+        modeStack.push({ kind: "tmpl", braceDepth: 1 });
         return;
       } else {
         i++;
       }
     }
+    tokens.push({ type: "tmpl", value: "" });
   };
 
   while (i < n) {
+    const mode = topMode();
+    if (mode?.kind === "jsxText") {
+      const ch = source[i];
+      if (ch === "{") {
+        i++;
+        tokens.push({ type: "p", value: "{" });
+        modeStack.push({ kind: "jsxExpr", braceDepth: 1 });
+        continue;
+      }
+      if (ch === "<") {
+        if (source[i + 1] === "/") {
+          const closeGt = source.indexOf(">", i + 2);
+          i = closeGt < 0 ? n : closeGt + 1;
+          modeStack.pop();
+          tokens.push({ type: "jsx", value: "" });
+          continue;
+        }
+        if (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? "")) {
+          i++;
+          modeStack.push({ kind: "jsxOpen" });
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    if (mode?.kind === "jsxOpen") {
+      const ch = source[i];
+      if (ch === "/" && source[i + 1] === ">") {
+        i += 2;
+        modeStack.pop();
+        tokens.push({ type: "jsx", value: "" });
+        continue;
+      }
+      if (ch === ">") {
+        i++;
+        modeStack.pop();
+        modeStack.push({ kind: "jsxText" });
+        continue;
+      }
+      if (ch === "{") {
+        i++;
+        tokens.push({ type: "p", value: "{" });
+        modeStack.push({ kind: "jsxExpr", braceDepth: 1 });
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        i++;
+        while (i < n && source[i] !== ch && source[i] !== "\n") i += source[i] === "\\" ? 2 : 1;
+        if (i < n && source[i] === ch) i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
     const ch = source[i];
     if (/\s/.test(ch)) {
       i++;
@@ -350,6 +422,38 @@ function tokenizeJs(source) {
       const end = source.indexOf("*/", i + 2);
       i = end < 0 ? n : end + 2;
       continue;
+    }
+    if (ch === "/" && canStartExpr(tokens)) {
+      // Regex literal: respect escapes and [...] character classes so quotes/backticks inside stay opaque.
+      let j = i + 1;
+      let inClass = false;
+      while (j < n && source[j] !== "\n") {
+        if (source[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (source[j] === "[" && !inClass) inClass = true;
+        else if (source[j] === "]" && inClass) inClass = false;
+        else if (source[j] === "/" && !inClass) {
+          j++;
+          while (j < n && /[a-z]/i.test(source[j])) j++;
+          break;
+        }
+        j++;
+      }
+      tokens.push({ type: "re", value: source.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (jsx && ch === "<" && canStartExpr(tokens) && (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? ""))) {
+      // Distinguish JSX (<Tag>...</Tag>, <>...</>) from TS arrow generics (<T>(x) => ...).
+      const after = source.slice(i + 1, i + 40);
+      const isTsGeneric = /^[A-Za-z_$][\w$]*\s*(?:,|>)\s*(?:\(|:|extends\b)/.test(after);
+      if (!isTsGeneric) {
+        i++;
+        modeStack.push({ kind: "jsxOpen" });
+        continue;
+      }
     }
     if (ch === "'" || ch === '"') {
       let val = "";
@@ -368,21 +472,38 @@ function tokenizeJs(source) {
     }
     if (ch === "`") {
       i++;
-      tokens.push({ type: "p", value: "`" });
       scanTemplateChunk();
       continue;
     }
-    if (tmplBraceStack.length > 0) {
-      if (ch === "{") tmplBraceStack[tmplBraceStack.length - 1]++;
+    if (source.startsWith("...", i)) {
+      tokens.push({ type: "p", value: "..." });
+      i += 3;
+      continue;
+    }
+    if ((ch === "+" && source[i + 1] === "+") || (ch === "-" && source[i + 1] === "-")) {
+      tokens.push({ type: "p", value: source.slice(i, i + 2) });
+      i += 2;
+      continue;
+    }
+    if (mode && (mode.kind === "tmpl" || mode.kind === "jsxExpr")) {
+      if (ch === "{") mode.braceDepth++;
       else if (ch === "}") {
-        tmplBraceStack[tmplBraceStack.length - 1]--;
-        if (tmplBraceStack[tmplBraceStack.length - 1] === 0) {
-          tmplBraceStack.pop();
+        mode.braceDepth--;
+        if (mode.braceDepth === 0) {
+          modeStack.pop();
           i++;
-          scanTemplateChunk();
+          if (mode.kind === "tmpl") scanTemplateChunk();
+          else tokens.push({ type: "p", value: "}" });
           continue;
         }
       }
+    }
+    if (/[0-9]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[0-9A-Za-z_.]/.test(source[j])) j++;
+      tokens.push({ type: "num", value: source.slice(i, j) });
+      i = j;
+      continue;
     }
     if (/[A-Za-z_$]/.test(ch)) {
       let j = i + 1;
@@ -397,42 +518,62 @@ function tokenizeJs(source) {
   return tokens;
 }
 
-/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments and strings. */
-export function importsKitSubpath(source, subpath) {
+/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments, regexes, JSX text, and string literals. */
+export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
   const fullSpec = `@colorado-startups/character-kit/${subpath}`;
-  const tokens = tokenizeJs(source);
+  const tokens = tokenizeJs(source, { jsx });
+  let braceDepth = 0;
+  let parenDepth = 0;
   for (let k = 0; k < tokens.length; k++) {
     const tok = tokens[k];
-    if (tok.type !== "id") continue;
-    const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
-    if (prevDot) continue;
-
-    if ((tok.value === "import" || tok.value === "require") && tokens[k + 1]?.type === "p" && tokens[k + 1].value === "(") {
-      const arg = tokens[k + 2];
-      const next = tokens[k + 3];
-      if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
-        return true;
-      }
+    if (tok.type === "p") {
+      if (tok.value === "{") braceDepth++;
+      else if (tok.value === "}") braceDepth = Math.max(0, braceDepth - 1);
+      else if (tok.value === "(") parenDepth++;
+      else if (tok.value === ")") parenDepth = Math.max(0, parenDepth - 1);
       continue;
     }
+    if (tok.type !== "id") continue;
+    const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
+    const isBareModuleRequire =
+      tok.value === "require" &&
+      prevDot &&
+      tokens[k - 2]?.type === "id" &&
+      tokens[k - 2].value === "module" &&
+      !(k > 2 && tokens[k - 3]?.type === "p" && tokens[k - 3].value === ".");
+
+    if (!prevDot || isBareModuleRequire) {
+      if ((tok.value === "import" || tok.value === "require") && tokens[k + 1]?.type === "p" && tokens[k + 1].value === "(") {
+        const arg = tokens[k + 2];
+        const next = tokens[k + 3];
+        if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
+          return true;
+        }
+        continue;
+      }
+    }
+    if (prevDot) continue;
+
+    // Static ES imports/re-exports occur only at module top level (braceDepth 0, parenDepth 0).
+    if (braceDepth !== 0 || parenDepth !== 0) continue;
 
     if (tok.value === "import" && tokens[k + 1]?.type === "str" && tokens[k + 1].value === fullSpec) {
       return true;
     }
 
     if (tok.value === "import" || tok.value === "export") {
-      let braceDepth = 0;
+      let localBraces = 0;
       for (let m = k + 1; m < tokens.length; m++) {
         const cur = tokens[m];
         if (cur.type === "p" && cur.value === "{") {
-          braceDepth++;
+          localBraces++;
           continue;
         }
         if (cur.type === "p" && cur.value === "}") {
-          braceDepth = Math.max(0, braceDepth - 1);
+          localBraces = Math.max(0, localBraces - 1);
           continue;
         }
-        if (braceDepth === 0) {
+        if (localBraces === 0) {
           if (cur.type === "p" && (cur.value === ";" || cur.value === "(" || cur.value === "=")) break;
           if (cur.type === "id" && (cur.value === "import" || cur.value === "export")) break;
           if (cur.type === "id" && cur.value === "from" && tokens[m + 1]?.type === "str") {
@@ -688,7 +829,9 @@ export function measure(repos, { ref, suffix }) {
 
   const hasKitImport = (repo, subpath) =>
     grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE).some((filePath) =>
-      importsKitSubpath(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath),
+      importsKitSubpath(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
+        jsx: /\.[jt]sx$/i.test(filePath),
+      }),
     );
   const onKit = products.filter(
     (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,

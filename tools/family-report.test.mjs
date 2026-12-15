@@ -134,17 +134,28 @@ test("cronCount groups by Worker name across JSONC and TOML blocks, skipping com
   );
 });
 
-test("importsKitSubpath matches real imports/requires and ignores comments, templates, and strings", () => {
+test("importsKitSubpath matches real imports/requires and ignores comments, regexes, JSX text, templates, and strings", () => {
   assert.equal(importsKitSubpath('import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
   assert.equal(importsKitSubpath("const re = '/*';\nimport {\n  createCharacterKitIpc,\n} from '@colorado-startups/character-kit/app';", "app"), true);
   assert.equal(importsKitSubpath('export { buildServerJson } from "@colorado-startups/character-kit/pack";', "pack"), true);
   assert.equal(importsKitSubpath('const mod = await import("@colorado-startups/character-kit/app");', "app"), true);
   assert.equal(importsKitSubpath('const mod = require("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('const merged = { ...require("@colorado-startups/character-kit/pack") };', "pack"), true);
+  assert.equal(importsKitSubpath('const mod = module.require("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('const codeSpan = /`[^`]*`/; const x = await import("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('const el = <code>{await import("@colorado-startups/character-kit/app")}</code>;', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const ratio = a / b / c;\nimport "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('const numOk = 1 < a && a > 0;\nconst d = 4 / 2;\nimport "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('const id = <T extends string>(x: T) => x;\nimport { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('const s = `hi` / 2;\nimport { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
   assert.equal(importsKitSubpath('// TODO: migrate to @colorado-startups/character-kit/worker', "worker"), false);
   assert.equal(importsKitSubpath('/* import { x } from "@colorado-startups/character-kit/pack"; */', "pack"), false);
   assert.equal(importsKitSubpath('const note = "See @colorado-startups/character-kit/app for docs";', "app"), false);
   assert.equal(importsKitSubpath("const ex = 'require(\"@colorado-startups/character-kit/pack\")';", "pack"), false);
   assert.equal(importsKitSubpath("const tpl = `import x from '@colorado-startups/character-kit/app'`;", "app"), false);
+  assert.equal(importsKitSubpath('const other = obj.require("@colorado-startups/character-kit/pack");', "pack"), false);
+  assert.equal(importsKitSubpath('const deep = a.module.require("@colorado-startups/character-kit/pack");', "pack"), false);
+  assert.equal(importsKitSubpath('function Demo() { return <code>import kit from "@colorado-startups/character-kit/app"</code>; }', "app", { jsx: true }), false);
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
