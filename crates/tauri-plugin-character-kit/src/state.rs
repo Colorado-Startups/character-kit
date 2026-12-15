@@ -8,7 +8,7 @@ use std::{
 
 use character_kit_core::{
     approval::ApprovalGate,
-    github::GitHubAuth,
+    github::{GitHubAuth, PendingAuthorization},
     net::HostAllowlist,
     oauth::{Flow, SignInSlot, Token},
     secrets::{AllowlistStore, SecretError, SecretStore},
@@ -193,6 +193,18 @@ impl PluginState {
             self.persist_token_fields(GH_TOKEN_KEY, &secret, refresh.as_deref(), remaining)?;
         }
         Ok(())
+    }
+
+    /// Persists a staged GitHub authorization before replacing memory, keeping prior logins on error.
+    pub fn commit_gh_authorized(&self, staged: PendingAuthorization) -> Result<(), String> {
+        let _guard = self.gh_store_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.gh_auth.is_generation_current(staged.generation()) {
+            return Err(String::from("GitHub sign-in was cancelled"));
+        }
+        if let Some((secret, refresh, remaining)) = staged.export_token_snapshot() {
+            self.persist_token_fields(GH_TOKEN_KEY, &secret, refresh.as_deref(), remaining)?;
+        }
+        self.gh_auth.commit_authorized(staged).map_err(|e| e.to_string())
     }
 
     /// Clears the in-memory and persisted GitHub App session atomically and propagates keychain errors.

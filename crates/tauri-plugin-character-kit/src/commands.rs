@@ -6,7 +6,7 @@ use character_kit_core::{
     approval::ApprovalView,
     bundle::Bundle,
     cloudflare, files,
-    github::{self, PollStatus, PublicDevicePrompt},
+    github::{self, PollStage, PollStatus, PublicDevicePrompt},
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
     oauth::{self, Flow},
     state::StateStore,
@@ -430,18 +430,19 @@ pub async fn gh_device_poll(state: State<'_, PluginState>) -> Result<PollStatus,
         .gh_client_id
         .as_deref()
         .ok_or_else(|| String::from("GitHub App client ID is not configured"))?;
-    let status = state
+    match state
         .gh_auth
-        .poll(&state.http, github::ACCESS_TOKEN_URL, client_id)
+        .poll_staged(&state.http, github::ACCESS_TOKEN_URL, client_id)
         .await
-        .map_err(|e| e.to_string())?;
-    if matches!(status, PollStatus::Authorized)
-        && let Err(err) = state.persist_gh_token()
+        .map_err(|e| e.to_string())?
     {
-        let _ = state.disconnect_gh();
-        return Err(err);
+        PollStage::Pending { interval } => Ok(PollStatus::Pending { interval }),
+        PollStage::SlowDown { interval } => Ok(PollStatus::SlowDown { interval }),
+        PollStage::Authorized(staged) => {
+            state.commit_gh_authorized(staged)?;
+            Ok(PollStatus::Authorized)
+        }
     }
-    Ok(status)
 }
 
 #[tauri::command]
