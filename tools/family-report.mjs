@@ -45,6 +45,11 @@ const SOURCE = [
   "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.rs", "*.json", "*.jsonc",
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)*package-lock.json", ":(exclude)docs/*",
 ];
+const VERSION_SOURCE = [...SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
+const JS_TS_SOURCE = [
+  "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.mjs", "*.cjs", "*.jsx",
+  ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)dist/*", ":(exclude)target/*", ":(exclude)docs/*",
+];
 /** A path literal for the engine's own authorize route. Another service's full URL does not match. */
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
@@ -158,13 +163,148 @@ export function stripComments(text, isToml = false) {
   return out;
 }
 
-/** Cron strings in every crons list of a Worker config, comments ignored. */
-export function cronCount(text, isToml = false) {
-  let total = 0;
-  for (const m of stripComments(text, isToml).matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
-    total += (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+function stripJsonTrailingCommas(cleaned) {
+  let out = "";
+  let i = 0;
+  while (i < cleaned.length) {
+    const ch = cleaned[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < cleaned.length && cleaned[j] !== '"') {
+        j += cleaned[j] === "\\" ? 2 : 1;
+      }
+      j = Math.min(j + 1, cleaned.length);
+      out += cleaned.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === ",") {
+      let k = i + 1;
+      while (k < cleaned.length && /\s/.test(cleaned[k])) k++;
+      if (cleaned[k] === "}" || cleaned[k] === "]") {
+        i++;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
   }
+  return out;
+}
+
+function regexCronFallback(cleaned) {
+  let max = 0;
+  for (const m of cleaned.matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
+    const count = (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+    if (count > max) max = count;
+  }
+  return max;
+}
+
+function parseTomlWorkers(cleaned) {
+  const workers = new Map();
+  const rootNameMatch = /(?:^|\n)\s*name\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')/.exec(cleaned.split(/\n\s*\[/)[0] ?? "");
+  const rootName = (rootNameMatch?.[1] ?? rootNameMatch?.[2] ?? "").trim() || "__root__";
+  const recordCron = (workerName, cronsLen) => {
+    const prev = workers.get(workerName) ?? 0;
+    if (cronsLen > prev) workers.set(workerName, cronsLen);
+  };
+
+  let section = "";
+  const sectionBody = [];
+  const sections = [];
+  for (const line of cleaned.split("\n")) {
+    const secMatch = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    if (secMatch) {
+      sections.push({ name: section, body: sectionBody.join("\n") });
+      section = secMatch[1].trim();
+      sectionBody.length = 0;
+    } else {
+      sectionBody.push(line);
+    }
+  }
+  sections.push({ name: section, body: sectionBody.join("\n") });
+
+  const envWorkerNames = new Map();
+  for (const sec of sections) {
+    const m = /^env\.([^.]+)$/.exec(sec.name);
+    if (!m) continue;
+    const nm = /(?:^|\n)\s*name\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')/.exec(sec.body);
+    if (nm) envWorkerNames.set(m[1], (nm[1] ?? nm[2] ?? "").trim());
+  }
+
+  for (const sec of sections) {
+    for (const cm of sec.body.matchAll(/(?:^|\n)\s*crons\s*=\s*\[([\s\S]*?)\]/g)) {
+      const count = (cm[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+      if (!sec.name || sec.name === "triggers") {
+        recordCron(rootName, count);
+      } else {
+        const em = /^env\.([^.]+)(?:\.triggers)?$/.exec(sec.name);
+        if (em) {
+          const envKey = em[1];
+          const explicit = envWorkerNames.get(envKey);
+          const workerName = explicit || (envKey === "production" ? rootName : `${rootName}::${envKey}`);
+          recordCron(workerName, count);
+        }
+      }
+    }
+  }
+  if (workers.size === 0) return regexCronFallback(cleaned);
+  let total = 0;
+  for (const count of workers.values()) total += count;
   return total;
+}
+
+/**
+ * Cron strings in a Worker config, grouped by Worker name so root and `env.production` for the
+ * same Worker do not double-count while distinct Workers defined via `env.<name>` sum accurately.
+ */
+export function cronCount(text, isToml = false) {
+  const cleaned = stripComments(text, isToml);
+  if (isToml) return parseTomlWorkers(cleaned);
+
+  try {
+    const parsed = JSON.parse(stripJsonTrailingCommas(cleaned));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const rootName = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : "__root__";
+      const workers = new Map();
+      const record = (workerName, crons) => {
+        if (!Array.isArray(crons)) return;
+        const prev = workers.get(workerName) ?? 0;
+        if (crons.length > prev) workers.set(workerName, crons.length);
+      };
+      record(rootName, parsed.triggers?.crons);
+      if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
+        for (const [envKey, envCfg] of Object.entries(parsed.env)) {
+          if (!envCfg || typeof envCfg !== "object") continue;
+          const explicit = typeof envCfg.name === "string" && envCfg.name.trim() ? envCfg.name.trim() : "";
+          const workerName = explicit || (envKey === "production" ? rootName : `${rootName}::${envKey}`);
+          record(workerName, envCfg.triggers?.crons);
+        }
+      }
+      if (workers.size > 0) {
+        let total = 0;
+        for (const count of workers.values()) total += count;
+        return total;
+      }
+      return 0;
+    }
+  } catch {
+    // Malformed partial JSONC falls back to block regex max.
+  }
+  return regexCronFallback(cleaned);
+}
+
+/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments. */
+export function importsKitSubpath(source, subpath) {
+  const stripped = stripComments(source, false);
+  const spec = `@colorado-startups/character-kit/${subpath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+  const staticImportRe = new RegExp(
+    `(^|[;\\n])\\s*(?:import|export)\\s+(?:type\\s+)?(?:\\*(?:\\s+as\\s+[A-Za-z_$][\\w$]*)?|\\{[\\s\\S]*?\\}|[A-Za-z_$][\\w$]*(?:\\s*,\\s*(?:\\{[\\s\\S]*?\\}|\\*\\s+as\\s+[A-Za-z_$][\\w$]*))?)\\s+from\\s+["']${spec}["']`,
+  );
+  const bareImportRe = new RegExp(`(^|[;\\n])\\s*import\\s+["']${spec}["']`);
+  const dynamicCallRe = new RegExp(`\\b(?:import|require)\\s*\\(\\s*["']${spec}["']\\s*\\)`);
+  return staticImportRe.test(stripped) || bareImportRe.test(stripped) || dynamicCallRe.test(stripped);
 }
 
 function skipRustNonCode(source, i) {
@@ -382,7 +522,7 @@ export function measure(repos, { ref, suffix }) {
 
   const versionRe = MCP_VERSIONS.join("|");
   const versions = {};
-  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, SOURCE, ["-o"]));
+  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
 
   const bareMetadata = engines.filter(
     (e) => grepFiles(e, ref, "oauth-protected-resource", SOURCE).length > 0 && grepFiles(e, ref, AUTHORIZE_ROUTE, SOURCE).length === 0,
@@ -407,9 +547,16 @@ export function measure(repos, { ref, suffix }) {
   }
   const cronTotal = Object.values(crons).reduce((a, b) => a + b, 0);
 
+  const hasKitImport = (repo, subpath) =>
+    grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE).some((filePath) =>
+      importsKitSubpath(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath),
+    );
   const onKit = products.filter(
     (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
   );
+  const appUi = apps.filter((a) => hasKitImport(a, "app"));
+  const workerPkg = engines.filter((e) => hasKitImport(e, "worker"));
+  const packPkg = engines.filter((e) => hasKitImport(e, "pack"));
 
   const of = (n, total) => `${n} of ${total}`;
   const pinText = Object.entries(pins).sort((a, b) => b[1] - a[1]).map(([sha, n]) => `${n} at ${sha}`).join(", ");
@@ -429,6 +576,9 @@ export function measure(repos, { ref, suffix }) {
     { id: "ci_pins", measure: "Shared CI pins across every repo under the root", today: pinText || "none", goal: "1 pin" },
     { id: "crons", measure: "Cron triggers declared across engines", today: String(cronTotal), goal: "5 or fewer" },
     { id: "on_kit", measure: "Product repos on the kit", today: of(onKit.length, products.length), goal: of(products.length, products.length) },
+    { id: "app_ui", measure: "Store apps importing @colorado-startups/character-kit/app", today: of(appUi.length, apps.length), goal: of(apps.length, apps.length) },
+    { id: "worker_pkg", measure: "Engines importing @colorado-startups/character-kit/worker", today: of(workerPkg.length, engines.length), goal: of(engines.length, engines.length) },
+    { id: "pack_pkg", measure: "Engines importing @colorado-startups/character-kit/pack", today: of(packPkg.length, engines.length), goal: of(engines.length, engines.length) },
   ];
   const detail = {
     apps: names(apps),
@@ -446,6 +596,9 @@ export function measure(repos, { ref, suffix }) {
     ci_pins: pins,
     crons,
     on_kit: names(onKit),
+    app_ui: names(appUi),
+    worker_pkg: names(workerPkg),
+    pack_pkg: names(packPkg),
   };
   return { rows, detail };
 }

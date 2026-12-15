@@ -15,6 +15,7 @@ import {
   GitError,
   discover,
   distinctSets,
+  importsKitSubpath,
   main,
   measure,
   pairEngines,
@@ -97,11 +98,44 @@ test("cronCount reads jsonc and toml, and ignores comments", () => {
   assert.equal(cronCount("{}"), 0);
 });
 
-test("cronCount skips a comment that holds a quoted cron", () => {
+test("cronCount groups by Worker name across JSONC and TOML blocks, skipping comments", () => {
   assert.equal(cronCount('{ "triggers": { "crons": ["0 0 * * *" // "0 1 * * *"\n] } }'), 1);
   assert.equal(cronCount('{ /* "triggers": { "crons": ["0 1 * * *"] }, */ "name": "x" }'), 0);
   assert.equal(cronCount('{ "note": "a // b /* c", "triggers": { "crons": ["*/5 * * * *"] } }'), 1);
   assert.equal(cronCount("crons = ['0 3 * * *'] # crons = ['0 4 * * *']\nname = \"a # b\"\n", true), 1);
+  // Single Worker duplicating root and env.production crons counts once.
+  assert.equal(
+    cronCount(
+      '{ "name": "resourzeus-demo", "triggers": { "crons": ["0 7 * * SUN"] }, "env": { "production": { "name": "resourzeus-demo", "triggers": { "crons": ["0 7 * * SUN"] } } } }',
+    ),
+    1,
+  );
+  // Distinct named Workers defined via env.<name> sum across Workers.
+  assert.equal(
+    cronCount(
+      '{ "name": "example-api", "triggers": { "crons": ["0 1 * * *", "0 2 * * *"] }, "env": { "jobs": { "name": "example-jobs", "triggers": { "crons": ["0 3 * * *"] } } } }',
+    ),
+    3,
+  );
+  // Distinct named Workers in TOML also sum across Workers while same-Worker production overrides max.
+  assert.equal(
+    cronCount(
+      'name = "alpha"\n[triggers]\ncrons = ["0 1 * * *"]\n[env.production]\nname = "alpha"\n[env.production.triggers]\ncrons = ["0 1 * * *"]\n[env.jobs]\nname = "alpha-jobs"\n[env.jobs.triggers]\ncrons = ["0 2 * * *", "0 3 * * *"]\n',
+      true,
+    ),
+    3,
+  );
+});
+
+test("importsKitSubpath matches real imports/requires and ignores comments or descriptions", () => {
+  assert.equal(importsKitSubpath('import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath("import {\n  createCharacterKitIpc,\n} from '@colorado-startups/character-kit/app';", "app"), true);
+  assert.equal(importsKitSubpath('export { buildServerJson } from "@colorado-startups/character-kit/pack";', "pack"), true);
+  assert.equal(importsKitSubpath('const mod = await import("@colorado-startups/character-kit/app");', "app"), true);
+  assert.equal(importsKitSubpath('const mod = require("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('// TODO: migrate to @colorado-startups/character-kit/worker', "worker"), false);
+  assert.equal(importsKitSubpath('/* import { x } from "@colorado-startups/character-kit/pack"; */', "pack"), false);
+  assert.equal(importsKitSubpath('const note = "See @colorado-startups/character-kit/app for docs";', "app"), false);
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
@@ -210,7 +244,31 @@ test("the report counts a seeded family", () => {
     assert.equal(today.ci_pins, "2 at aaaaaaa");
     assert.equal(today.crons, "2");
     assert.equal(today.on_kit, "2 of 4");
+    assert.equal(today.app_ui, "0 of 2");
+    assert.equal(today.worker_pkg, "0 of 2");
+    assert.equal(today.pack_pkg, "0 of 2");
     assert.equal(today.client_lists, "2 in 2 repos");
+
+    const adoptRoot = mkdtempSync(join(tmpdir(), "family-report-adopt-"));
+    try {
+      makeRepo(adoptRoot, "Alpha App", "https://github.com/example/alpha-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Alpha", "https://github.com/example/alpha.git", {
+        "worker/src/mcp.ts": 'import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";\n// TODO: @colorado-startups/character-kit/pack\nvoid createMcpWorkerHandler;\n',
+        "quality/ideals/spec.json": '{"spec":"https://modelcontextprotocol.io/specification/2025-11-25/server/tools"}\n',
+        "src/version.ts": 'export const V = "2026-07-28";\n',
+      });
+      const adoptReport = measure(discover(adoptRoot, "origin/main"), { ref: "origin/main", suffix: "-pro" });
+      const adoptToday = Object.fromEntries(adoptReport.rows.map((r) => [r.id, r.today]));
+      assert.equal(adoptToday.app_ui, "1 of 1");
+      assert.equal(adoptToday.worker_pkg, "1 of 1");
+      assert.equal(adoptToday.pack_pkg, "0 of 1");
+      assert.deepEqual(adoptReport.detail.version_sets.alpha, ["2026-07-28"]);
+    } finally {
+      rmSync(adoptRoot, { recursive: true, force: true });
+    }
 
     assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
     assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });

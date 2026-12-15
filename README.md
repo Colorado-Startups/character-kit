@@ -233,12 +233,15 @@ node tools/family-report.mjs --root <folder that holds the clones>
 | Permission list | A `build.rs` that sets an app manifest's commands |
 | Worker source from the web layer | A native command parameter named `worker_js` or `worker_js_override` |
 | Classic GitHub scopes | Native code that asks for `public_repo` |
-| MCP version sets | The set of known protocol version strings in each engine's source |
+| MCP version sets | The set of known protocol version strings in each engine's source (excluding `quality/` and `quality-speed/`) |
 | Metadata with no sign-in | An engine that names `oauth-protected-resource` and holds no path literal for its own `/authorize` route |
 | Free Linux shell | An engine that holds a `tauri.conf.json` |
 | Shared CI | A workflow that calls `ci-standard.yml` at a full commit |
-| Cron triggers | Strings in each `crons` list of an engine's Worker configs, examples included |
+| Cron triggers | Strings in `crons` lists per unique Worker across root and `env` blocks, ignoring comments |
 | On the kit | A `Cargo.toml` or `package.json` that names `character-kit` |
+| Store apps on `/app` | Store apps importing `@colorado-startups/character-kit/app` |
+| Engines on `/worker` | Engines importing `@colorado-startups/character-kit/worker` |
+| Engines on `/pack` | Engines importing `@colorado-startups/character-kit/pack` |
 
 ## Contributing
 
