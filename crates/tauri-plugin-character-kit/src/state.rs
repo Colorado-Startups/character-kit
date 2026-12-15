@@ -195,6 +195,29 @@ impl PluginState {
         Ok(())
     }
 
+    /// Reserves the next GitHub device-flow generation under `gh_store_lock`, serializing with keychain commits.
+    pub fn begin_gh_device_start(&self) -> u64 {
+        let _guard = self.gh_store_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.gh_auth.begin_start()
+    }
+
+    /// Starts a GitHub App device login whose initial generation increment is serialized with commits.
+    pub async fn start_gh_device(
+        &self,
+        client_id: &str,
+    ) -> Result<character_kit_core::github::PublicDevicePrompt, String> {
+        let generation = self.begin_gh_device_start();
+        self.gh_auth
+            .start_from_generation(
+                &self.http,
+                character_kit_core::github::DEVICE_CODE_URL,
+                client_id,
+                generation,
+            )
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// Persists a staged GitHub authorization before replacing memory, keeping prior logins on error.
     pub fn commit_gh_authorized(&self, staged: PendingAuthorization) -> Result<(), String> {
         let _guard = self.gh_store_lock.lock().unwrap_or_else(|e| e.into_inner());

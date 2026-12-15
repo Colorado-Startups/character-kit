@@ -374,4 +374,129 @@ mod tests {
         let restored = PluginState::with_shared_store(cfg, store).unwrap();
         assert!(restored.gh_bearer().is_err());
     }
+
+    struct BlockingCommitStore {
+        inner: RejectReplaceStore,
+        enter_tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        release_rx: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl SecretStore for BlockingCommitStore {
+        fn get(&self, service: &str, key: &str) -> Result<Option<String>, SecretError> {
+            self.inner.get(service, key)
+        }
+
+        fn has(&self, service: &str, key: &str) -> Result<bool, SecretError> {
+            self.inner.has(service, key)
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), SecretError> {
+            if let Some(tx) = self.enter_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.release_rx.lock().unwrap().take() {
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+            }
+            self.inner.set(service, key, value)
+        }
+
+        fn delete(&self, service: &str, key: &str) -> Result<(), SecretError> {
+            self.inner.delete(service, key)
+        }
+    }
+
+    #[test]
+    fn concurrent_gh_device_start_serializes_with_commit_gh_authorized() {
+        let (enter_tx, enter_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let store = Arc::new(BlockingCommitStore {
+            inner: RejectReplaceStore::new(),
+            enter_tx: std::sync::Mutex::new(Some(enter_tx)),
+            release_rx: std::sync::Mutex::new(Some(release_rx)),
+        });
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = Arc::new(PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap());
+        let base = spawn_device_mock(vec![
+            r#"{"device_code":"dev-3","user_code":"IJKL-9012","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+            r#"{"access_token":"new-gh-secret","token_type":"bearer","expires_in":3600}"#,
+        ]);
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let staged = rt.block_on(async {
+            state
+                .gh_auth
+                .start(&state.http, &format!("{base}/device"), "Iv1.testclient00")
+                .await
+                .unwrap();
+            match state
+                .gh_auth
+                .poll_staged(&state.http, &format!("{base}/token"), "Iv1.testclient00")
+                .await
+                .unwrap()
+            {
+                character_kit_core::github::PollStage::Authorized(s) => s,
+                other => panic!("expected Authorized, got {other:?}"),
+            }
+        });
+
+        let state_commit = Arc::clone(&state);
+        let commit_handle = std::thread::spawn(move || state_commit.commit_gh_authorized(staged));
+
+        enter_rx.recv().unwrap();
+        let state_start = Arc::clone(&state);
+        let start_handle = std::thread::spawn(move || state_start.begin_gh_device_start());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let _ = release_tx.send(());
+
+        commit_handle.join().unwrap().unwrap();
+        let _new_gen = start_handle.join().unwrap();
+        assert_eq!(state.gh_bearer().unwrap(), "new-gh-secret");
+
+        let restored = PluginState::with_shared_store(cfg, store).unwrap();
+        assert_eq!(restored.gh_bearer().unwrap(), "new-gh-secret");
+    }
+
+    #[test]
+    fn begin_gh_device_start_before_commit_cancels_without_writing_keychain() {
+        let store = Arc::new(RejectReplaceStore::new());
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        state.gh_auth.restore_token(Token::with_refresh(
+            String::from("prior-gh-secret"),
+            None,
+            900,
+        ));
+        state.persist_gh_token().unwrap();
+
+        let base = spawn_device_mock(vec![
+            r#"{"device_code":"dev-4","user_code":"MNOP-3456","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+            r#"{"access_token":"superseded-gh-secret","token_type":"bearer","expires_in":3600}"#,
+        ]);
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let staged = rt.block_on(async {
+            state
+                .gh_auth
+                .start(&state.http, &format!("{base}/device"), "Iv1.testclient00")
+                .await
+                .unwrap();
+            match state
+                .gh_auth
+                .poll_staged(&state.http, &format!("{base}/token"), "Iv1.testclient00")
+                .await
+                .unwrap()
+            {
+                character_kit_core::github::PollStage::Authorized(s) => s,
+                other => panic!("expected Authorized, got {other:?}"),
+            }
+        });
+
+        let _ = state.begin_gh_device_start();
+        let err = state.commit_gh_authorized(staged).unwrap_err();
+        assert!(err.contains("cancelled"));
+        assert_eq!(state.gh_bearer().unwrap(), "prior-gh-secret");
+
+        let restored = PluginState::with_shared_store(cfg, store).unwrap();
+        assert_eq!(restored.gh_bearer().unwrap(), "prior-gh-secret");
+    }
 }

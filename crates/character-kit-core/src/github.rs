@@ -185,6 +185,14 @@ impl GitHubAuth {
         Self::default()
     }
 
+    /// Reserves a fresh device-flow generation synchronously, cancelling any prior pending attempt.
+    pub fn begin_start(&self) -> u64 {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.generation = st.generation.wrapping_add(1);
+        st.pending = None;
+        st.generation
+    }
+
     /// Starts a new GitHub App device login, invalidating any earlier attempt via generation guard.
     pub async fn start(
         &self,
@@ -192,12 +200,18 @@ impl GitHubAuth {
         device_code_url: &str,
         client_id: &str,
     ) -> Result<PublicDevicePrompt, GitHubError> {
-        let generation = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.generation = st.generation.wrapping_add(1);
-            st.pending = None;
-            st.generation
-        };
+        let generation = self.begin_start();
+        self.start_from_generation(http, device_code_url, client_id, generation).await
+    }
+
+    /// Executes the device-code HTTP handshake for a pre-reserved `generation`.
+    pub async fn start_from_generation(
+        &self,
+        http: &reqwest::Client,
+        device_code_url: &str,
+        client_id: &str,
+        generation: u64,
+    ) -> Result<PublicDevicePrompt, GitHubError> {
         let prompt = start_device_flow(http, device_code_url, client_id).await?;
         let public = prompt.public_view();
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
