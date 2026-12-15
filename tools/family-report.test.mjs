@@ -303,7 +303,7 @@ test("the report counts a seeded family", () => {
         "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
       });
       makeRepo(adoptRoot, "Beta", "https://github.com/example/beta.git", {
-        "worker/src/mcp.ts": 'import * as worker from "@colorado-startups/character-kit/worker";\n// DUAL_SPEC_PROTOCOL_VERSIONS in a comment must not widen the fallback\nconst bad = config.worker.DUAL_SPEC_PROTOCOL_VERSIONS;\nvoid worker.createMcpWorkerHandler;\nvoid bad;\n',
+        "worker/src/mcp.ts": 'import * as worker from "@colorado-startups/character-kit/worker";\n// DUAL_SPEC_PROTOCOL_VERSIONS in a comment must not widen the fallback\nconst bad = config.worker.DUAL_SPEC_PROTOCOL_VERSIONS;\nconst { DUAL_SPEC_PROTOCOL_VERSIONS: sub } = worker.nested;\nconst { DUAL_SPEC_PROTOCOL_VERSIONS: chained } = await import("@colorado-startups/character-kit/worker").then(kit => ({ DUAL_SPEC_PROTOCOL_VERSIONS: kit.SUPPORTED_PROTOCOL_VERSIONS }));\nvoid worker.createMcpWorkerHandler;\nvoid bad; void sub; void chained;\n',
         "quality/check.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS } from "@colorado-startups/character-kit/worker";\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
       });
       makeRepo(adoptRoot, "Gamma App", "https://github.com/example/gamma-pro.git", {
@@ -311,7 +311,7 @@ test("the report counts a seeded family", () => {
         "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
       });
       makeRepo(adoptRoot, "Gamma", "https://github.com/example/gamma.git", {
-        "worker/src/mcp.ts": 'const { DUAL_SPEC_PROTOCOL_VERSIONS } = await import("@colorado-startups/character-kit/worker");\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
+        "worker/src/mcp.ts": 'const v = (await import("@colorado-startups/character-kit/worker")).DUAL_SPEC_PROTOCOL_VERSIONS;\nvoid v;\n',
       });
       makeRepo(adoptRoot, "Delta App", "https://github.com/example/delta-pro.git", {
         "app/src-tauri/tauri.conf.json": "{}\n",
@@ -325,7 +325,7 @@ test("the report counts a seeded family", () => {
         "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
       });
       makeRepo(adoptRoot, "Epsilon", "https://github.com/example/epsilon.git", {
-        "worker/src/mcp.ts": 'import * as kitWorker from "@colorado-startups/character-kit/worker";\nconst { DUAL_SPEC_PROTOCOL_VERSIONS } = kitWorker;\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
+        "worker/src/mcp.ts": 'import * as kitWorker from "@colorado-startups/character-kit/worker";\nconst v = (await import("@colorado-startups/character-kit/worker"))["LATEST_PROTOCOL_VERSION"];\nconst { DUAL_SPEC_PROTOCOL_VERSIONS } = kitWorker;\nvoid v; void DUAL_SPEC_PROTOCOL_VERSIONS;\n',
       });
       const adoptReport = measure(discover(adoptRoot, "origin/main"), { ref: "origin/main", suffix: "-pro" });
       const adoptToday = Object.fromEntries(adoptReport.rows.map((r) => [r.id, r.today]));

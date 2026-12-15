@@ -875,18 +875,30 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
     if (tok.type !== "id") continue;
     const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
     if (!prevDot && namespaces.has(tok.value)) {
-      if (tokens[k + 1]?.type === "p" && tokens[k + 1].value === "." && tokens[k + 2]?.type === "id" && DUAL_SPEC_EXPORTS.has(tokens[k + 2].value)) {
+      const next1 = tokens[k + 1];
+      const next2 = tokens[k + 2];
+      const next3 = tokens[k + 3];
+      const optOff = next1?.type === "p" && next1.value === "?" ? 1 : 0;
+      const mOp = tokens[k + 1 + optOff];
+      const mProp = tokens[k + 2 + optOff];
+      const mClose = tokens[k + 3 + optOff];
+      if (mOp?.type === "p" && mOp.value === "." && mProp?.type === "id" && DUAL_SPEC_EXPORTS.has(mProp.value)) {
         dualSpec = true;
       } else if (
-        tokens[k + 1]?.type === "p" &&
-        tokens[k + 1].value === "[" &&
-        tokens[k + 2]?.type === "str" &&
-        DUAL_SPEC_EXPORTS.has(tokens[k + 2].value) &&
-        tokens[k + 3]?.type === "p" &&
-        tokens[k + 3].value === "]"
+        mOp?.type === "p" &&
+        mOp.value === "[" &&
+        mProp?.type === "str" &&
+        DUAL_SPEC_EXPORTS.has(mProp.value) &&
+        mClose?.type === "p" &&
+        mClose.value === "]"
       ) {
         dualSpec = true;
-      } else if (tokens[k - 1]?.type === "p" && tokens[k - 1].value === "=" && destructuringSelectsDualSpec(tokens, k - 2)) {
+      } else if (
+        !(next1?.type === "p" && [".", "[", "(", "?"].includes(next1.value)) &&
+        tokens[k - 1]?.type === "p" &&
+        tokens[k - 1].value === "=" &&
+        destructuringSelectsDualSpec(tokens, k - 2)
+      ) {
         dualSpec = true;
       }
     }
@@ -903,11 +915,6 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
         const next = tokens[k + 3];
         if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
           imported = true;
-          let lhs = isBareModuleRequire ? k - 3 : k - 1;
-          while (lhs >= 0 && tokens[lhs].type === "id" && tokens[lhs].value === "await") lhs--;
-          if (tokens[lhs]?.type === "p" && tokens[lhs].value === "=" && destructuringSelectsDualSpec(tokens, lhs - 1)) {
-            dualSpec = true;
-          }
           let closeIdx = k + 1;
           let pDepth = 0;
           for (; closeIdx < tokens.length; closeIdx++) {
@@ -917,22 +924,56 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
               if (pDepth === 0) break;
             }
           }
+          let lhs = isBareModuleRequire ? k - 3 : k - 1;
+          let exprEnd = closeIdx;
+          let sawAwait = false;
+          while (true) {
+            if (tok.value === "import" && tokens[lhs]?.type === "id" && tokens[lhs].value === "await") {
+              sawAwait = true;
+              lhs--;
+              continue;
+            }
+            if (
+              tokens[lhs]?.type === "p" &&
+              tokens[lhs].value === "(" &&
+              tokens[exprEnd + 1]?.type === "p" &&
+              tokens[exprEnd + 1].value === ")"
+            ) {
+              lhs--;
+              exprEnd++;
+              continue;
+            }
+            break;
+          }
+          const resolvedModule = tok.value !== "import" || sawAwait;
+          const afterTok = tokens[exprEnd + 1];
+          const continuesChain = afterTok?.type === "p" && [".", "[", "(", "?"].includes(afterTok.value);
           if (
-            tokens[closeIdx + 1]?.type === "p" &&
-            tokens[closeIdx + 1].value === "." &&
-            tokens[closeIdx + 2]?.type === "id" &&
-            DUAL_SPEC_EXPORTS.has(tokens[closeIdx + 2].value)
+            resolvedModule &&
+            !continuesChain &&
+            tokens[lhs]?.type === "p" &&
+            tokens[lhs].value === "=" &&
+            destructuringSelectsDualSpec(tokens, lhs - 1)
           ) {
             dualSpec = true;
-          } else if (
-            tokens[closeIdx + 1]?.type === "p" &&
-            tokens[closeIdx + 1].value === "[" &&
-            tokens[closeIdx + 2]?.type === "str" &&
-            DUAL_SPEC_EXPORTS.has(tokens[closeIdx + 2].value) &&
-            tokens[closeIdx + 3]?.type === "p" &&
-            tokens[closeIdx + 3].value === "]"
-          ) {
-            dualSpec = true;
+          }
+          const optOff = afterTok?.type === "p" && afterTok.value === "?" ? 1 : 0;
+          const mOp = tokens[exprEnd + 1 + optOff];
+          const mProp = tokens[exprEnd + 2 + optOff];
+          const mClose = tokens[exprEnd + 3 + optOff];
+          if (resolvedModule) {
+            if (mOp?.type === "p" && mOp.value === "." && mProp?.type === "id" && DUAL_SPEC_EXPORTS.has(mProp.value)) {
+              dualSpec = true;
+            } else if (
+              mOp?.type === "p" &&
+              mOp.value === "[" &&
+              mProp?.type === "str" &&
+              DUAL_SPEC_EXPORTS.has(mProp.value) &&
+              mClose?.type === "p" &&
+              mClose.value === "]"
+            ) {
+              dualSpec = true;
+            }
           }
         }
         continue;
