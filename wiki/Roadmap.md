@@ -14,7 +14,8 @@ flowchart LR
   P2 --> P4
   P3 --> P4
   P4 --> P5["#8 Phase 5: 9 Linux Shells & Pins (Done)"]
-  P5 --> T6["Track 6A-6C: npm Kit Adoption & Thin Wrappers (Next)"]
+  P5 --> T6["#9 Track 6A-6C: 18/18 Kit · 0/9 Listeners · v1.1.4 (Done)"]
+  T6 --> T6D["Track 6D: Upstream Bastion >= feedd40"]
   T6 --> Q6["Track 6E (Q6): Apple + MS Store Portals"]
 ```
 
@@ -23,15 +24,16 @@ flowchart LR
 | Priority | Phase | Scope | Exit Status & Evidence |
 |---:|---|---|---|
 | `#0` | **0. Foundations** | `character-kit` | ✅ Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked |
-| `#1` | **1a. Rust Core** | `character-kit-core` (`1a.1`-`1a.4`) | ✅ PRs `#13`, `#16`, `#17`, `#18`, `#26` merged (`9/9` modules, `65` core Rust tests, `0` CVEs) |
+| `#1` | **1a. Rust Core** | `character-kit-core` (`10` modules) | ✅ PRs `#13`, `#16`, `#17`, `#18`, `#26`, `#43` merged (`oauth::Loopback`, `registry`, `74` core Rust tests, `0` CVEs) |
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` synced from `wiki/` |
 | `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & 3-OS `sample-app` green) |
-| `#4` | **1c. Store CI & Canary** | `store-build.yml`, `linux-build.yml`, Spike `#3` | ✅ PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml@36b71dfc`), `v1.1.1` (`49aae77`) |
+| `#4` | **1c. Store CI & Canary** | `store-build.yml`, `linux-build.yml`, Spike `#3` | ✅ PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`), `v1.1.4` (`4ba5c35`) |
 | `#5` | **3. Worker Base (Parallel)** | `/mcp`, Pack, Registry & Conformance | ✅ PRs `#27`-`#30` merged: SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
-| `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; `@colorado-startups/character-kit` (`Q5` npm OIDC + `NPM_OIDC_ENABLED=true`) live |
+| `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; `@colorado-startups/character-kit@1.1.4` (`Q5` npm OIDC + `NPM_OIDC_ENABLED=true`) live |
 | `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` | ✅ `9/9` Store apps migrated, `9/9` Cloudflare PKCE `Public` + `Verified`, and `4/4` fine-grained GitHub Apps set (`Q4`) |
 | `#8` | **5. 9 Linux OSS Shells & Pins** | `legallas`, `assistwen`, `linken` + pins | ✅ `9/9` Linux engines (`legallas#235`, `assistwen#59`, `linken#282`). `PR #39` `pin/` + `11/11` `product.lock` pass; `36` CI callers at `0719662` |
-| `#9` | **6A-6E. Post-Q4/Q5 Consolidation & Launch** | `character-kit` + `18` product repos | 🚀 **Active:** Track `6A` (`v1.1.2` OIDC validation), Track `6B` (`6` JS engines, `51->1` client lists, `7->1` MCP sets), Track `6C` (`7/9` listeners -> `0`), `Q6` (Store portals) |
+| `#9` | **6A-6C. Post-Q4/Q5 Consolidation** | `character-kit` (`v1.1.4`) + `18` repos | ✅ `18/18` repos on kit, `51 -> 16` client-list hits (`0` hand-maintained duplicates), `0/9` custom sign-in listeners (`10765` Rust LOC) |
+| `#10` | **6D-6E. Upstream CI & Store Portals** | `1` engine, `1` Store app, Owner `Q6` | ⏳ Track `6D` waits upstream Bastion `>= feedd40` (`16/18 -> 18/18`); Track `6E` holds Owner `Q6` Apple Org + `9/9` Store submissions |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 

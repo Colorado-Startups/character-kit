@@ -32,31 +32,34 @@ flowchart TB
 | Order | Item | Status | Evidence |
 |---:|---|---|---|
 | `#0` | Phase 0: Foundations, Spikes `#4` & `#5`, Bug `#8`, Decisions `Q1`-`Q5` | ✅ Done | PRs `#6`, `#7`, `#9`, `#10`, `#14`; MSIX `200`; MCP `1.29-2.14 ms` |
-| `#1` | Phase 1a: `character-kit-core` (`9/9` modules: `1a.1`-`1a.4`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18`, `#26` (`65` core Rust tests green) |
+| `#1` | Phase 1a: `character-kit-core` (`10` modules incl. `oauth::Loopback` & `registry`) | ✅ Done | PRs `#13`, `#16`, `#17`, `#18`, `#26`, `#43` (`74` core Rust tests, `56` Node tests green) |
 | `#2` | Wiki mirror & visual docs sync | ✅ Done | `.github/workflows/wiki.yml` synced automatically from `wiki/` |
-| `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `68` crate Rust + `3-OS` CI green |
-| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.1` (`49aae77`) |
+| `#3` | Phase 1b: `tauri-plugin-character-kit` (`25` cmds) & 3-OS `sample-app` | ✅ Done | PRs `#20` (`a715770`), `#21` (`502ff24`); `3` plugin Rust (`68` workspace total in 1b) + `3-OS` CI green |
+| `#4` | Phase 1c: Shared build workflows, Spike `#3` & Linken canary | ✅ Done | PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`); `v1.1.4` (`4ba5c35`) |
 | `#5` | Phase 3 (Parallel): Worker `/mcp`, Pack, Registry & Conformance | ✅ Done | PRs `#27`, `#28`, `#29`, `#30`; `/mcp` + SEP-2127 cards, `--openai-zip`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
-| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.1`; npm `@colorado-startups/character-kit` & Trusted Publisher (`release.yml` + `NPM_OIDC_ENABLED=true`) live (`Q5`) |
-| `#7` | Phase 4: `9/9` Store Apps on `character-kit` & `store-build.yml` | ✅ Done | All `9` Store apps migrated, `9/9` Cloudflare OAuth PKCE clients `Public` + `Verified`, and `4/4` fine-grained GitHub Apps set (`Q4`); `1` store repo defers `ci-standard.yml` |
-| `#8` | Phase 5: `9/9` Free Linux OSS Shells, Pin Schema & Family Alignment | ✅ Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), and [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux OSS engines). [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) extended `pin/`, and `11/11` canonical `product.lock` consumers pass `pin/check.mjs`. `0/9` engines publish bare OAuth protected-resource metadata ([`guildalf#43`](https://github.com/Colorado-Startups/guildalf/pull/43), [`leaderbeard#27`](https://github.com/Colorado-Startups/leaderbeard/pull/27), [`perkules#22`](https://github.com/Colorado-Startups/perkules/pull/22)). `1` shared Bastion CI pin covers `36` workflow callers at `0719662`. |
+| `#6` | Phase 2: Setup UI (`packages/app/`, `packages/connect/`) & Guildalf canary | ✅ Done | PR `#31` + `v1.1.4`; npm `@colorado-startups/character-kit@1.1.4` via GitHub Actions Trusted Publisher (`NPM_OIDC_ENABLED=true`, `Q5`) |
+| `#7` | Phase 4: `9/9` Store Apps on `character-kit` & `store-build.yml` | ✅ Done | All `9` Store apps migrated, `9/9` Cloudflare OAuth PKCE clients `Public` + `Verified`, and `4/4` fine-grained GitHub Apps set (`Q4`); `1` store repo waits upstream Bastion tag |
+| `#8` | Phase 5: `9/9` Free Linux OSS Shells, Pin Schema & Family Alignment | ✅ Done | [`legallas#235`](https://github.com/Colorado-Startups/legallas/pull/235), [`assistwen#59`](https://github.com/Colorado-Startups/assistwen/pull/59), and [`linken#282`](https://github.com/Colorado-Startups/linken/pull/282) merged (`9/9` Linux OSS engines). [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) `pin/` passes `11/11` `product.lock` consumers. `0/9` bare metadata; `1` Bastion CI pin covers `36` workflow callers at `0719662`. |
+| `#9` | **Track 6A-6C**: npm Kit Rollout (`18/18`), Registry Consolidation & `0/9` Custom Listeners | ✅ Done | `v1.1.4` released (`4ba5c35`); all `6` remaining JS engines migrated (`18/18` on kit); `51 -> 16` client-list hits (`0` hand-maintained duplicates); `7/9 -> 0/9` custom sign-in listeners (`11074 -> 10765` native Rust lines) |
 
-## Track 6 Remaining Work (Unblocked Post-Q4/Q5)
+## Remaining Work (Upstream-Gated + Owner Portal Queue `Q6`)
 
 ```mermaid
 flowchart LR
-  T6A["6A: Post-Q4/Q5 Verify and v1.1.2 OIDC"] --> T6B["6B: 6 JS Engines on Kit, 1 Registry, 1 MCP Set"]
-  T6B --> T6C["6C: Thin Store Wrappers (0/9 Listeners)"]
-  T6C --> T6E["6E (Q6): Apple Org and 3 Store Listings"]
+  D6["✅ Track 6A-6C Done<br/>18/18 on Kit · 0/9 Listeners"] --> T6D["⏳ Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
+  D6 --> T6E["🧭 Track 6E (Q6): Owner Portal Queue<br/>Apple Org Approval + 9/9 Store Submissions"]
+  classDef emerald fill:#059669,color:#fff,stroke:#047857;
+  classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
+  classDef amber fill:#D97706,color:#fff,stroke:#B45309;
+  class D6 emerald;
+  class T6D cobalt;
+  class T6E amber;
 ```
 
-| Order | Track | Current (`family-report.mjs`) | Goal |
+| Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `1` | **6A. Post-Q4/Q5 Verify & OIDC (`v1.1.2`)** | Store CF fallback + MSIX verify + `v1.1.2` tag | Validate npm Trusted Publisher before Dec 16, 2026 |
-| `2` | **6B. npm Kit, Registry & MCP Unification** | `12/18` on kit, `51` client lists (`15` repos), `7` MCP version sets | `18/18` on kit, `1` registry, `1` MCP version set |
-| `3` | **6C. Thin Store Wrappers** | `7/9` Store apps have custom sign-in listeners (`11,071` Rust lines) | `0/9` custom listeners via `tauri-plugin-character-kit` |
-| `4` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` store repo deferred) | `18/18` once upstream Bastion tags `>= feedd40` |
-| `5` | **6E. Store Portals (`Q6` Owner Gate)** | Apple org enrollment pending; `6/9` Windows listings reserved | Signed Mac `.pkg` + `9/9` Store submissions |
+| `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `6ad6259`, pre-`feedd40`; `0719662` is untagged `main`) |
+| `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` brand avatars generated, macOS/Windows CI bundles ready | Apple Developer org verification -> signed Mac `.pkg` builds + Microsoft Partner Center Tax/Payout & MSIX submit clicks |
 
 ## Governance Baseline (`19/19` Boards & Wikis Live)
 
@@ -68,13 +71,13 @@ All `19` repositories (`character-kit`, `9` OSS engines, `9` Store apps) carry i
 |---|---|
 | [[Architecture]] | Target layout, 3-layer boundary, and the Seven-Sites platform seam |
 | [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, native commands |
-| [[Roadmap]] | Priority queue, Phase 1 slices, spikes, and locked decisions (`Q1`-`Q5`) |
+| [[Roadmap]] | Priority queue, Phase 1 to Track 6 slices, spikes, and locked decisions (`Q1`-`Q5`) |
 
 ## Measured Family Progress (`tools/family-report.mjs`)
 
-Read across `41` clones at `origin/main` on 2026-12-14 after Phases 1 to 5 rollout PRs merged.
+Read across `41` clones at `origin/main` (baseline `2026-12-13` vs verified post-Track-6C `v1.1.4` `2026-12-15`).
 
-| Measure | Baseline (2026-12-13) | Today (2026-12-14) | Target |
+| Measure | Baseline (2026-12-13) | Post-Track-6C (`v1.1.4`) | Target |
 |---|---:|---:|---:|
 | Store apps and paired engines | `9, 9` | `9, 9` | `9, 9` |
 | Store apps with per-command permission list | `5 of 9` | `9 of 9` | `9 of 9` |
@@ -82,22 +85,21 @@ Read across `41` clones at `origin/main` on 2026-12-14 after Phases 1 to 5 rollo
 | Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0` |
 | Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` |
 | Native command definitions and distinct names | `111, 67` | `114, 62` | one shared set |
-| Non-blank native Rust lines in store apps | not measured | `11071` | lower |
-| Store apps with own sign-in listener | `8 of 9` | `7 of 9` | `0` |
-| Source files with own AI-client list | `51` in `15` repos | `51` in `15` repos | `1` source (Track 6B via `@colorado-startups/character-kit`) |
-| Distinct MCP protocol version sets across engines | not measured | `7` | `1` |
+| Non-blank native Rust lines in store apps | not measured | `10765` (down from `11074`) | lower |
+| Store apps with own sign-in listener | `8 of 9` | `0 of 9` (down from `7 of 9`) | `0` |
+| Source files with own AI-client list | `51` in `15` repos | `16` in `10` repos (`0` hand-maintained duplicates) | single catalog |
+| Distinct MCP protocol version sets across engines | not measured | `6` (trending down) | `1` |
 | Engines publishing bare sign-in metadata | `3 of 9` | `0 of 9` | `0` |
 | Product repos calling shared CI standard | not measured | `16 of 18` | `18 of 18` |
 | Shared CI pins across every repo | `2` (`feedd40` / `0719662`) | `36 at 0719662` (`1 pin`) | `1 pin` |
 | Cron triggers declared across engines | not measured | `5` | `5` or fewer |
-| Product repos on `character-kit` | `0 of 18` | `12 of 18` | `18 of 18` |
+| Product repos on `character-kit` | `0 of 18` | `18 of 18` | `18 of 18` |
 
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
-- **Phase 1a Complete**: [PR #13](https://github.com/Colorado-Startups/character-kit/pull/13), [PR #16](https://github.com/Colorado-Startups/character-kit/pull/16), [PR #17](https://github.com/Colorado-Startups/character-kit/pull/17), [PR #18](https://github.com/Colorado-Startups/character-kit/pull/18)
-- **Phase 1b Complete**: [PR #20](https://github.com/Colorado-Startups/character-kit/pull/20) (`tauri-plugin-character-kit`), [PR #21](https://github.com/Colorado-Startups/character-kit/pull/21) (`sample-app` 3-OS CI)
-- **Phase 1c Complete**: [PR #23](https://github.com/Colorado-Startups/character-kit/pull/23) (`store-build`, `linux-build`, `release`), [PR #24](https://github.com/Colorado-Startups/character-kit/pull/24) (`store/templates`, `policy-check.mjs`), [PR #25](https://github.com/Colorado-Startups/character-kit/pull/25) (`bump-plan.mjs`, `bump.yml`), Linken canary merged
+- **Track 6C Complete**: [PR #43](https://github.com/Colorado-Startups/character-kit/pull/43) (`v1.1.4`, `4ba5c35`), [`perkules#24`](https://github.com/Colorado-Startups/perkules/pull/24), and `3` Store app PRs (`0/9` listeners)
 - **Phase 5 Complete**: [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) (`pin/` schema)
+- **Phase 1a-1c Complete**: PRs `#13`, `#16`, `#17`, `#18`, `#20`, `#21`, `#23`, `#24`, `#25`
 - **Bugs, Fixes & Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
 - **Repository Standard**: [README.md](https://github.com/Colorado-Startups/character-kit/blob/main/README.md)
