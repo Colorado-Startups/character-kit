@@ -119,10 +119,10 @@ mod tests {
         let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
         let cf_tok =
             Token::with_refresh(String::from("cf-secret"), Some(String::from("cf-ref")), 900);
-        state.persist_cf_token(&cf_tok);
+        state.persist_cf_token(&cf_tok).unwrap();
         let gh_tok = Token::with_refresh(String::from("gh-secret"), None, 900);
         state.gh_auth.restore_token(gh_tok);
-        state.persist_gh_token();
+        state.persist_gh_token().unwrap();
 
         // Allowlist blocks reading internal provider keys through web secret commands.
         assert!(matches!(
@@ -149,7 +149,7 @@ mod tests {
             900,
         ));
         after_disconnect.disconnect_gh().unwrap();
-        after_disconnect.persist_gh_token();
+        after_disconnect.persist_gh_token().unwrap();
         assert_eq!(store.get(&cfg.service_id, "__character_kit_gh_token").unwrap(), None);
 
         // Expired persisted entries are ignored and deleted from the store.
@@ -193,12 +193,48 @@ mod tests {
         let cfg = PluginConfig::new("Sample Character", "org.example.sample");
         let state = PluginState::with_shared_store(cfg, store).unwrap();
         state.gh_auth.restore_token(Token::with_refresh(String::from("gh-secret"), None, 900));
-        state.persist_gh_token();
+        state.persist_gh_token().unwrap();
         let err = state.disconnect_gh().unwrap_err();
         assert!(err.contains("keychain locked"));
 
-        state.persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900));
+        state.persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900)).unwrap();
         let cf_err = state.clear_cf_token().unwrap_err();
         assert!(cf_err.contains("keychain locked"));
+    }
+
+    struct FailingSetStore;
+
+    impl SecretStore for FailingSetStore {
+        fn get(&self, _service: &str, _key: &str) -> Result<Option<String>, SecretError> {
+            Ok(None)
+        }
+
+        fn has(&self, _service: &str, _key: &str) -> Result<bool, SecretError> {
+            Ok(false)
+        }
+
+        fn set(&self, _service: &str, _key: &str, _value: &str) -> Result<(), SecretError> {
+            Err(SecretError::Backend(String::from("keychain write denied")))
+        }
+
+        fn delete(&self, _service: &str, _key: &str) -> Result<(), SecretError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provider_persist_propagates_keychain_write_failures() {
+        let store = Arc::new(FailingSetStore);
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = PluginState::with_shared_store(cfg, store).unwrap();
+
+        let cf_err = state
+            .persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900))
+            .unwrap_err();
+        assert!(cf_err.contains("keychain write denied"));
+
+        state.gh_auth.restore_token(Token::with_refresh(String::from("gh-secret"), None, 900));
+        let gh_err = state.persist_gh_token().unwrap_err();
+        assert!(gh_err.contains("keychain write denied"));
     }
 }

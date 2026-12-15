@@ -45,6 +45,11 @@ const SOURCE = [
   "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.rs", "*.json", "*.jsonc",
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)*package-lock.json", ":(exclude)docs/*",
 ];
+const VERSION_SOURCE = [
+  ...SOURCE,
+  ":(exclude)quality/*",
+  ":(exclude)quality-speed/*",
+];
 /** A path literal for the engine's own authorize route. Another service's full URL does not match. */
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
@@ -158,13 +163,14 @@ export function stripComments(text, isToml = false) {
   return out;
 }
 
-/** Cron strings in every crons list of a Worker config, comments ignored. */
+/** Cron strings in the highest-count `crons` list of a Worker config (avoiding double-counting root + env.production), comments ignored. */
 export function cronCount(text, isToml = false) {
-  let total = 0;
+  let max = 0;
   for (const m of stripComments(text, isToml).matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
-    total += (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+    const count = (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+    if (count > max) max = count;
   }
-  return total;
+  return max;
 }
 
 function skipRustNonCode(source, i) {
@@ -382,7 +388,7 @@ export function measure(repos, { ref, suffix }) {
 
   const versionRe = MCP_VERSIONS.join("|");
   const versions = {};
-  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, SOURCE, ["-o"]));
+  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
 
   const bareMetadata = engines.filter(
     (e) => grepFiles(e, ref, "oauth-protected-resource", SOURCE).length > 0 && grepFiles(e, ref, AUTHORIZE_ROUTE, SOURCE).length === 0,
@@ -410,6 +416,9 @@ export function measure(repos, { ref, suffix }) {
   const onKit = products.filter(
     (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
   );
+  const appUi = apps.filter((a) => grepFiles(a, ref, "@colorado-startups/character-kit/app", SOURCE).length > 0);
+  const workerPkg = engines.filter((e) => grepFiles(e, ref, "@colorado-startups/character-kit/worker", SOURCE).length > 0);
+  const packPkg = engines.filter((e) => grepFiles(e, ref, "@colorado-startups/character-kit/pack", SOURCE).length > 0);
 
   const of = (n, total) => `${n} of ${total}`;
   const pinText = Object.entries(pins).sort((a, b) => b[1] - a[1]).map(([sha, n]) => `${n} at ${sha}`).join(", ");
@@ -429,6 +438,9 @@ export function measure(repos, { ref, suffix }) {
     { id: "ci_pins", measure: "Shared CI pins across every repo under the root", today: pinText || "none", goal: "1 pin" },
     { id: "crons", measure: "Cron triggers declared across engines", today: String(cronTotal), goal: "5 or fewer" },
     { id: "on_kit", measure: "Product repos on the kit", today: of(onKit.length, products.length), goal: of(products.length, products.length) },
+    { id: "app_ui", measure: "Store apps importing @colorado-startups/character-kit/app", today: of(appUi.length, apps.length), goal: of(apps.length, apps.length) },
+    { id: "worker_pkg", measure: "Engines importing @colorado-startups/character-kit/worker", today: of(workerPkg.length, engines.length), goal: of(engines.length, engines.length) },
+    { id: "pack_pkg", measure: "Engines importing @colorado-startups/character-kit/pack", today: of(packPkg.length, engines.length), goal: of(engines.length, engines.length) },
   ];
   const detail = {
     apps: names(apps),
@@ -446,6 +458,9 @@ export function measure(repos, { ref, suffix }) {
     ci_pins: pins,
     crons,
     on_kit: names(onKit),
+    app_ui: names(appUi),
+    worker_pkg: names(workerPkg),
+    pack_pkg: names(packPkg),
   };
   return { rows, detail };
 }

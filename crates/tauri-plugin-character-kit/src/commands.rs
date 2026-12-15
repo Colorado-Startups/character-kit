@@ -192,7 +192,7 @@ pub async fn cf_connect<R: Runtime>(
     if !state.cf_slot.is_current(generation) {
         return Err(String::from("Cloudflare sign-in was cancelled"));
     }
-    state.persist_cf_token(&token);
+    state.persist_cf_token(&token)?;
     *guard = Some(token);
     Ok(true)
 }
@@ -435,8 +435,11 @@ pub async fn gh_device_poll(state: State<'_, PluginState>) -> Result<PollStatus,
         .poll(&state.http, github::ACCESS_TOKEN_URL, client_id)
         .await
         .map_err(|e| e.to_string())?;
-    if matches!(status, PollStatus::Authorized) {
-        state.persist_gh_token();
+    if matches!(status, PollStatus::Authorized)
+        && let Err(err) = state.persist_gh_token()
+    {
+        let _ = state.disconnect_gh();
+        return Err(err);
     }
     Ok(status)
 }

@@ -152,33 +152,33 @@ impl PluginState {
         secret: &str,
         refresh: Option<&str>,
         remaining_secs: u64,
-    ) {
+    ) -> Result<(), String> {
         if remaining_secs == 0 {
-            let _ = self.provider_store.delete(&self.config.service_id, key);
-            return;
+            return self
+                .provider_store
+                .delete(&self.config.service_id, key)
+                .map_err(|e| e.to_string());
         }
         let entry = StoredToken {
             secret: secret.to_owned(),
             refresh_secret: refresh.map(ToOwned::to_owned),
             expires_at_unix: now_unix_secs().saturating_add(remaining_secs),
         };
-        if let Ok(json) = serde_json::to_string(&entry) {
-            let _ = self.provider_store.set(&self.config.service_id, key, &json);
-        }
+        let json = serde_json::to_string(&entry).map_err(|e| e.to_string())?;
+        self.provider_store.set(&self.config.service_id, key, &json).map_err(|e| e.to_string())
     }
 
     /// Persists the active Cloudflare OAuth token under a native-only keychain slot.
-    pub fn persist_cf_token(&self, token: &Token) {
+    pub fn persist_cf_token(&self, token: &Token) -> Result<(), String> {
         let Some(bearer) = token.bearer() else {
-            let _ = self.clear_cf_token();
-            return;
+            return self.clear_cf_token();
         };
         self.persist_token_fields(
             CF_TOKEN_KEY,
             bearer,
             token.refresh_token(),
             token.remaining_secs(),
-        );
+        )
     }
 
     /// Clears any persisted Cloudflare OAuth token from native keychain storage.
@@ -187,11 +187,12 @@ impl PluginState {
     }
 
     /// Persists the active GitHub App token under a native-only keychain slot, serialized with disconnect.
-    pub fn persist_gh_token(&self) {
+    pub fn persist_gh_token(&self) -> Result<(), String> {
         let _guard = self.gh_store_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((secret, refresh, remaining)) = self.gh_auth.export_token_snapshot() {
-            self.persist_token_fields(GH_TOKEN_KEY, &secret, refresh.as_deref(), remaining);
+            self.persist_token_fields(GH_TOKEN_KEY, &secret, refresh.as_deref(), remaining)?;
         }
+        Ok(())
     }
 
     /// Clears the in-memory and persisted GitHub App session atomically and propagates keychain errors.

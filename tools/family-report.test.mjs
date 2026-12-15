@@ -97,11 +97,12 @@ test("cronCount reads jsonc and toml, and ignores comments", () => {
   assert.equal(cronCount("{}"), 0);
 });
 
-test("cronCount skips a comment that holds a quoted cron", () => {
+test("cronCount takes max crons across root and env.production blocks, skipping comments", () => {
   assert.equal(cronCount('{ "triggers": { "crons": ["0 0 * * *" // "0 1 * * *"\n] } }'), 1);
   assert.equal(cronCount('{ /* "triggers": { "crons": ["0 1 * * *"] }, */ "name": "x" }'), 0);
   assert.equal(cronCount('{ "note": "a // b /* c", "triggers": { "crons": ["*/5 * * * *"] } }'), 1);
   assert.equal(cronCount("crons = ['0 3 * * *'] # crons = ['0 4 * * *']\nname = \"a # b\"\n", true), 1);
+  assert.equal(cronCount('{ "triggers": { "crons": ["0 7 * * SUN"] }, "env": { "production": { "triggers": { "crons": ["0 7 * * SUN"] } } } }'), 1);
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
@@ -210,6 +211,9 @@ test("the report counts a seeded family", () => {
     assert.equal(today.ci_pins, "2 at aaaaaaa");
     assert.equal(today.crons, "2");
     assert.equal(today.on_kit, "2 of 4");
+    assert.equal(today.app_ui, "0 of 2");
+    assert.equal(today.worker_pkg, "0 of 2");
+    assert.equal(today.pack_pkg, "0 of 2");
     assert.equal(today.client_lists, "2 in 2 repos");
 
     assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
