@@ -864,11 +864,68 @@ const GROUPING_PREFIX_KEYWORDS = new Set([
   "delete",
   "default",
   "case",
+  "do",
   "else",
   "in",
   "of",
   "instanceof",
 ]);
+
+function collectBoundNames(tokens, startIdx, endIdx, out) {
+  const kindStack = [];
+  let skipMode = null; // "init" | "type"
+  let skipDepth = 0;
+
+  for (let i = startIdx; i < endIdx; i++) {
+    const t = tokens[i];
+    if (skipMode !== null) {
+      if (t.type === "p") {
+        if (t.value === "(" || t.value === "[" || t.value === "{") {
+          skipDepth++;
+        } else if (t.value === ")" || t.value === "]" || t.value === "}") {
+          if (skipDepth > 0) {
+            skipDepth--;
+          } else {
+            skipMode = null;
+            if (kindStack.length > 0 && (t.value === "}" || t.value === "]")) kindStack.pop();
+          }
+        } else if (skipDepth === 0 && t.value === ",") {
+          skipMode = null;
+        } else if (skipDepth === 0 && skipMode === "type" && t.value === "=") {
+          skipMode = "init";
+        }
+      } else if (skipDepth === 0 && (t.value === "in" || t.value === "of")) {
+        break;
+      }
+      continue;
+    }
+
+    if (t.type === "p") {
+      if (t.value === "{") kindStack.push("obj");
+      else if (t.value === "[") kindStack.push("arr");
+      else if (t.value === "}") {
+        if (kindStack.length > 0) kindStack.pop();
+      } else if (t.value === "]") {
+        if (kindStack.length > 0) kindStack.pop();
+      } else if (t.value === ":") {
+        if (kindStack[kindStack.length - 1] !== "obj") {
+          skipMode = "type";
+          skipDepth = 0;
+        }
+      } else if (t.value === "=") {
+        skipMode = "init";
+        skipDepth = 0;
+      }
+      continue;
+    }
+
+    if (t.type !== "id") continue;
+    const inObj = kindStack[kindStack.length - 1] === "obj";
+    const next = tokens[i + 1];
+    if (inObj && next?.type === "p" && next.value === ":") continue;
+    out.add(t.value);
+  }
+}
 
 function memberSelectsDualSpec(tokens, startIdx) {
   const t0 = tokens[startIdx];
@@ -895,19 +952,143 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
   let imported = false;
   let dualSpec = false;
   const namespaces = new Set();
+  const shadowStack = [];
+  const exprShadows = [];
+  let pendingBlockShadows = null;
+
+  const isShadowed = (name) =>
+    shadowStack.some((s) => s.has(name)) || exprShadows.some((s) => s.names.has(name));
+
+  const findMatchingClose = (openIdx, openChar, closeChar) => {
+    let depth = 0;
+    for (let idx = openIdx; idx < tokens.length; idx++) {
+      if (tokens[idx].type === "p" && tokens[idx].value === openChar) depth++;
+      else if (tokens[idx].type === "p" && tokens[idx].value === closeChar) {
+        depth--;
+        if (depth === 0) return idx;
+      }
+    }
+    return -1;
+  };
 
   for (let k = 0; k < tokens.length; k++) {
     const tok = tokens[k];
+    while (
+      exprShadows.length > 0 &&
+      (braceDepth < exprShadows[exprShadows.length - 1].braceDepth ||
+        parenDepth < exprShadows[exprShadows.length - 1].parenDepth)
+    ) {
+      exprShadows.pop();
+    }
     if (tok.type === "p") {
-      if (tok.value === "{") braceDepth++;
-      else if (tok.value === "}") braceDepth = Math.max(0, braceDepth - 1);
-      else if (tok.value === "(") parenDepth++;
-      else if (tok.value === ")") parenDepth = Math.max(0, parenDepth - 1);
+      if (
+        exprShadows.length > 0 &&
+        braceDepth === exprShadows[exprShadows.length - 1].braceDepth &&
+        parenDepth === exprShadows[exprShadows.length - 1].parenDepth &&
+        [";", ",", ")", "]", "}"].includes(tok.value)
+      ) {
+        exprShadows.pop();
+      }
+      if (tok.value === "(") {
+        const closeP = findMatchingClose(k, "(", ")");
+        if (closeP !== -1) {
+          const prev = tokens[k - 1];
+          const prev2 = k >= 2 ? tokens[k - 2] : null;
+          const next = tokens[closeP + 1];
+          const isArrow =
+            tokens[closeP + 1]?.type === "p" &&
+            tokens[closeP + 1].value === "=" &&
+            tokens[closeP + 2]?.type === "p" &&
+            tokens[closeP + 2].value === ">";
+          const isCatch = prev?.type === "id" && prev.value === "catch" && !(prev2?.type === "p" && prev2.value === ".");
+          const isFnOrMethod =
+            next?.type === "p" &&
+            next.value === "{" &&
+            !CONTROL_HEADER_KEYWORDS.has(prev?.value ?? "") &&
+            !(prev?.type === "id" && prev.value === "if") &&
+            (prev?.type === "id" || prev?.value === ">");
+          if (isArrow || isCatch || isFnOrMethod) {
+            const names = new Set();
+            collectBoundNames(tokens, k + 1, closeP, names);
+            if (names.size > 0) {
+              if (isArrow) {
+                let bodyIdx = closeP + 3;
+                if (tokens[bodyIdx]?.type === "p" && tokens[bodyIdx].value === "{") {
+                  pendingBlockShadows = names;
+                } else {
+                  exprShadows.push({ braceDepth, parenDepth, names });
+                }
+              } else {
+                pendingBlockShadows = names;
+              }
+            }
+          }
+        }
+        parenDepth++;
+      } else if (tok.value === ")") {
+        parenDepth = Math.max(0, parenDepth - 1);
+      } else if (tok.value === "{") {
+        braceDepth++;
+        shadowStack.push(pendingBlockShadows ?? new Set());
+        pendingBlockShadows = null;
+      } else if (tok.value === "}") {
+        braceDepth = Math.max(0, braceDepth - 1);
+        if (shadowStack.length > 0) shadowStack.pop();
+      }
       continue;
     }
     if (tok.type !== "id") continue;
     const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
-    if (!prevDot && namespaces.has(tok.value)) {
+    if (
+      !prevDot &&
+      tokens[k + 1]?.type === "p" &&
+      tokens[k + 1].value === "=" &&
+      tokens[k + 2]?.type === "p" &&
+      tokens[k + 2].value === ">"
+    ) {
+      const names = new Set([tok.value]);
+      if (tokens[k + 3]?.type === "p" && tokens[k + 3].value === "{") {
+        pendingBlockShadows = names;
+      } else {
+        exprShadows.push({ braceDepth, parenDepth, names });
+      }
+    }
+    if (
+      !prevDot &&
+      braceDepth > 0 &&
+      ["const", "let", "var"].includes(tok.value) &&
+      !(tokens[k + 1]?.type === "p" && tokens[k + 1].value === ":")
+    ) {
+      let declEnd = k + 1;
+      let dParen = 0;
+      let dBrace = 0;
+      let dBracket = 0;
+      for (; declEnd < tokens.length; declEnd++) {
+        const dt = tokens[declEnd];
+        if (dt.type === "p") {
+          if (dt.value === "(") dParen++;
+          else if (dt.value === ")") {
+            if (dParen === 0) break;
+            dParen--;
+          } else if (dt.value === "{") dBrace++;
+          else if (dt.value === "}") {
+            if (dBrace === 0) break;
+            dBrace--;
+          } else if (dt.value === "[") dBracket++;
+          else if (dt.value === "]") dBracket = Math.max(0, dBracket - 1);
+          else if (dParen === 0 && dBrace === 0 && dBracket === 0 && dt.value === ";") break;
+        }
+      }
+      if (shadowStack.length > 0) {
+        collectBoundNames(tokens, k + 1, declEnd, shadowStack[shadowStack.length - 1]);
+      }
+    } else if (!prevDot && braceDepth > 0 && (tok.value === "function" || tok.value === "class")) {
+      const nameTok = tokens[k + 1];
+      if (nameTok?.type === "id" && shadowStack.length > 0) {
+        shadowStack[shadowStack.length - 1].add(nameTok.value);
+      }
+    }
+    if (!prevDot && namespaces.has(tok.value) && !isShadowed(tok.value)) {
       const next1 = tokens[k + 1];
       if (memberSelectsDualSpec(tokens, k + 1)) {
         dualSpec = true;
@@ -961,7 +1142,8 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
               const beforeParen = tokens[lhs - 1];
               const isCallArgList =
                 (beforeParen?.type === "id" && !GROUPING_PREFIX_KEYWORDS.has(beforeParen.value)) ||
-                (beforeParen?.type === "p" && (beforeParen.value === ")" || beforeParen.value === "]"));
+                (beforeParen?.type === "p" &&
+                  ((beforeParen.value === ")" && !beforeParen.afterControlHeader) || beforeParen.value === "]"));
               if (isCallArgList) break;
               if (sawAwait) wrappedAwait = true;
               lhs--;
