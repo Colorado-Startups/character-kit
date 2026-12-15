@@ -27,17 +27,17 @@ flowchart TB
   class L,E emerald;
 ```
 
-| The apps | Engine repo |
-|---|---|
-| Calendriel | [calendriel](https://github.com/Colorado-Startups/calendriel) |
-| Guildalf | [guildalf](https://github.com/Colorado-Startups/guildalf) |
-| Leaderbeard | [leaderbeard](https://github.com/Colorado-Startups/leaderbeard) |
-| Legallas | [legallas](https://github.com/Colorado-Startups/legallas) |
-| Linken | [linken](https://github.com/Colorado-Startups/linken) |
-| Assistwen | [assistwen](https://github.com/Colorado-Startups/assistwen) |
-| Perkules | [perkules](https://github.com/Colorado-Startups/perkules) |
-| Resourzeus | [resourzeus](https://github.com/Colorado-Startups/resourzeus) |
-| Webseidon | [webseidon](https://github.com/Colorado-Startups/webseidon) |
+| Portrait | The apps | Engine repo | Profile Picture |
+|---|---|---|---|
+| <img src="avatars/assistwen-512.png" alt="Assistwen portrait" width="48"> | Assistwen | [assistwen](https://github.com/Colorado-Startups/assistwen) | [512px Web](https://coloradostartups.org/art/avatars/assistwen.png) · [1024px Master](avatars/assistwen-1024.png) |
+| <img src="avatars/calendriel-512.png" alt="Calendriel portrait" width="48"> | Calendriel | [calendriel](https://github.com/Colorado-Startups/calendriel) | [512px Web](https://coloradostartups.org/art/avatars/calendriel.png) · [1024px Master](avatars/calendriel-1024.png) |
+| <img src="avatars/guildalf-512.png" alt="Guildalf portrait" width="48"> | Guildalf | [guildalf](https://github.com/Colorado-Startups/guildalf) | [512px Web](https://coloradostartups.org/art/avatars/guildalf.png) · [1024px Master](avatars/guildalf-1024.png) |
+| <img src="avatars/leaderbeard-512.png" alt="Leaderbeard portrait" width="48"> | Leaderbeard | [leaderbeard](https://github.com/Colorado-Startups/leaderbeard) | [512px Web](https://coloradostartups.org/art/avatars/leaderbeard.png) · [1024px Master](avatars/leaderbeard-1024.png) |
+| <img src="avatars/legallas-512.png" alt="Legallas portrait" width="48"> | Legallas | [legallas](https://github.com/Colorado-Startups/legallas) | [512px Web](https://coloradostartups.org/art/avatars/legallas.png) · [1024px Master](avatars/legallas-1024.png) |
+| <img src="avatars/linken-512.png" alt="Linken portrait" width="48"> | Linken | [linken](https://github.com/Colorado-Startups/linken) | [512px Web](https://coloradostartups.org/art/avatars/linken.png) · [1024px Master](avatars/linken-1024.png) |
+| <img src="avatars/perkules-512.png" alt="Perkules portrait" width="48"> | Perkules | [perkules](https://github.com/Colorado-Startups/perkules) | [512px Web](https://coloradostartups.org/art/avatars/perkules.png) · [1024px Master](avatars/perkules-1024.png) |
+| <img src="avatars/resourzeus-512.png" alt="Resourzeus portrait" width="48"> | Resourzeus | [resourzeus](https://github.com/Colorado-Startups/resourzeus) | [512px Web](https://coloradostartups.org/art/avatars/resourzeus.png) · [1024px Master](avatars/resourzeus-1024.png) |
+| <img src="avatars/webseidon-512.png" alt="Webseidon portrait" width="48"> | Webseidon | [webseidon](https://github.com/Colorado-Startups/webseidon) | [512px Web](https://coloradostartups.org/art/avatars/webseidon.png) · [1024px Master](avatars/webseidon-1024.png) |
 
 ## Status
 
@@ -50,6 +50,7 @@ flowchart TB
 | Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ done (`Phase 3` + 5-step conformance) |
 | Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.1.4` (Trusted Publisher OIDC live) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
+| Character avatars | `avatars/` (`9/9` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `9/9` live |
 
 ## What enters the kit
 
