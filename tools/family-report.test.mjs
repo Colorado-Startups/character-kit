@@ -15,6 +15,7 @@ import {
   GitError,
   discover,
   distinctSets,
+  importsKitSubpath,
   main,
   measure,
   pairEngines,
@@ -97,11 +98,82 @@ test("cronCount reads jsonc and toml, and ignores comments", () => {
   assert.equal(cronCount("{}"), 0);
 });
 
-test("cronCount skips a comment that holds a quoted cron", () => {
+test("cronCount groups by Worker name across JSONC and TOML blocks, skipping comments", () => {
   assert.equal(cronCount('{ "triggers": { "crons": ["0 0 * * *" // "0 1 * * *"\n] } }'), 1);
   assert.equal(cronCount('{ /* "triggers": { "crons": ["0 1 * * *"] }, */ "name": "x" }'), 0);
   assert.equal(cronCount('{ "note": "a // b /* c", "triggers": { "crons": ["*/5 * * * *"] } }'), 1);
   assert.equal(cronCount("crons = ['0 3 * * *'] # crons = ['0 4 * * *']\nname = \"a # b\"\n", true), 1);
+  // Single Worker duplicating root and env.production crons counts once.
+  assert.equal(
+    cronCount(
+      '{ "name": "resourzeus-demo", "triggers": { "crons": ["0 7 * * SUN"] }, "env": { "production": { "name": "resourzeus-demo", "triggers": { "crons": ["0 7 * * SUN"] } } } }',
+    ),
+    1,
+  );
+  // Distinct named Workers defined via env.<name> sum across Workers.
+  assert.equal(
+    cronCount(
+      '{ "name": "example-api", "triggers": { "crons": ["0 1 * * *", "0 2 * * *"] }, "env": { "jobs": { "name": "example-jobs", "triggers": { "crons": ["0 3 * * *"] } } } }',
+    ),
+    3,
+  );
+  // Distinct named Workers in TOML (inline and dotted triggers) sum; same-Worker production dedupes.
+  assert.equal(
+    cronCount(
+      'name = "alpha"\ntriggers.crons = ["0 1 * * *"]\n[env.production]\nname = "alpha"\ntriggers = { crons = ["0 1 * * *"] }\n[env.jobs]\nname = "alpha-jobs"\ntriggers = { crons = ["0 2 * * *", "0 3 * * *"] }\n',
+      true,
+    ),
+    3,
+  );
+  // Unnamed env.production uses <rootName>-production (counts separately from root).
+  assert.equal(
+    cronCount(
+      '{ "name": "api", "triggers": { "crons": ["0 1 * * *"] }, "env": { "production": { "triggers": { "crons": ["0 2 * * *"] } } } }',
+    ),
+    2,
+  );
+});
+
+test("importsKitSubpath matches real imports/requires and ignores comments, regexes, JSX text, templates, and strings", () => {
+  assert.equal(importsKitSubpath('import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath("const re = '/*';\nimport {\n  createCharacterKitIpc,\n} from '@colorado-startups/character-kit/app';", "app"), true);
+  assert.equal(importsKitSubpath('export { buildServerJson } from "@colorado-startups/character-kit/pack";', "pack"), true);
+  assert.equal(importsKitSubpath('const mod = await import("@colorado-startups/character-kit/app");', "app"), true);
+  assert.equal(importsKitSubpath('const mod = require("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('const merged = { ...require("@colorado-startups/character-kit/pack") };', "pack"), true);
+  assert.equal(importsKitSubpath('const mod = module.require("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('const codeSpan = /`[^`]*`/; const x = await import("@colorado-startups/character-kit/pack");', "pack"), true);
+  assert.equal(importsKitSubpath('const el = <code>{await import("@colorado-startups/character-kit/app")}</code>;', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const ratio = a / b / c;\nimport "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('const numOk = 1 < a && a > 0;\nconst d = 4 / 2;\nimport "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('const id = <T extends string>(x: T) => x;\nimport { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('const id = <T,>(x: T) => x;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const id = <T extends string>(x: T) => x;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const fn = <T extends Record<string, () => void>>(x: T): ((a: T) => void) => () => {};\nimport "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('export const picker = <Select<Map<string, Foo>> items={items} />;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const el = <img alt="left\n> right" />;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const el = <img alt="trail\\" />;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('if (input) /[{]/.test(input);\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const rates = rows.map(row => row.total! / row.count);\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const ratio = rows.map(row => row.in / row.count);\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('log(input)\n!/[{]/.test(input) && warn(input)\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const id = <T extends { a: string; b: number }>(x: T) => x;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const docs = <code>/* example */ (value): require("@colorado-startups/character-kit/app")</code>\nconst normalize = x => x', "app", { jsx: true }), false);
+  assert.equal(importsKitSubpath('const t = tag`${/[{]/}`;\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const t = `${a} ${/[{]/}`;\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('export default <div>(</div>;\nimport "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('export default /[{]/;\nimport "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const s = `hi` / 2;\nimport { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
+  assert.equal(importsKitSubpath('// TODO: migrate to @colorado-startups/character-kit/worker', "worker"), false);
+  assert.equal(importsKitSubpath('/* import { x } from "@colorado-startups/character-kit/pack"; */', "pack"), false);
+  assert.equal(importsKitSubpath('const note = "See @colorado-startups/character-kit/app for docs";', "app"), false);
+  assert.equal(importsKitSubpath("const ex = 'require(\"@colorado-startups/character-kit/pack\")';", "pack"), false);
+  assert.equal(importsKitSubpath("const tpl = `import x from '@colorado-startups/character-kit/app'`;", "app"), false);
+  assert.equal(importsKitSubpath('const other = obj.require("@colorado-startups/character-kit/pack");', "pack"), false);
+  assert.equal(importsKitSubpath('const deep = a.module.require("@colorado-startups/character-kit/pack");', "pack"), false);
+  assert.equal(importsKitSubpath('function Demo() { return <code>import kit from "@colorado-startups/character-kit/app"</code>; }', "app", { jsx: true }), false);
+  assert.equal(importsKitSubpath('const jsx = <span>(</span>;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const jsx = <span>(export { x } from "@colorado-startups/character-kit/app";</span>;', "app", { jsx: true }), false);
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
@@ -210,7 +282,64 @@ test("the report counts a seeded family", () => {
     assert.equal(today.ci_pins, "2 at aaaaaaa");
     assert.equal(today.crons, "2");
     assert.equal(today.on_kit, "2 of 4");
+    assert.equal(today.app_ui, "0 of 2");
+    assert.equal(today.worker_pkg, "0 of 2");
+    assert.equal(today.pack_pkg, "0 of 2");
     assert.equal(today.client_lists, "2 in 2 repos");
+
+    const adoptRoot = mkdtempSync(join(tmpdir(), "family-report-adopt-"));
+    try {
+      makeRepo(adoptRoot, "Alpha App", "https://github.com/example/alpha-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Alpha", "https://github.com/example/alpha.git", {
+        "worker/src/mcp.ts": 'import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";\n// TODO: @colorado-startups/character-kit/pack\nvoid createMcpWorkerHandler;\n',
+        "quality/ideals/spec.json": '{"spec":"https://modelcontextprotocol.io/specification/2025-11-25/server/tools"}\n',
+        "src/version.ts": 'export const V = "2026-07-28";\n',
+      });
+      makeRepo(adoptRoot, "Beta App", "https://github.com/example/beta-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Beta", "https://github.com/example/beta.git", {
+        "worker/src/mcp.ts": 'import * as worker from "@colorado-startups/character-kit/worker";\nimport { SUPPORTED_PROTOCOL_VERSIONS as DUAL_SPEC_PROTOCOL_VERSIONS } from "@colorado-startups/character-kit/worker";\n// DUAL_SPEC_PROTOCOL_VERSIONS in a comment must not widen the fallback\nconst bad = config.worker.DUAL_SPEC_PROTOCOL_VERSIONS;\nconst ternary = worker ? ["LATEST_PROTOCOL_VERSION"] : [];\nconst wrapped = wrap(require("@colorado-startups/character-kit/worker")).LATEST_PROTOCOL_VERSION;\nconst ungroupedAwait = await import("@colorado-startups/character-kit/worker").LATEST_PROTOCOL_VERSION;\nfunction shadowedParam(worker) { return worker?.["LATEST_PROTOCOL_VERSION"]; }\nconst shadowedArrow = (worker) => worker?.DUAL_SPEC_PROTOCOL_VERSIONS;\nfunction shadowedLocal() { const worker = {}; return worker.DUAL_SPEC_PROTOCOL_VERSIONS; }\nconst { DUAL_SPEC_PROTOCOL_VERSIONS: sub } = worker.nested;\nconst { DUAL_SPEC_PROTOCOL_VERSIONS: chained } = await import("@colorado-startups/character-kit/worker").then(kit => ({ DUAL_SPEC_PROTOCOL_VERSIONS: kit.SUPPORTED_PROTOCOL_VERSIONS }));\nvoid worker.createMcpWorkerHandler;\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\nvoid bad; void ternary; void wrapped; void ungroupedAwait; void shadowedParam; void shadowedArrow; void shadowedLocal; void sub; void chained;\n',
+        "quality/check.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS } from "@colorado-startups/character-kit/worker";\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
+      });
+      makeRepo(adoptRoot, "Gamma App", "https://github.com/example/gamma-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Gamma", "https://github.com/example/gamma.git", {
+        "worker/src/mcp.ts": 'if (enabled) (await import("@colorado-startups/character-kit/worker")).DUAL_SPEC_PROTOCOL_VERSIONS.forEach(() => {});\nconst { LATEST_PROTOCOL_VERSION: groupedReq } = (require("@colorado-startups/character-kit/worker"));\nvoid groupedReq;\n',
+      });
+      makeRepo(adoptRoot, "Delta App", "https://github.com/example/delta-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Delta", "https://github.com/example/delta.git", {
+        "worker/src/mcp.ts": 'const { LATEST_PROTOCOL_VERSION } = await require("@colorado-startups/character-kit/worker");\nvoid LATEST_PROTOCOL_VERSION;\n',
+      });
+      makeRepo(adoptRoot, "Epsilon App", "https://github.com/example/epsilon-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Epsilon", "https://github.com/example/epsilon.git", {
+        "worker/src/mcp.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS as VERSIONS } from "@colorado-startups/character-kit/worker";\ndo (await import("@colorado-startups/character-kit/worker"))?.["LATEST_PROTOCOL_VERSION"]; while (false);\nvoid VERSIONS;\n',
+      });
+      const adoptReport = measure(discover(adoptRoot, "origin/main"), { ref: "origin/main", suffix: "-pro" });
+      const adoptToday = Object.fromEntries(adoptReport.rows.map((r) => [r.id, r.today]));
+      assert.equal(adoptToday.app_ui, "5 of 5");
+      assert.equal(adoptToday.worker_pkg, "5 of 5");
+      assert.equal(adoptToday.pack_pkg, "0 of 5");
+      assert.deepEqual(adoptReport.detail.version_sets.alpha, ["2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.beta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
+      assert.deepEqual(adoptReport.detail.version_sets.gamma, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.delta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.epsilon, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
+    } finally {
+      rmSync(adoptRoot, { recursive: true, force: true });
+    }
 
     assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
     assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });

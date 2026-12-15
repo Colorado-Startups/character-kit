@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { DUAL_SPEC_PROTOCOL_VERSIONS, SUPPORTED_PROTOCOL_VERSIONS } from "../packages/worker/mcp.mjs";
 
 /** AI clients a list would name. Each value is a case-insensitive extended regex. */
 export const CLIENTS = {
@@ -39,12 +40,21 @@ export const CLIENTS = {
 export const CLIENT_LIST_THRESHOLD = 8;
 /** MCP protocol revisions an engine can name. */
 export const MCP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+const KIT_SUPPORTED_VERSIONS = [...SUPPORTED_PROTOCOL_VERSIONS].sort();
+const KIT_DUAL_SPEC_VERSIONS = [...DUAL_SPEC_PROTOCOL_VERSIONS].sort();
+const DUAL_SPEC_EXPORTS = new Set(["DUAL_SPEC_PROTOCOL_VERSIONS", "LATEST_PROTOCOL_VERSION"]);
 
 const NATIVE = [":(glob)app/src-tauri/src/**/*.rs"];
 const SOURCE = [
   "*.ts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.rs", "*.json", "*.jsonc",
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)*package-lock.json", ":(exclude)docs/*",
 ];
+const VERSION_SOURCE = [...SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
+const JS_TS_SOURCE = [
+  "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.mjs", "*.cjs", "*.jsx",
+  ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)dist/*", ":(exclude)target/*", ":(exclude)docs/*",
+];
+const VERSION_JS_TS_SOURCE = [...JS_TS_SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
 /** A path literal for the engine's own authorize route. Another service's full URL does not match. */
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
@@ -158,13 +168,885 @@ export function stripComments(text, isToml = false) {
   return out;
 }
 
-/** Cron strings in every crons list of a Worker config, comments ignored. */
-export function cronCount(text, isToml = false) {
-  let total = 0;
-  for (const m of stripComments(text, isToml).matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
-    total += (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+function stripJsonTrailingCommas(cleaned) {
+  let out = "";
+  let i = 0;
+  while (i < cleaned.length) {
+    const ch = cleaned[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < cleaned.length && cleaned[j] !== '"') {
+        j += cleaned[j] === "\\" ? 2 : 1;
+      }
+      j = Math.min(j + 1, cleaned.length);
+      out += cleaned.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === ",") {
+      let k = i + 1;
+      while (k < cleaned.length && /\s/.test(cleaned[k])) k++;
+      if (cleaned[k] === "}" || cleaned[k] === "]") {
+        i++;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
   }
+  return out;
+}
+
+function regexCronFallback(cleaned) {
+  let max = 0;
+  for (const m of cleaned.matchAll(/(?:"crons"|\bcrons)\s*[:=]\s*\[([\s\S]*?)\]/g)) {
+    const count = (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+    if (count > max) max = count;
+  }
+  return max;
+}
+
+function resolveWorkerName(rootName, envKey, explicit) {
+  return explicit || `${rootName}-${envKey}`;
+}
+
+function extractTomlCrons(body) {
+  let max = 0;
+  for (const m of body.matchAll(/(?:^|\n)\s*(?:triggers\s*\.\s*)?crons\s*=\s*\[([\s\S]*?)\]/g)) {
+    const count = (m[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+    if (count > max) max = count;
+  }
+  for (const tm of body.matchAll(/(?:^|\n)\s*triggers\s*=\s*\{([^}]*)\}/g)) {
+    for (const cm of tm[1].matchAll(/\bcrons\s*=\s*\[([\s\S]*?)\]/g)) {
+      const count = (cm[1].match(/"[^"]*"|'[^']*'/g) ?? []).length;
+      if (count > max) max = count;
+    }
+  }
+  return max;
+}
+
+function parseTomlWorkers(cleaned) {
+  const workers = new Map();
+  const rootNameMatch = /(?:^|\n)\s*name\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')/.exec(cleaned.split(/\n\s*\[/)[0] ?? "");
+  const rootName = (rootNameMatch?.[1] ?? rootNameMatch?.[2] ?? "").trim() || "__root__";
+  const recordCron = (workerName, cronsLen) => {
+    const prev = workers.get(workerName) ?? 0;
+    if (cronsLen > prev) workers.set(workerName, cronsLen);
+  };
+
+  let section = "";
+  const sectionBody = [];
+  const sections = [];
+  for (const line of cleaned.split("\n")) {
+    const secMatch = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    if (secMatch) {
+      sections.push({ name: section, body: sectionBody.join("\n") });
+      section = secMatch[1].trim();
+      sectionBody.length = 0;
+    } else {
+      sectionBody.push(line);
+    }
+  }
+  sections.push({ name: section, body: sectionBody.join("\n") });
+
+  const envWorkerNames = new Map();
+  for (const sec of sections) {
+    const m = /^env\.([^.]+)$/.exec(sec.name);
+    if (!m) continue;
+    const nm = /(?:^|\n)\s*name\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')/.exec(sec.body);
+    if (nm) envWorkerNames.set(m[1], (nm[1] ?? nm[2] ?? "").trim());
+  }
+
+  for (const sec of sections) {
+    const count = extractTomlCrons(sec.body);
+    if (count === 0) continue;
+    if (!sec.name || sec.name === "triggers") {
+      recordCron(rootName, count);
+    } else {
+      const em = /^env\.([^.]+)(?:\.triggers)?$/.exec(sec.name);
+      if (em) {
+        const envKey = em[1];
+        const workerName = resolveWorkerName(rootName, envKey, envWorkerNames.get(envKey) ?? "");
+        recordCron(workerName, count);
+      }
+    }
+  }
+  if (workers.size === 0) return regexCronFallback(cleaned);
+  let total = 0;
+  for (const count of workers.values()) total += count;
   return total;
+}
+
+/**
+ * Cron strings in a Worker config, grouped by Worker name so root and `env.production` for the
+ * same Worker do not double-count while distinct Workers (or unnamed envs) sum accurately.
+ */
+export function cronCount(text, isToml = false) {
+  const cleaned = stripComments(text, isToml);
+  if (isToml) return parseTomlWorkers(cleaned);
+
+  try {
+    const parsed = JSON.parse(stripJsonTrailingCommas(cleaned));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const rootName = typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : "__root__";
+      const workers = new Map();
+      const record = (workerName, crons) => {
+        if (!Array.isArray(crons)) return;
+        const prev = workers.get(workerName) ?? 0;
+        if (crons.length > prev) workers.set(workerName, crons.length);
+      };
+      record(rootName, parsed.triggers?.crons);
+      if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
+        for (const [envKey, envCfg] of Object.entries(parsed.env)) {
+          if (!envCfg || typeof envCfg !== "object") continue;
+          const explicit = typeof envCfg.name === "string" && envCfg.name.trim() ? envCfg.name.trim() : "";
+          const workerName = resolveWorkerName(rootName, envKey, explicit);
+          record(workerName, envCfg.triggers?.crons);
+        }
+      }
+      if (workers.size > 0) {
+        let total = 0;
+        for (const count of workers.values()) total += count;
+        return total;
+      }
+      return 0;
+    }
+  } catch {
+    // Malformed partial JSONC falls back to block regex max.
+  }
+  return regexCronFallback(cleaned);
+}
+
+const EXPR_KEYWORDS = new Set([
+  "return", "throw", "case", "else", "yield", "await", "typeof", "void", "delete", "in", "of", "instanceof", "new", "default",
+]);
+const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+function canStartExpr(tokens) {
+  if (tokens.length === 0) return true;
+  const prev = tokens[tokens.length - 1];
+  const prevPrev = tokens.length >= 2 ? tokens[tokens.length - 2] : null;
+  if (prev.type === "id") {
+    if (prevPrev?.type === "p" && prevPrev.value === ".") return false;
+    return EXPR_KEYWORDS.has(prev.value);
+  }
+  if (prev.type !== "p") return false;
+  if (prev.value === ")") return Boolean(prev.afterControlHeader);
+  if (prev.value === "!") return Boolean(prev.afterNewline) || canStartExpr(tokens.slice(0, -1));
+  return !["}", "]", "++", "--"].includes(prev.value);
+}
+
+function skipWsAndComments(source, idx) {
+  const n = source.length;
+  while (idx < n) {
+    if (/\s/.test(source[idx])) {
+      idx++;
+    } else if (source[idx] === "/" && source[idx + 1] === "/") {
+      const nl = source.indexOf("\n", idx + 2);
+      idx = nl < 0 ? n : nl + 1;
+    } else if (source[idx] === "/" && source[idx + 1] === "*") {
+      const end = source.indexOf("*/", idx + 2);
+      idx = end < 0 ? n : end + 2;
+    } else {
+      break;
+    }
+  }
+  return idx;
+}
+
+function skipJsStringOrTemplate(source, idx) {
+  const n = source.length;
+  const quote = source[idx++];
+  while (idx < n && source[idx] !== quote) {
+    if (source[idx] === "\\") idx += 2;
+    else if (quote === "`" && source[idx] === "$" && source[idx + 1] === "{") {
+      idx += 2;
+      let depth = 1;
+      while (idx < n && depth > 0) {
+        const c = source[idx];
+        if (c === "/" && source[idx + 1] === "/") {
+          const nl = source.indexOf("\n", idx + 2);
+          idx = nl < 0 ? n : nl + 1;
+        } else if (c === "/" && source[idx + 1] === "*") {
+          const end = source.indexOf("*/", idx + 2);
+          idx = end < 0 ? n : end + 2;
+        } else if (c === "'" || c === '"' || c === "`") {
+          idx = skipJsStringOrTemplate(source, idx);
+        } else if (c === "{") {
+          depth++;
+          idx++;
+        } else if (c === "}") {
+          depth--;
+          idx++;
+        } else {
+          idx++;
+        }
+      }
+    } else {
+      idx++;
+    }
+  }
+  return idx < n && source[idx] === quote ? idx + 1 : idx;
+}
+
+function isTsxGenericArrow(source, ltIdx) {
+  const n = source.length;
+  let j = skipWsAndComments(source, ltIdx + 1);
+  // TS allows optional const/in/out modifiers before a type parameter name.
+  while (j < n) {
+    const modMatch = /^(const|in|out)(?=\s+[A-Za-z_$])/.exec(source.slice(j));
+    if (!modMatch) break;
+    j = skipWsAndComments(source, j + modMatch[1].length);
+  }
+  const idMatch = /^[A-Za-z_$][\w$]*/.exec(source.slice(j));
+  if (!idMatch) return false;
+  j = skipWsAndComments(source, j + idMatch[0].length);
+  if (j >= n || !/^(?:,|extends\b|=|>)/.test(source.slice(j))) return false;
+
+  let angleDepth = 1;
+  let typeBraceDepth = 0;
+  let typeParenDepth = 0;
+  let typeBracketDepth = 0;
+  j = ltIdx + 1;
+  while (j < n && angleDepth > 0) {
+    const c = source[j];
+    if (c === "/" && source[j + 1] === "/") {
+      const nl = source.indexOf("\n", j + 2);
+      j = nl < 0 ? n : nl + 1;
+    } else if (c === "/" && source[j + 1] === "*") {
+      const end = source.indexOf("*/", j + 2);
+      j = end < 0 ? n : end + 2;
+    } else if (c === "'" || c === '"' || c === "`") {
+      j = skipJsStringOrTemplate(source, j);
+    } else if (c === "=" && source[j + 1] === ">") {
+      j += 2;
+    } else if (c === "{") {
+      typeBraceDepth++;
+      j++;
+    } else if (c === "}") {
+      typeBraceDepth = Math.max(0, typeBraceDepth - 1);
+      j++;
+    } else if (c === "(") {
+      typeParenDepth++;
+      j++;
+    } else if (c === ")") {
+      typeParenDepth = Math.max(0, typeParenDepth - 1);
+      j++;
+    } else if (c === "[") {
+      typeBracketDepth++;
+      j++;
+    } else if (c === "]") {
+      typeBracketDepth = Math.max(0, typeBracketDepth - 1);
+      j++;
+    } else if (c === "<") {
+      angleDepth++;
+      j++;
+    } else if (c === ">") {
+      angleDepth--;
+      j++;
+    } else if (c === ";" && typeBraceDepth === 0 && typeParenDepth === 0 && typeBracketDepth === 0) {
+      return false;
+    } else {
+      j++;
+    }
+  }
+  if (angleDepth !== 0) return false;
+
+  j = skipWsAndComments(source, j);
+  if (source[j] !== "(") return false;
+  j++;
+  let parenDepth = 1;
+  while (j < n && parenDepth > 0) {
+    const c = source[j];
+    if (c === "/" && source[j + 1] === "/") {
+      const nl = source.indexOf("\n", j + 2);
+      j = nl < 0 ? n : nl + 1;
+    } else if (c === "/" && source[j + 1] === "*") {
+      const end = source.indexOf("*/", j + 2);
+      j = end < 0 ? n : end + 2;
+    } else if (c === "'" || c === '"' || c === "`") {
+      j = skipJsStringOrTemplate(source, j);
+    } else if (c === "(") {
+      parenDepth++;
+      j++;
+    } else if (c === ")") {
+      parenDepth--;
+      j++;
+    } else {
+      j++;
+    }
+  }
+  if (parenDepth !== 0) return false;
+
+  j = skipWsAndComments(source, j);
+  if (source.startsWith("=>", j)) return true;
+  if (source[j] !== ":") return false;
+
+  j++;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  parenDepth = 0;
+  angleDepth = 0;
+  while (j < n) {
+    const c = source[j];
+    if (c === "/" && source[j + 1] === "/") {
+      const nl = source.indexOf("\n", j + 2);
+      j = nl < 0 ? n : nl + 1;
+    } else if (c === "/" && source[j + 1] === "*") {
+      const end = source.indexOf("*/", j + 2);
+      j = end < 0 ? n : end + 2;
+    } else if (c === "'" || c === '"' || c === "`") {
+      j = skipJsStringOrTemplate(source, j);
+    } else if (c === "=" && source[j + 1] === ">") {
+      if (braceDepth === 0 && bracketDepth === 0 && parenDepth === 0 && angleDepth === 0) return true;
+      j += 2;
+    } else if (c === "{") {
+      braceDepth++;
+      j++;
+    } else if (c === "}") {
+      if (braceDepth === 0) return false;
+      braceDepth--;
+      j++;
+    } else if (c === "(") {
+      parenDepth++;
+      j++;
+    } else if (c === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth--;
+      j++;
+    } else if (c === "[") {
+      bracketDepth++;
+      j++;
+    } else if (c === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth--;
+      j++;
+    } else if (c === "<" && source[j + 1] === "/" && braceDepth === 0 && parenDepth === 0) {
+      return false;
+    } else if (c === "<") {
+      angleDepth++;
+      j++;
+    } else if (c === ">") {
+      angleDepth = Math.max(0, angleDepth - 1);
+      j++;
+    } else if (c === ";" && braceDepth === 0 && bracketDepth === 0 && parenDepth === 0 && angleDepth === 0) {
+      return false;
+    } else {
+      j++;
+    }
+  }
+  return false;
+}
+
+function tokenizeJs(source, { jsx = false } = {}) {
+  const tokens = [];
+  const n = source.length;
+  let i = 0;
+  let sawNewline = false;
+  const emit = (tok) => {
+    tokens.push(tok);
+    sawNewline = false;
+  };
+  // Modes on stack: { kind: "tmpl", braceDepth } | { kind: "jsxOpen", typeArgDepth } | { kind: "jsxText" } | { kind: "jsxExpr", braceDepth }
+  const modeStack = [];
+  const parenStack = [];
+  const topMode = () => modeStack[modeStack.length - 1] ?? null;
+
+  const scanTemplateChunk = () => {
+    while (i < n) {
+      if (source[i] === "\\") {
+        i += 2;
+      } else if (source[i] === "`") {
+        i++;
+        emit({ type: "tmpl", value: "" });
+        return;
+      } else if (source[i] === "$" && source[i + 1] === "{") {
+        i += 2;
+        emit({ type: "p", value: "${" });
+        modeStack.push({ kind: "tmpl", braceDepth: 1 });
+        return;
+      } else {
+        i++;
+      }
+    }
+    emit({ type: "tmpl", value: "" });
+  };
+
+  while (i < n) {
+    const mode = topMode();
+    if (mode?.kind === "jsxText") {
+      const ch = source[i];
+      if (ch === "{") {
+        i++;
+        emit({ type: "p", value: "{" });
+        modeStack.push({ kind: "jsxExpr", braceDepth: 1 });
+        continue;
+      }
+      if (ch === "<") {
+        if (source[i + 1] === "/") {
+          const closeGt = source.indexOf(">", i + 2);
+          i = closeGt < 0 ? n : closeGt + 1;
+          modeStack.pop();
+          emit({ type: "jsx", value: "" });
+          continue;
+        }
+        if (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? "")) {
+          i++;
+          modeStack.push({ kind: "jsxOpen", typeArgDepth: 0 });
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+
+    if (mode?.kind === "jsxOpen") {
+      const ch = source[i];
+      if (mode.typeArgDepth > 0) {
+        if (ch === "/" && source[i + 1] === "/") {
+          const nl = source.indexOf("\n", i + 2);
+          i = nl < 0 ? n : nl + 1;
+          continue;
+        }
+        if (ch === "/" && source[i + 1] === "*") {
+          const end = source.indexOf("*/", i + 2);
+          i = end < 0 ? n : end + 2;
+          continue;
+        }
+        if (ch === "'" || ch === '"' || ch === "`") {
+          i = skipJsStringOrTemplate(source, i);
+          continue;
+        }
+        if (ch === "=" && source[i + 1] === ">") {
+          i += 2;
+          continue;
+        }
+        if (ch === "<") {
+          mode.typeArgDepth++;
+          i++;
+          continue;
+        }
+        if (ch === ">") {
+          mode.typeArgDepth--;
+          i++;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        const nl = source.indexOf("\n", i + 2);
+        i = nl < 0 ? n : nl + 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        const end = source.indexOf("*/", i + 2);
+        i = end < 0 ? n : end + 2;
+        continue;
+      }
+      if (ch === "<") {
+        mode.typeArgDepth = 1;
+        i++;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === ">") {
+        i += 2;
+        modeStack.pop();
+        emit({ type: "jsx", value: "" });
+        continue;
+      }
+      if (ch === ">") {
+        i++;
+        modeStack.pop();
+        modeStack.push({ kind: "jsxText" });
+        continue;
+      }
+      if (ch === "{") {
+        i++;
+        emit({ type: "p", value: "{" });
+        modeStack.push({ kind: "jsxExpr", braceDepth: 1 });
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        // Quoted JSX attributes span lines and do not treat backslashes as escapes.
+        i++;
+        while (i < n && source[i] !== ch) i++;
+        if (i < n && source[i] === ch) i++;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    const ch = source[i];
+    if (/\s/.test(ch)) {
+      if (ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029") sawNewline = true;
+      i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      const nl = source.indexOf("\n", i + 2);
+      sawNewline = true;
+      i = nl < 0 ? n : nl + 1;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      const commentBody = source.slice(i + 2, end < 0 ? n : end);
+      if (/[\n\r\u2028\u2029]/.test(commentBody)) sawNewline = true;
+      i = end < 0 ? n : end + 2;
+      continue;
+    }
+    if (ch === "/" && canStartExpr(tokens)) {
+      // Regex literal: respect escapes and [...] character classes, and backtrack if unclosed on this line.
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < n && source[j] !== "\n") {
+        if (source[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (source[j] === "[" && !inClass) inClass = true;
+        else if (source[j] === "]" && inClass) inClass = false;
+        else if (source[j] === "/" && !inClass) {
+          j++;
+          while (j < n && /[a-z]/i.test(source[j])) j++;
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      if (closed) {
+        emit({ type: "re", value: source.slice(i, j) });
+        i = j;
+        continue;
+      }
+    }
+    if (jsx && ch === "<" && canStartExpr(tokens) && (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? ""))) {
+      if (source[i + 1] === ">" || !isTsxGenericArrow(source, i)) {
+        i++;
+        modeStack.push({ kind: "jsxOpen", typeArgDepth: 0 });
+        continue;
+      }
+    }
+    if (ch === "'" || ch === '"') {
+      let val = "";
+      i++;
+      while (i < n && source[i] !== ch && source[i] !== "\n") {
+        if (source[i] === "\\" && i + 1 < n) {
+          val += source[i + 1];
+          i += 2;
+        } else {
+          val += source[i++];
+        }
+      }
+      if (i < n && source[i] === ch) i++;
+      emit({ type: "str", value: val });
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      scanTemplateChunk();
+      continue;
+    }
+    if (source.startsWith("...", i)) {
+      emit({ type: "p", value: "..." });
+      i += 3;
+      continue;
+    }
+    if ((ch === "+" && source[i + 1] === "+") || (ch === "-" && source[i + 1] === "-")) {
+      emit({ type: "p", value: source.slice(i, i + 2) });
+      i += 2;
+      continue;
+    }
+    if (mode && (mode.kind === "tmpl" || mode.kind === "jsxExpr")) {
+      if (ch === "{") mode.braceDepth++;
+      else if (ch === "}") {
+        mode.braceDepth--;
+        if (mode.braceDepth === 0) {
+          modeStack.pop();
+          i++;
+          if (mode.kind === "tmpl") scanTemplateChunk();
+          else emit({ type: "p", value: "}" });
+          continue;
+        }
+      }
+    }
+    if (/[0-9]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[0-9A-Za-z_.]/.test(source[j])) j++;
+      emit({ type: "num", value: source.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < n && /[\w$]/.test(source[j])) j++;
+      emit({ type: "id", value: source.slice(i, j) });
+      i = j;
+      continue;
+    }
+    if (ch === "(") {
+      const prev = tokens[tokens.length - 1];
+      const prev2 = tokens.length >= 2 ? tokens[tokens.length - 2] : null;
+      const prev3 = tokens.length >= 3 ? tokens[tokens.length - 3] : null;
+      const isDirectHeader =
+        prev?.type === "id" &&
+        CONTROL_HEADER_KEYWORDS.has(prev.value) &&
+        !(prev2?.type === "p" && prev2.value === ".");
+      const isForAwait =
+        prev?.type === "id" &&
+        prev.value === "await" &&
+        prev2?.type === "id" &&
+        prev2.value === "for" &&
+        !(prev3?.type === "p" && prev3.value === ".");
+      parenStack.push({ isControlHeader: isDirectHeader || isForAwait });
+      emit({ type: "p", value: "(" });
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      const meta = parenStack.pop();
+      emit({ type: "p", value: ")", afterControlHeader: Boolean(meta?.isControlHeader) });
+      i++;
+      continue;
+    }
+    if (ch === "!") {
+      emit({ type: "p", value: "!", afterNewline: sawNewline });
+      i++;
+      continue;
+    }
+    emit({ type: "p", value: ch });
+    i++;
+  }
+  return tokens;
+}
+
+function destructuringSelectsDualSpec(tokens, closeBraceIdx) {
+  if (closeBraceIdx < 0 || tokens[closeBraceIdx]?.type !== "p" || tokens[closeBraceIdx].value !== "}") return false;
+  let depth = 1;
+  let start = closeBraceIdx - 1;
+  while (start >= 0 && depth > 0) {
+    const t = tokens[start];
+    if (t.type === "p" && t.value === "}") depth++;
+    else if (t.type === "p" && t.value === "{") depth--;
+    if (depth === 0) break;
+    start--;
+  }
+  if (depth !== 0) return false;
+  let inner = 0;
+  let atKey = true;
+  for (let p = start + 1; p < closeBraceIdx; p++) {
+    const t = tokens[p];
+    if (t.type === "p") {
+      if (t.value === "{" || t.value === "[" || t.value === "(") inner++;
+      else if (t.value === "}" || t.value === "]" || t.value === ")") inner = Math.max(0, inner - 1);
+      else if (inner === 0 && t.value === ",") atKey = true;
+      else if (inner === 0 && t.value === ":") atKey = false;
+      continue;
+    }
+    if (inner === 0 && atKey && (t.type === "id" || t.type === "str")) {
+      if (DUAL_SPEC_EXPORTS.has(t.value)) return true;
+      atKey = false;
+    }
+  }
+  return false;
+}
+
+const GROUPING_PREFIX_KEYWORDS = new Set([
+  "await",
+  "return",
+  "yield",
+  "throw",
+  "typeof",
+  "void",
+  "delete",
+  "default",
+  "case",
+  "do",
+  "else",
+  "in",
+  "of",
+  "instanceof",
+]);
+
+function memberSelectsDualSpec(tokens, startIdx) {
+  const t0 = tokens[startIdx];
+  const t1 = tokens[startIdx + 1];
+  const isOptDot = t0?.type === "p" && t0.value === "?" && t1?.type === "p" && t1.value === ".";
+  const t2 = tokens[startIdx + 2];
+  if (isOptDot) {
+    if (t2?.type === "id" && DUAL_SPEC_EXPORTS.has(t2.value)) return true;
+    const t3 = tokens[startIdx + 3];
+    const t4 = tokens[startIdx + 4];
+    return t2?.type === "p" && t2.value === "[" && t3?.type === "str" && DUAL_SPEC_EXPORTS.has(t3.value) && t4?.type === "p" && t4.value === "]";
+  }
+  if (t0?.type === "p" && t0.value === "." && t1?.type === "id" && DUAL_SPEC_EXPORTS.has(t1.value)) {
+    return true;
+  }
+  return t0?.type === "p" && t0.value === "[" && t1?.type === "str" && DUAL_SPEC_EXPORTS.has(t1.value) && t2?.type === "p" && t2.value === "]";
+}
+
+function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
+  const fullSpec = `@colorado-startups/character-kit/${subpath}`;
+  const tokens = tokenizeJs(source, { jsx });
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let imported = false;
+  let dualSpec = false;
+
+  for (let k = 0; k < tokens.length; k++) {
+    const tok = tokens[k];
+    if (tok.type === "p") {
+      if (tok.value === "{") braceDepth++;
+      else if (tok.value === "}") braceDepth = Math.max(0, braceDepth - 1);
+      else if (tok.value === "(") parenDepth++;
+      else if (tok.value === ")") parenDepth = Math.max(0, parenDepth - 1);
+      continue;
+    }
+    if (tok.type !== "id") continue;
+    const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
+    const isBareModuleRequire =
+      tok.value === "require" &&
+      prevDot &&
+      tokens[k - 2]?.type === "id" &&
+      tokens[k - 2].value === "module" &&
+      !(k > 2 && tokens[k - 3]?.type === "p" && tokens[k - 3].value === ".");
+
+    if (!prevDot || isBareModuleRequire) {
+      if ((tok.value === "import" || tok.value === "require") && tokens[k + 1]?.type === "p" && tokens[k + 1].value === "(") {
+        const arg = tokens[k + 2];
+        const next = tokens[k + 3];
+        if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
+          imported = true;
+          let closeIdx = k + 1;
+          let pDepth = 0;
+          for (; closeIdx < tokens.length; closeIdx++) {
+            if (tokens[closeIdx].type === "p" && tokens[closeIdx].value === "(") pDepth++;
+            else if (tokens[closeIdx].type === "p" && tokens[closeIdx].value === ")") {
+              pDepth--;
+              if (pDepth === 0) break;
+            }
+          }
+          let lhs = isBareModuleRequire ? k - 3 : k - 1;
+          let exprEnd = closeIdx;
+          let sawAwait = false;
+          let wrappedAwait = false;
+          while (true) {
+            if (tokens[lhs]?.type === "id" && tokens[lhs].value === "await") {
+              sawAwait = true;
+              lhs--;
+              continue;
+            }
+            if (
+              tokens[lhs]?.type === "p" &&
+              tokens[lhs].value === "(" &&
+              tokens[exprEnd + 1]?.type === "p" &&
+              tokens[exprEnd + 1].value === ")"
+            ) {
+              const beforeParen = tokens[lhs - 1];
+              const isCallArgList =
+                (beforeParen?.type === "id" && !GROUPING_PREFIX_KEYWORDS.has(beforeParen.value)) ||
+                (beforeParen?.type === "p" &&
+                  ((beforeParen.value === ")" && !beforeParen.afterControlHeader) || beforeParen.value === "]"));
+              if (isCallArgList) break;
+              if (sawAwait) wrappedAwait = true;
+              lhs--;
+              exprEnd++;
+              continue;
+            }
+            break;
+          }
+          const destructureResolved = tok.value !== "import" || sawAwait;
+          const memberResolved = tok.value !== "import" || wrappedAwait;
+          const afterTok = tokens[exprEnd + 1];
+          const continuesChain = afterTok?.type === "p" && [".", "[", "(", "?"].includes(afterTok.value);
+          if (
+            destructureResolved &&
+            !continuesChain &&
+            tokens[lhs]?.type === "p" &&
+            tokens[lhs].value === "=" &&
+            destructuringSelectsDualSpec(tokens, lhs - 1)
+          ) {
+            dualSpec = true;
+          }
+          if (memberResolved && memberSelectsDualSpec(tokens, exprEnd + 1)) {
+            dualSpec = true;
+          }
+        }
+        continue;
+      }
+    }
+    if (prevDot) continue;
+
+    // Static ES imports/re-exports occur only at module top level (braceDepth 0, parenDepth 0).
+    if (braceDepth !== 0 || parenDepth !== 0) continue;
+
+    if (tok.value === "import" && tokens[k + 1]?.type === "str" && tokens[k + 1].value === fullSpec) {
+      imported = true;
+    }
+
+    if (tok.value === "import" || tok.value === "export") {
+      let localBraces = 0;
+      for (let m = k + 1; m < tokens.length; m++) {
+        const cur = tokens[m];
+        if (cur.type === "p" && cur.value === "{") {
+          localBraces++;
+          continue;
+        }
+        if (cur.type === "p" && cur.value === "}") {
+          localBraces = Math.max(0, localBraces - 1);
+          continue;
+        }
+        if (localBraces === 0) {
+          if (cur.type === "p" && (cur.value === ";" || cur.value === "(" || cur.value === "=")) break;
+          if (cur.type === "id" && (cur.value === "import" || cur.value === "export")) break;
+          if (cur.type === "id" && cur.value === "from" && tokens[m + 1]?.type === "str") {
+            if (tokens[m + 1].value === fullSpec) {
+              imported = true;
+              let specBraces = 0;
+              let expectSpecName = false;
+              for (let c = k + 1; c < m; c++) {
+                const clauseTok = tokens[c];
+                if (clauseTok.type === "p") {
+                  if (clauseTok.value === "{") {
+                    specBraces++;
+                    if (specBraces === 1) expectSpecName = true;
+                  } else if (clauseTok.value === "}") {
+                    specBraces = Math.max(0, specBraces - 1);
+                    if (specBraces === 0) expectSpecName = false;
+                  } else if (specBraces === 1 && clauseTok.value === ",") {
+                    expectSpecName = true;
+                  }
+                  continue;
+                }
+                if (specBraces === 1 && expectSpecName) {
+                  if ((clauseTok.type === "id" || clauseTok.type === "str") && DUAL_SPEC_EXPORTS.has(clauseTok.value)) {
+                    dualSpec = true;
+                  }
+                  expectSpecName = false;
+                }
+              }
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+  return { imported, dualSpec };
+}
+
+/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments, regexes, JSX text, and string literals. */
+export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
+  return scanKitSubpathImports(source, subpath, { jsx }).imported;
+}
+
+/** Returns `true` when `source` imports dual-spec constants (`DUAL_SPEC_PROTOCOL_VERSIONS` or `LATEST_PROTOCOL_VERSION`) from `@colorado-startups/character-kit/worker`. */
+export function importsDualSpecWorker(source, { jsx = false } = {}) {
+  const res = scanKitSubpathImports(source, "worker", { jsx });
+  return res.imported && res.dualSpec;
 }
 
 function skipRustNonCode(source, i) {
@@ -380,9 +1262,41 @@ export function measure(repos, { ref, suffix }) {
   }
   const listFileCount = Object.values(listFiles).reduce((n, f) => n + f.length, 0);
 
+  const kitImportFlags = (repo, subpath, pathSpecs = JS_TS_SOURCE) => {
+    let imported = false;
+    let dualSpec = false;
+    for (const filePath of grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, pathSpecs)) {
+      const res = scanKitSubpathImports(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
+        jsx: /\.[jt]sx$/i.test(filePath),
+      });
+      if (res.imported) imported = true;
+      if (subpath === "worker" && res.imported && res.dualSpec) dualSpec = true;
+    }
+    return { imported, dualSpec };
+  };
+  const onKit = products.filter(
+    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
+  );
+  const appUi = apps.filter((a) => kitImportFlags(a, "app").imported);
+  const workerPkg = engines.filter((e) => kitImportFlags(e, "worker").imported);
+  const workerDualSpecSet = new Set(
+    engines.filter((e) => kitImportFlags(e, "worker", VERSION_JS_TS_SOURCE).dualSpec).map((e) => e.name),
+  );
+  const packPkg = engines.filter((e) => kitImportFlags(e, "pack").imported);
+
   const versionRe = MCP_VERSIONS.join("|");
+  const workerPkgSet = new Set(workerPkg.map((e) => e.name));
   const versions = {};
-  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, SOURCE, ["-o"]));
+  for (const e of engines) {
+    const found = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
+    if (found.length > 0) {
+      versions[e.name] = found;
+    } else if (workerPkgSet.has(e.name)) {
+      versions[e.name] = workerDualSpecSet.has(e.name) ? [...KIT_DUAL_SPEC_VERSIONS] : [...KIT_SUPPORTED_VERSIONS];
+    } else {
+      versions[e.name] = [];
+    }
+  }
 
   const bareMetadata = engines.filter(
     (e) => grepFiles(e, ref, "oauth-protected-resource", SOURCE).length > 0 && grepFiles(e, ref, AUTHORIZE_ROUTE, SOURCE).length === 0,
@@ -407,10 +1321,6 @@ export function measure(repos, { ref, suffix }) {
   }
   const cronTotal = Object.values(crons).reduce((a, b) => a + b, 0);
 
-  const onKit = products.filter(
-    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
-  );
-
   const of = (n, total) => `${n} of ${total}`;
   const pinText = Object.entries(pins).sort((a, b) => b[1] - a[1]).map(([sha, n]) => `${n} at ${sha}`).join(", ");
   const rows = [
@@ -429,6 +1339,9 @@ export function measure(repos, { ref, suffix }) {
     { id: "ci_pins", measure: "Shared CI pins across every repo under the root", today: pinText || "none", goal: "1 pin" },
     { id: "crons", measure: "Cron triggers declared across engines", today: String(cronTotal), goal: "5 or fewer" },
     { id: "on_kit", measure: "Product repos on the kit", today: of(onKit.length, products.length), goal: of(products.length, products.length) },
+    { id: "app_ui", measure: "Store apps importing @colorado-startups/character-kit/app", today: of(appUi.length, apps.length), goal: of(apps.length, apps.length) },
+    { id: "worker_pkg", measure: "Engines importing @colorado-startups/character-kit/worker", today: of(workerPkg.length, engines.length), goal: of(engines.length, engines.length) },
+    { id: "pack_pkg", measure: "Engines importing @colorado-startups/character-kit/pack", today: of(packPkg.length, engines.length), goal: of(engines.length, engines.length) },
   ];
   const detail = {
     apps: names(apps),
@@ -446,6 +1359,9 @@ export function measure(repos, { ref, suffix }) {
     ci_pins: pins,
     crons,
     on_kit: names(onKit),
+    app_ui: names(appUi),
+    worker_pkg: names(workerPkg),
+    pack_pkg: names(packPkg),
   };
   return { rows, detail };
 }
