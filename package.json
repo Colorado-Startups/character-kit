@@ -33,9 +33,17 @@
     "./pin": {
       "types": "./pin/index.d.ts",
       "default": "./pin/index.mjs"
-    }
+    },
+    "./avatars": {
+      "types": "./avatars/index.d.ts",
+      "default": "./avatars/index.mjs"
+    },
+    "./avatars/manifest.json": "./avatars/manifest.json"
   },
   "files": [
+    "avatars/index.mjs",
+    "avatars/index.d.ts",
+    "avatars/manifest.json",
     "conformance/",
     "packages/",
     "pin/",

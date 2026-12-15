@@ -59,7 +59,23 @@ flowchart LR
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
 | `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `6ad6259`, pre-`feedd40`; `0719662` is untagged `main`) |
-| `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` brand avatars generated, macOS/Windows CI bundles ready | Apple Developer org verification -> signed Mac `.pkg` builds + Microsoft Partner Center Tax/Payout & MSIX submit clicks |
+| `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+
+## Character Profile Pictures (`9/9` Canonical Avatars)
+
+Every character portrait lives in [`avatars/`](https://github.com/Colorado-Startups/character-kit/tree/main/avatars) (`512x512` Web + `1024x1024` Master PNGs) and `@colorado-startups/character-kit/avatars`.
+
+| Portrait | Character | 512px Web / OAuth URL | 1024px Master PNG |
+|---|---|---|---|
+| <img src="https://coloradostartups.org/art/avatars/assistwen.png" alt="Assistwen" width="44"> | **Assistwen** | [`coloradostartups.org/art/avatars/assistwen.png`](https://coloradostartups.org/art/avatars/assistwen.png) | [`assistwen-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/assistwen-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/calendriel.png" alt="Calendriel" width="44"> | **Calendriel** | [`coloradostartups.org/art/avatars/calendriel.png`](https://coloradostartups.org/art/avatars/calendriel.png) | [`calendriel-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/calendriel-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/guildalf.png" alt="Guildalf" width="44"> | **Guildalf** | [`coloradostartups.org/art/avatars/guildalf.png`](https://coloradostartups.org/art/avatars/guildalf.png) | [`guildalf-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/guildalf-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/leaderbeard.png" alt="Leaderbeard" width="44"> | **Leaderbeard** | [`coloradostartups.org/art/avatars/leaderbeard.png`](https://coloradostartups.org/art/avatars/leaderbeard.png) | [`leaderbeard-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/leaderbeard-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/legallas.png" alt="Legallas" width="44"> | **Legallas** | [`coloradostartups.org/art/avatars/legallas.png`](https://coloradostartups.org/art/avatars/legallas.png) | [`legallas-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/legallas-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/linken.png" alt="Linken" width="44"> | **Linken** | [`coloradostartups.org/art/avatars/linken.png`](https://coloradostartups.org/art/avatars/linken.png) | [`linken-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/linken-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/perkules.png" alt="Perkules" width="44"> | **Perkules** | [`coloradostartups.org/art/avatars/perkules.png`](https://coloradostartups.org/art/avatars/perkules.png) | [`perkules-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/perkules-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/resourzeus.png" alt="Resourzeus" width="44"> | **Resourzeus** | [`coloradostartups.org/art/avatars/resourzeus.png`](https://coloradostartups.org/art/avatars/resourzeus.png) | [`resourzeus-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/resourzeus-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/webseidon.png" alt="Webseidon" width="44"> | **Webseidon** | [`coloradostartups.org/art/avatars/webseidon.png`](https://coloradostartups.org/art/avatars/webseidon.png) | [`webseidon-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/webseidon-1024.png) |
 
 ## Governance Baseline (`19/19` Boards & Wikis Live)
 
