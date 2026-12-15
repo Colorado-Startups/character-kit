@@ -22,6 +22,7 @@ import {
   renderTable,
   repoNameFromRemote,
   stripRef,
+  stripRustCfgTest,
   sumCounts,
   versionSet,
 } from "./family-report.mjs";
@@ -312,5 +313,48 @@ test("the command exits 2 on bad usage or unreadable root, 1 on no store app, an
     assert.equal(code, 4);
   } finally {
     rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("stripRustCfgTest ignores #[cfg(test)] TcpListener binds when measuring listeners", () => {
+  const rust = [
+    "// TcpListener::bind in comment",
+    "pub fn helper() -> &'static str { \"#[cfg(test)] mod fake { TcpListener::bind }\" }",
+    "#[cfg(test)]",
+    "#[allow(unused)]",
+    "mod tests {",
+    "    fn mock(_buf: [u8; 4]) {",
+    "        let pair = ['\\'', '}'];",
+    "        let uni = '\\u{10FFFF}';",
+    "        let _ = (pair, uni, TcpListener::bind(\"127.0.0.1:0\"));",
+    "    }",
+    "}",
+    "#[cfg(test)]",
+    "fn helper_sig(_buf: [u8; 4]) { let _ = TcpListener::bind(\"127.0.0.1:0\"); }",
+  ].join("\n");
+  const stripped = stripRustCfgTest(rust);
+  assert.equal(stripped.includes("TcpListener::bind"), true, "comment remains outside cfg(test)");
+  assert.equal(stripped.includes("mod tests"), false);
+  assert.equal(stripped.includes("helper_sig"), false);
+
+  const root = mkdtempSync(join(tmpdir(), "family-report-listener-"));
+  try {
+    makeRepo(root, "TestOnly App", "https://github.com/example/testonly-pro.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+      "app/src-tauri/src/lib.rs": [
+        "#[cfg(test)]",
+        "mod tests {",
+        "    fn mock() { let _ = std::net::TcpListener::bind(\"127.0.0.1:0\"); }",
+        "}",
+      ].join("\n"),
+    });
+    makeRepo(root, "Prod App", "https://github.com/example/prod-pro.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+      "app/src-tauri/src/réseau.rs": "pub fn listen() { let _ = std::net::TcpListener::bind(\"127.0.0.1:0\"); }\n",
+    });
+    const report = measure(discover(root, "origin/main"), { ref: "origin/main", suffix: "-pro" });
+    assert.deepEqual(report.detail.listener, ["prod-pro"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
