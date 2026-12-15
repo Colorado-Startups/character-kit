@@ -43,25 +43,24 @@ flowchart TB
 | `#9` | **Track 6A-6C**: npm Kit Rollout (`18/18`), Registry Consolidation & `0/9` Custom Listeners | ✅ Done | `v1.1.4` released (`4ba5c35`); all `6` remaining JS engines migrated (`18/18` on kit); `51 -> 16` client-list hits (`0` hand-maintained duplicates); `7/9 -> 0/9` custom sign-in listeners (`11074 -> 10765` native Rust lines) |
 | `#10` | **Track 6F + Wave D**: `9/9` Character Avatars, `v1.1.5` OIDC, & Legacy OAuth App Retirement | ✅ Done | `v1.1.5` OIDC (`49484350527`), [`avatars/`](https://github.com/Colorado-Startups/character-kit/tree/main/avatars) + [`@colorado-startups/character-kit/avatars`](https://www.npmjs.com/package/@colorado-startups/character-kit), [`webseidon#47`](https://github.com/Colorado-Startups/webseidon/pull/47), `0` legacy classic character OAuth Apps left |
 | `#11` | **Wave E**: `.gitignore` / `49 GiB` Hygiene, Dual-Spec MCP, `v1.1.6` Sandbox Fix & Canary | ✅ Done | [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25), [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`v1.1.6` `write_user_selected` via OIDC `49494813747`), `1` Store canary PR (`17 -> 2` commands, `10545` Rust LOC) |
+| `#12` | **Wave F**: `9/9` Store Apps on `tauri-plugin-character-kit v1.1.6` | ✅ Done | All `8` remaining Store apps migrated (`9/9` total on `v1.1.6`, `0/9` direct `keyring`; `104 -> 64` native command defs, `10545 -> 9374` Rust LOC; follow-up [#49](https://github.com/Colorado-Startups/character-kit/issues/49)) |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D6["✅ Track 6A-6F + Wave E Done<br/>v1.1.6 Live · 4 MCP Sets · 1/9 Canary"] --> WF["#12 Wave F: Remaining 8 Store Apps<br/>Adopt tauri-plugin-character-kit v1.1.6"]
-  D6 --> T6D["#13 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
+  D6["✅ Track 6A-6F + Wave E-F Done<br/>9/9 Store Apps on v1.1.6 · 0 Keyring"] --> T6D["#13 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
   D6 --> T6E["#14 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
   class D6 emerald;
-  class WF,T6D cobalt;
+  class T6D cobalt;
   class T6E amber;
 ```
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#12` | **Wave F. Remaining 8 Store Apps on Plugin** | `1/9` Store canary uses `tauri-plugin-character-kit v1.1.6` | Migrate `8` remaining Store apps (`104 -> ~18` commands total) |
 | `#13` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
 | `#14` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
 
@@ -95,30 +94,31 @@ All `19` repositories (`character-kit`, `9` OSS engines, `9` Store apps) carry i
 
 ## Measured Family Progress (`tools/family-report.mjs`)
 
-Read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, vs verified post-Wave E `v1.1.6` `2026-12-15`).
+Read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, Post-Wave E `v1.1.6`, vs verified Post-Wave F `v1.1.6` `2026-12-15`).
 
-| Measure | Baseline (2026-12-13) | Track 6C (`v1.1.4`) | Post-Wave E (`v1.1.6`) | Target |
-|---|---:|---:|---:|---:|
-| Store apps and paired engines | `9, 9` | `9, 9` | `9, 9` | `9, 9` |
-| Store apps on `tauri-plugin-character-kit` | `0 of 9` | `0 of 9` | `1 of 9` (`1` Store canary PR) | `9 of 9` |
-| Store apps with per-command permission list | `5 of 9` | `9 of 9` | `9 of 9` | `9 of 9` |
-| Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` | `0 of 9` | `0` |
-| Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0 of 9` | `0` |
-| Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` | `9 of 9` |
-| Native command definitions and distinct names | `111, 67` | `114, 62` | `104, 58` | one shared set |
-| Non-blank native Rust lines in store apps | not measured | `10765` | `10545` | lower |
-| Store apps with own sign-in listener | `8 of 9` | `0 of 9` | `0 of 9` | `0` |
-| Source files with own AI-client list | `51` in `15` repos | `16` in `10` repos | `16` in `10` repos | single catalog |
-| Distinct MCP protocol version sets across engines | not measured | `6` | `4` (`guildalf#47`, `perkules#25`) | `1` |
-| Engines publishing bare sign-in metadata | `3 of 9` | `0 of 9` | `0 of 9` | `0` |
-| Product repos calling shared CI standard | not measured | `16 of 18` | `16 of 18` | `18 of 18` |
-| Shared CI pins across every repo | `2` | `36 at 0719662` | `36 at 0719662` | `1 pin` |
-| Cron triggers declared across engines | not measured | `5` | `5` | `5` or fewer |
-| Product repos on `character-kit` | `0 of 18` | `18 of 18` | `18 of 18` | `18 of 18` |
+| Measure | Baseline (2026-12-13) | Track 6C (`v1.1.4`) | Post-Wave E (`v1.1.6`) | Post-Wave F (`v1.1.6`) | Target |
+|---|---:|---:|---:|---:|---:|
+| Store apps and paired engines | `9, 9` | `9, 9` | `9, 9` | `9, 9` | `9, 9` |
+| Store apps on `tauri-plugin-character-kit` | `0 of 9` | `0 of 9` | `1 of 9` (`1` Store canary PR) | `9 of 9` (`0` direct `keyring`) | `9 of 9` |
+| Store apps with per-command permission list | `5 of 9` | `9 of 9` | `9 of 9` | `9 of 9` | `9 of 9` |
+| Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` | `0 of 9` | `0 of 9` | `0` |
+| Store apps asking GitHub for classic scopes | not measured | `0 of 9` | `0 of 9` | `0 of 9` | `0` |
+| Engines with free Linux shell | `6 of 9` | `9 of 9` | `9 of 9` | `9 of 9` | `9 of 9` |
+| Native command definitions and distinct names | `111, 67` | `114, 62` | `104, 58` | `64, 54` | one shared set |
+| Non-blank native Rust lines in store apps | not measured | `10765` | `10545` | `9374` | lower |
+| Store apps with own sign-in listener | `8 of 9` | `0 of 9` | `0 of 9` | `0 of 9` | `0` |
+| Source files with own AI-client list | `51` in `15` repos | `16` in `10` repos | `16` in `10` repos | `16` in `10` repos | single catalog |
+| Distinct MCP protocol version sets across engines | not measured | `6` | `4` (`guildalf#47`, `perkules#25`) | `4` | `1` |
+| Engines publishing bare sign-in metadata | `3 of 9` | `0 of 9` | `0 of 9` | `0 of 9` | `0` |
+| Product repos calling shared CI standard | not measured | `16 of 18` | `16 of 18` | `16 of 18` | `18 of 18` |
+| Shared CI pins across every repo | `2` | `36 at 0719662` | `36 at 0719662` | `36 at 0719662` | `1 pin` |
+| Cron triggers declared across engines | not measured | `5` | `5` | `6` | `5` or fewer |
+| Product repos on `character-kit` | `0 of 18` | `18 of 18` | `18 of 18` | `18 of 18` | `18 of 18` |
 
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
+- **Wave F Complete**: `9/9` Store apps adopted `tauri-plugin-character-kit v1.1.6` (`0` direct `keyring`, `64` commands, `9374` Rust LOC; follow-up issue [#49](https://github.com/Colorado-Startups/character-kit/issues/49))
 - **Wave E Complete**: [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`v1.1.6`), `1` Store canary PR, [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25)
 - **Track 6C Complete**: [PR #43](https://github.com/Colorado-Startups/character-kit/pull/43) (`v1.1.4`, `4ba5c35`), [`perkules#24`](https://github.com/Colorado-Startups/perkules/pull/24), and `3` Store app PRs (`0/9` listeners)
 - **Phase 5 Complete**: [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) (`pin/` schema)
