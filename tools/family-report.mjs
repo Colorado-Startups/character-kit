@@ -167,6 +167,112 @@ export function cronCount(text, isToml = false) {
   return total;
 }
 
+function skipRustNonCode(source, i) {
+  const n = source.length;
+  if (source.startsWith("//", i)) {
+    const end = source.indexOf("\n", i + 2);
+    return { next: end < 0 ? n : end + 1, skipped: true };
+  }
+  if (source.startsWith("/*", i)) {
+    let depth = 1;
+    let j = i + 2;
+    while (j < n && depth > 0) {
+      if (source.startsWith("/*", j)) { depth++; j += 2; }
+      else if (source.startsWith("*/", j)) { depth--; j += 2; }
+      else j++;
+    }
+    return { next: j, skipped: true };
+  }
+  // Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#
+  const rawMatch = /^(?:[bc])?r(#*)"/.exec(source.slice(i, i + 16));
+  if (rawMatch) {
+    const closing = `"${rawMatch[1]}`;
+    const closeIdx = source.indexOf(closing, i + rawMatch[0].length);
+    return { next: closeIdx < 0 ? n : closeIdx + closing.length, skipped: true };
+  }
+  // Normal or byte/C string literal: "...", b"...", c"..."
+  const strOffset = (source[i] === "b" || source[i] === "c") && source[i + 1] === '"' ? 1 : source[i] === '"' ? 0 : -1;
+  if (strOffset >= 0) {
+    let j = i + strOffset + 1;
+    while (j < n) {
+      if (source[j] === "\\") j += 2;
+      else if (source[j] === '"') { j++; break; }
+      else j++;
+    }
+    return { next: j, skipped: true };
+  }
+  // Character / byte literal vs lifetime ('a)
+  const charOffset = source[i] === "b" && source[i + 1] === "'" ? 1 : source[i] === "'" ? 0 : -1;
+  if (charOffset >= 0) {
+    const start = i + charOffset;
+    if (source[start + 1] === "\\") {
+      const close = source.indexOf("'", start + 2);
+      if (close > 0 && close - start <= 10) return { next: close + 1, skipped: true };
+    } else if (start + 2 < n && source[start + 1] !== "'" && source[start + 2] === "'") {
+      return { next: start + 3, skipped: true };
+    }
+  }
+  return { next: i, skipped: false };
+}
+
+function skipRustAttribute(source, i) {
+  let depth = 0;
+  while (i < source.length) {
+    const s = skipRustNonCode(source, i);
+    if (s.skipped) { i = s.next; continue; }
+    const c = source[i++];
+    if (c === "[") depth++;
+    else if (c === "]") { depth--; if (depth === 0) break; }
+  }
+  return i;
+}
+
+/**
+ * Strips `#[cfg(test)]` items (modules, functions, or declarations) from Rust source while ignoring
+ * comments and string/char literals, so unit-test listeners do not count as production listeners.
+ */
+export function stripRustCfgTest(source) {
+  let out = "";
+  let i = 0;
+  const n = source.length;
+  while (i < n) {
+    const s = skipRustNonCode(source, i);
+    if (s.skipped) {
+      out += source.slice(i, s.next);
+      i = s.next;
+      continue;
+    }
+    const cfgMatch = /^#\[\s*cfg\s*\(\s*test\s*\)\s*\]/.exec(source.slice(i, i + 32));
+    if (cfgMatch) {
+      let j = i + cfgMatch[0].length;
+      while (j < n) {
+        while (j < n && /\s/.test(source[j])) j++;
+        const commentOrStr = skipRustNonCode(source, j);
+        if (commentOrStr.skipped) { j = commentOrStr.next; continue; }
+        if (source.startsWith("#[", j)) { j = skipRustAttribute(source, j); continue; }
+        if (source[j] === ";") { j++; break; }
+        if (source[j] === "{") {
+          let depth = 1;
+          j++;
+          while (j < n && depth > 0) {
+            const inner = skipRustNonCode(source, j);
+            if (inner.skipped) { j = inner.next; continue; }
+            if (source[j] === "{") depth++;
+            else if (source[j] === "}") depth--;
+            j++;
+          }
+          break;
+        }
+        j++;
+      }
+      i = j;
+      continue;
+    }
+    out += source[i++];
+  }
+  return out;
+}
+
 /** A Markdown table of the report rows. */
 export function renderTable(rows) {
   const out = ["| Measure | Today | Goal |", "|---|---:|---:|"];
@@ -239,7 +345,11 @@ export function measure(repos, { ref, suffix }) {
   const products = [...apps, ...engines];
   const names = (list) => list.map((r) => r.name).sort();
 
-  const listener = apps.filter((a) => grepFiles(a, ref, "TcpListener::bind", NATIVE).length > 0);
+  const listener = apps.filter((a) =>
+    grepFiles(a, ref, "TcpListener::bind", NATIVE).some((path) =>
+      stripRustCfgTest(git(a.dir, ["show", `${ref}:${path}`])).includes("TcpListener::bind"),
+    ),
+  );
   const acl = apps.filter((a) => grepFiles(a, ref, "AppManifest|\\.commands\\(", ["app/src-tauri/build.rs"]).length > 0);
   const workerJs = apps.filter((a) => grepFiles(a, ref, "worker_js(_override)?[[:space:]]*:[[:space:]]*Option<String>", NATIVE).length > 0);
   const classic = apps.filter((a) => grepFiles(a, ref, "public_repo", NATIVE).length > 0);

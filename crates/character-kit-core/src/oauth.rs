@@ -555,6 +555,59 @@ impl Flow {
     }
 }
 
+/// Standalone loopback listener on `127.0.0.1` for sign-in flows where the caller opens the consent page and
+/// exchanges the authorization code itself, reusing [`Flow`]'s hardened HTTP callback server.
+pub struct Loopback {
+    listener: TcpListener,
+    /// The `http://127.0.0.1:<port>/callback` redirect URI bound for this sign-in attempt.
+    pub redirect_uri: String,
+    state: String,
+    provider: String,
+    denied_codes: Vec<String>,
+    app_name: String,
+}
+
+impl Loopback {
+    /// Binds `127.0.0.1:0` and validates `expected_state` (1..=256 ASCII graphic bytes).
+    pub async fn bind(
+        expected_state: impl Into<String>,
+        provider_name: impl Into<String>,
+        app_name: impl Into<String>,
+    ) -> Result<Self, ConnectError> {
+        let state = expected_state.into();
+        if state.is_empty() || state.len() > 256 || !state.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(ConnectError::Local(String::from("Invalid OAuth state")));
+        }
+        let local = |e: std::io::Error| ConnectError::Local(e.to_string());
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(local)?;
+        let port = listener.local_addr().map_err(local)?.port();
+        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+        Ok(Self {
+            listener,
+            redirect_uri,
+            state,
+            provider: provider_name.into(),
+            denied_codes: vec![String::from("access_denied")],
+            app_name: app_name.into(),
+        })
+    }
+
+    /// Waits for a browser callback with matching `state`, returning the authorization `code`.
+    pub async fn wait_for_code(
+        self,
+        wait: Duration,
+        cancel: oneshot::Receiver<()>,
+    ) -> Result<String, ConnectError> {
+        let cb = Callback {
+            state: self.state,
+            provider: self.provider,
+            denied_codes: self.denied_codes,
+            app_name: self.app_name,
+        };
+        wait_for_code(self.listener, cb, wait, cancel).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1164,5 +1217,58 @@ mod tests {
             serde_json::to_string(&ConnectError::Network("dns".into())).unwrap(),
             r#"{"kind":"network","detail":"dns"}"#
         );
+    }
+
+    #[test]
+    fn loopback_rejects_invalid_state() {
+        run(async {
+            for bad in ["", "has space", &"a".repeat(257)] {
+                let err = match Loopback::bind(bad, "Provider", "Example App").await {
+                    Ok(_) => panic!("expected invalid state rejection for {bad:?}"),
+                    Err(e) => e,
+                };
+                assert_eq!(err, ConnectError::Local(String::from("Invalid OAuth state")));
+            }
+        });
+    }
+
+    #[test]
+    fn loopback_ignores_preconnect_favicon_and_mismatch_before_returning_code() {
+        run(async {
+            let lb = Loopback::bind("state-ok", "Workspace", "Example App").await.unwrap();
+            let port = url::Url::parse(&lb.redirect_uri).unwrap().port().unwrap();
+            let (_tx, rx) = oneshot::channel();
+            let cli = tokio::spawn(async move {
+                drop(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap());
+                assert!(visit(port, "/favicon.ico").await.starts_with("HTTP/1.1 404"));
+                assert!(
+                    visit(port, "/callback?code=evil&state=wrong")
+                        .await
+                        .starts_with("HTTP/1.1 400")
+                );
+                page(port, "/callback?code=good-code&state=state-ok").await
+            });
+            let code = lb.wait_for_code(Duration::from_secs(5), rx).await.unwrap();
+            assert_eq!(code, "good-code");
+            let ok_page = cli.await.unwrap();
+            assert!(ok_page.starts_with("HTTP/1.1 200"));
+            assert!(ok_page.contains("Example App"));
+        });
+    }
+
+    #[test]
+    fn loopback_times_out_and_cancels_cleanly() {
+        run(async {
+            let lb_to = Loopback::bind("state-to", "Workspace", "Example App").await.unwrap();
+            let (_tx, rx) = oneshot::channel();
+            let to = lb_to.wait_for_code(Duration::from_millis(10), rx).await;
+            assert_eq!(to, Err(ConnectError::TimedOut));
+
+            let lb_c = Loopback::bind("state-cancel", "Workspace", "Example App").await.unwrap();
+            let (tx_c, rx_c) = oneshot::channel();
+            let _ = tx_c.send(());
+            let cancelled = lb_c.wait_for_code(Duration::from_secs(30), rx_c).await;
+            assert_eq!(cancelled, Err(ConnectError::Cancelled));
+        });
     }
 }

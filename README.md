@@ -226,7 +226,7 @@ node tools/family-report.mjs --root <folder that holds the clones>
 |---|---|
 | Store app | A repo that holds `app/src-tauri/tauri.conf.json` |
 | Engine | The repo a store app's name points at, minus the suffix |
-| Own sign-in listener | A store app whose native code binds a `TcpListener` |
+| Own sign-in listener | A store app whose non-test native code binds a `TcpListener` |
 | Own AI-client list | A source file that names 8 or more of 14 known AI clients |
 | Native commands | Functions under a `#[tauri::command]` attribute |
 | Permission list | A `build.rs` that sets an app manifest's commands |
