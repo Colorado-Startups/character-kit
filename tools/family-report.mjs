@@ -854,6 +854,39 @@ function destructuringSelectsDualSpec(tokens, closeBraceIdx) {
   return false;
 }
 
+const GROUPING_PREFIX_KEYWORDS = new Set([
+  "await",
+  "return",
+  "yield",
+  "throw",
+  "typeof",
+  "void",
+  "delete",
+  "default",
+  "case",
+  "else",
+  "in",
+  "of",
+  "instanceof",
+]);
+
+function memberSelectsDualSpec(tokens, startIdx) {
+  const t0 = tokens[startIdx];
+  const t1 = tokens[startIdx + 1];
+  const isOptDot = t0?.type === "p" && t0.value === "?" && t1?.type === "p" && t1.value === ".";
+  const t2 = tokens[startIdx + 2];
+  if (isOptDot) {
+    if (t2?.type === "id" && DUAL_SPEC_EXPORTS.has(t2.value)) return true;
+    const t3 = tokens[startIdx + 3];
+    const t4 = tokens[startIdx + 4];
+    return t2?.type === "p" && t2.value === "[" && t3?.type === "str" && DUAL_SPEC_EXPORTS.has(t3.value) && t4?.type === "p" && t4.value === "]";
+  }
+  if (t0?.type === "p" && t0.value === "." && t1?.type === "id" && DUAL_SPEC_EXPORTS.has(t1.value)) {
+    return true;
+  }
+  return t0?.type === "p" && t0.value === "[" && t1?.type === "str" && DUAL_SPEC_EXPORTS.has(t1.value) && t2?.type === "p" && t2.value === "]";
+}
+
 function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
   const fullSpec = `@colorado-startups/character-kit/${subpath}`;
   const tokens = tokenizeJs(source, { jsx });
@@ -876,22 +909,7 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
     const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
     if (!prevDot && namespaces.has(tok.value)) {
       const next1 = tokens[k + 1];
-      const next2 = tokens[k + 2];
-      const next3 = tokens[k + 3];
-      const optOff = next1?.type === "p" && next1.value === "?" ? 1 : 0;
-      const mOp = tokens[k + 1 + optOff];
-      const mProp = tokens[k + 2 + optOff];
-      const mClose = tokens[k + 3 + optOff];
-      if (mOp?.type === "p" && mOp.value === "." && mProp?.type === "id" && DUAL_SPEC_EXPORTS.has(mProp.value)) {
-        dualSpec = true;
-      } else if (
-        mOp?.type === "p" &&
-        mOp.value === "[" &&
-        mProp?.type === "str" &&
-        DUAL_SPEC_EXPORTS.has(mProp.value) &&
-        mClose?.type === "p" &&
-        mClose.value === "]"
-      ) {
+      if (memberSelectsDualSpec(tokens, k + 1)) {
         dualSpec = true;
       } else if (
         !(next1?.type === "p" && [".", "[", "(", "?"].includes(next1.value)) &&
@@ -927,8 +945,9 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
           let lhs = isBareModuleRequire ? k - 3 : k - 1;
           let exprEnd = closeIdx;
           let sawAwait = false;
+          let wrappedAwait = false;
           while (true) {
-            if (tok.value === "import" && tokens[lhs]?.type === "id" && tokens[lhs].value === "await") {
+            if (tokens[lhs]?.type === "id" && tokens[lhs].value === "await") {
               sawAwait = true;
               lhs--;
               continue;
@@ -939,17 +958,24 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
               tokens[exprEnd + 1]?.type === "p" &&
               tokens[exprEnd + 1].value === ")"
             ) {
+              const beforeParen = tokens[lhs - 1];
+              const isCallArgList =
+                (beforeParen?.type === "id" && !GROUPING_PREFIX_KEYWORDS.has(beforeParen.value)) ||
+                (beforeParen?.type === "p" && (beforeParen.value === ")" || beforeParen.value === "]"));
+              if (isCallArgList) break;
+              if (sawAwait) wrappedAwait = true;
               lhs--;
               exprEnd++;
               continue;
             }
             break;
           }
-          const resolvedModule = tok.value !== "import" || sawAwait;
+          const destructureResolved = tok.value !== "import" || sawAwait;
+          const memberResolved = tok.value !== "import" || wrappedAwait;
           const afterTok = tokens[exprEnd + 1];
           const continuesChain = afterTok?.type === "p" && [".", "[", "(", "?"].includes(afterTok.value);
           if (
-            resolvedModule &&
+            destructureResolved &&
             !continuesChain &&
             tokens[lhs]?.type === "p" &&
             tokens[lhs].value === "=" &&
@@ -957,23 +983,8 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
           ) {
             dualSpec = true;
           }
-          const optOff = afterTok?.type === "p" && afterTok.value === "?" ? 1 : 0;
-          const mOp = tokens[exprEnd + 1 + optOff];
-          const mProp = tokens[exprEnd + 2 + optOff];
-          const mClose = tokens[exprEnd + 3 + optOff];
-          if (resolvedModule) {
-            if (mOp?.type === "p" && mOp.value === "." && mProp?.type === "id" && DUAL_SPEC_EXPORTS.has(mProp.value)) {
-              dualSpec = true;
-            } else if (
-              mOp?.type === "p" &&
-              mOp.value === "[" &&
-              mProp?.type === "str" &&
-              DUAL_SPEC_EXPORTS.has(mProp.value) &&
-              mClose?.type === "p" &&
-              mClose.value === "]"
-            ) {
-              dualSpec = true;
-            }
+          if (memberResolved && memberSelectsDualSpec(tokens, exprEnd + 1)) {
+            dualSpec = true;
           }
         }
         continue;
