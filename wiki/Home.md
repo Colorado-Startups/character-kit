@@ -46,7 +46,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  D6["✅ Track 6A-6C Done<br/>18/18 on Kit · 0/9 Listeners"] --> T6D["⏳ Track 6D: Wait Bastion >= feedd40<br/>legallas & legallas-pro CI bump (16/18 -> 18/18)"]
+  D6["✅ Track 6A-6C Done<br/>18/18 on Kit · 0/9 Listeners"] --> T6D["⏳ Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
   D6 --> T6E["🧭 Track 6E (Q6): Owner Portal Queue<br/>Apple Org Approval + 9/9 Store Submissions"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
@@ -58,7 +58,7 @@ flowchart LR
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`legallas` + `legallas-pro` wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `0719662`) |
+| `1` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` at `0719662`) |
 | `2` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` brand avatars generated, macOS/Windows CI bundles ready | Apple Developer org verification -> signed Mac `.pkg` builds + Microsoft Partner Center Tax/Payout & MSIX submit clicks |
 
 ## Governance Baseline (`19/19` Boards & Wikis Live)
@@ -97,7 +97,7 @@ Read across `41` clones at `origin/main` (baseline `2026-12-13` vs verified post
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
-- **Track 6C Complete**: [PR #43](https://github.com/Colorado-Startups/character-kit/pull/43) (`v1.1.4`, `4ba5c35`), [`assistwen-pro#45`](https://github.com/Colorado-Startups/assistwen-pro/pull/45), [`legallas-pro#370`](https://github.com/Colorado-Startups/legallas-pro/pull/370), [`perkules-pro#20`](https://github.com/Colorado-Startups/perkules-pro/pull/20), [`perkules#24`](https://github.com/Colorado-Startups/perkules/pull/24)
+- **Track 6C Complete**: [PR #43](https://github.com/Colorado-Startups/character-kit/pull/43) (`v1.1.4`, `4ba5c35`), [`perkules#24`](https://github.com/Colorado-Startups/perkules/pull/24), and `3` Store app PRs (`0/9` listeners)
 - **Phase 5 Complete**: [PR #39](https://github.com/Colorado-Startups/character-kit/pull/39) (`pin/` schema)
 - **Phase 1a-1c Complete**: PRs `#13`, `#16`, `#17`, `#18`, `#20`, `#21`, `#23`, `#24`, `#25`
 - **Bugs, Fixes & Spikes**: [Repository Issues](https://github.com/Colorado-Startups/character-kit/issues)
