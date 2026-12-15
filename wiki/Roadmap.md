@@ -16,9 +16,9 @@ flowchart LR
   P4 --> P5["#8 Phase 5: 9 Linux Shells & Pins (Done)"]
   P5 --> T6["#9 Track 6A-6C & #10 6F/Wave D: 18/18 Kit · 9/9 Avatars · v1.1.5 (Done)"]
   T6 --> WE["#11 Wave E: Dual-Spec MCP · v1.1.6 · 1/9 Canary (Done)"]
-  WE --> WF["#12 Wave F: 8 Remaining Store Apps on Plugin"]
-  WE --> T6D["#13 Track 6D: Upstream Bastion >= feedd40"]
-  WE --> Q6["#14 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
+  WE --> WF["#12 Wave F: 9/9 Store Apps on Plugin v1.1.6 (Done)"]
+  WF --> T6D["#13 Track 6D: Upstream Bastion >= feedd40"]
+  WF --> Q6["#14 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
 ```
 
 ## Ordered Execution Queue
@@ -37,7 +37,7 @@ flowchart LR
 | `#9` | **6A-6C. Post-Q4/Q5 Consolidation** | `character-kit` (`v1.1.4`) + `18` repos | ✅ `18/18` repos on kit, `51 -> 16` client-list hits, `0/9` custom listeners (`10765` Rust LOC) |
 | `#10` | **6F + Wave D. Avatars, `v1.1.5` & OAuth Cleanup** | `avatars/`, `v1.1.5` OIDC, `7/7` GH Apps | ✅ `9/9` Avatars (`@colorado-startups/character-kit/avatars`), `v1.1.5` OIDC (`49484350527`), `webseidon#47`, `0` legacy character OAuth Apps |
 | `#11` | **Wave E. Hygiene, Dual-Spec MCP & Plugin Canary** | `guildalf#47`, `perkules#25`, `v1.1.6`, `1` Store canary PR | ✅ `49 GiB` freed + `.gitignore`, `6 -> 4` MCP sets, `v1.1.6` sandbox-safe `write_user_selected` (`49494813747`), `1` Store canary (`17 -> 2` commands, `10545` Rust LOC) |
-| `#12` | **Wave F. Remaining Store Plugin Rollout** | `8` remaining Store apps (`core-only`) | ⏳ Todo next: migrate the `8` remaining Store apps onto `tauri-plugin-character-kit v1.1.6` |
+| `#12` | **Wave F. Full Store Plugin Rollout** | `9/9` Store apps (`tauri-plugin-character-kit v1.1.6`) | ✅ All `8` remaining Store apps migrated after canary (`9/9` on `v1.1.6`, `0/9` direct `keyring`; `104 -> 64` native commands, `10545 -> 9374` Rust LOC; follow-up [#49](https://github.com/Colorado-Startups/character-kit/issues/49)) |
 | `#13` | **6D. Upstream CI Standard** | `1` engine, `1` Store app | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18`) |
 | `#14` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center submissions paused per Owner |
 
