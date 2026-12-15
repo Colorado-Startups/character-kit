@@ -198,21 +198,39 @@ pub fn write_user_selected(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     let mut file = match create.open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if matches!(fs::symlink_metadata(path), Ok(m) if m.file_type().is_symlink()) {
+            let meta = fs::symlink_metadata(path).map_err(|err| FileError::Io(err.to_string()))?;
+            if meta.file_type().is_symlink() {
                 return Err(FileError::InvalidPath(String::from(
                     "refusing to write to a symbolic link",
                 )));
             }
-            OpenOptions::new()
+            let opened = OpenOptions::new()
+                .read(true)
                 .write(true)
-                .truncate(true)
                 .open(path)
-                .map_err(|err| FileError::Io(err.to_string()))?
+                .map_err(|err| FileError::Io(err.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                let fmeta = opened.metadata().map_err(|err| FileError::Io(err.to_string()))?;
+                if meta.dev() != fmeta.dev() || meta.ino() != fmeta.ino() {
+                    return Err(FileError::InvalidPath(String::from(
+                        "destination path changed before overwrite",
+                    )));
+                }
+                if fmeta.nlink() > 1 {
+                    return Err(FileError::InvalidPath(String::from(
+                        "refusing to overwrite a hard-linked file",
+                    )));
+                }
+            }
+            opened.set_len(0).map_err(|err| FileError::Io(err.to_string()))?;
+            opened
         }
         Err(e) => return Err(FileError::Io(e.to_string())),
     };
     file.write_all(bytes).map_err(|e| FileError::Io(e.to_string()))?;
-    file.flush().map_err(|e| FileError::Io(e.to_string()))
+    file.sync_all().map_err(|e| FileError::Io(e.to_string()))
 }
 
 #[cfg(test)]
@@ -334,6 +352,14 @@ mod tests {
             std::os::unix::fs::symlink(&target, &link).unwrap();
             assert!(matches!(
                 write_user_selected(&link, br#"bad"#),
+                Err(FileError::InvalidPath(_))
+            ));
+            assert_eq!(fs::read(&target).unwrap(), br#"{"v":2}"#);
+
+            let hard = dir.join("hard.json");
+            fs::hard_link(&target, &hard).unwrap();
+            assert!(matches!(
+                write_user_selected(&hard, br#"bad-hard"#),
                 Err(FileError::InvalidPath(_))
             ));
             assert_eq!(fs::read(&target).unwrap(), br#"{"v":2}"#);
