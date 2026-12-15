@@ -315,20 +315,210 @@ export function cronCount(text, isToml = false) {
 const EXPR_KEYWORDS = new Set([
   "return", "throw", "case", "else", "yield", "await", "typeof", "void", "delete", "in", "of", "instanceof", "new",
 ]);
+const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
 function canStartExpr(tokens) {
   if (tokens.length === 0) return true;
   const prev = tokens[tokens.length - 1];
-  if (prev.type === "id") return EXPR_KEYWORDS.has(prev.value);
-  return prev.type === "p" && !["}", ")", "]", "++", "--"].includes(prev.value);
+  const prevPrev = tokens.length >= 2 ? tokens[tokens.length - 2] : null;
+  if (prev.type === "id") {
+    if (prevPrev?.type === "p" && prevPrev.value === ".") return false;
+    return EXPR_KEYWORDS.has(prev.value);
+  }
+  if (prev.type !== "p") return false;
+  if (prev.value === ")") return Boolean(prev.afterControlHeader);
+  if (prev.value === "!") return canStartExpr(tokens.slice(0, -1));
+  return !["}", "]", "++", "--"].includes(prev.value);
+}
+
+function skipWsAndComments(source, idx) {
+  const n = source.length;
+  while (idx < n) {
+    if (/\s/.test(source[idx])) {
+      idx++;
+    } else if (source[idx] === "/" && source[idx + 1] === "/") {
+      const nl = source.indexOf("\n", idx + 2);
+      idx = nl < 0 ? n : nl + 1;
+    } else if (source[idx] === "/" && source[idx + 1] === "*") {
+      const end = source.indexOf("*/", idx + 2);
+      idx = end < 0 ? n : end + 2;
+    } else {
+      break;
+    }
+  }
+  return idx;
+}
+
+function skipJsStringOrTemplate(source, idx) {
+  const n = source.length;
+  const quote = source[idx++];
+  while (idx < n && source[idx] !== quote) {
+    if (source[idx] === "\\") idx += 2;
+    else if (quote === "`" && source[idx] === "$" && source[idx + 1] === "{") {
+      idx += 2;
+      let depth = 1;
+      while (idx < n && depth > 0) {
+        const c = source[idx];
+        if (c === "/" && source[idx + 1] === "/") {
+          const nl = source.indexOf("\n", idx + 2);
+          idx = nl < 0 ? n : nl + 1;
+        } else if (c === "/" && source[idx + 1] === "*") {
+          const end = source.indexOf("*/", idx + 2);
+          idx = end < 0 ? n : end + 2;
+        } else if (c === "'" || c === '"' || c === "`") {
+          idx = skipJsStringOrTemplate(source, idx);
+        } else if (c === "{") {
+          depth++;
+          idx++;
+        } else if (c === "}") {
+          depth--;
+          idx++;
+        } else {
+          idx++;
+        }
+      }
+    } else {
+      idx++;
+    }
+  }
+  return idx < n && source[idx] === quote ? idx + 1 : idx;
+}
+
+function isTsxGenericArrow(source, ltIdx) {
+  const n = source.length;
+  let j = skipWsAndComments(source, ltIdx + 1);
+  // TS allows optional const/in/out modifiers before a type parameter name.
+  while (j < n) {
+    const modMatch = /^(const|in|out)(?=\s+[A-Za-z_$])/.exec(source.slice(j));
+    if (!modMatch) break;
+    j = skipWsAndComments(source, j + modMatch[1].length);
+  }
+  const idMatch = /^[A-Za-z_$][\w$]*/.exec(source.slice(j));
+  if (!idMatch) return false;
+  j = skipWsAndComments(source, j + idMatch[0].length);
+  if (j >= n || !/^(?:,|extends\b|=|>)/.test(source.slice(j))) return false;
+
+  let angleDepth = 1;
+  j = ltIdx + 1;
+  while (j < n && angleDepth > 0) {
+    const c = source[j];
+    if (c === "/" && source[j + 1] === "/") {
+      const nl = source.indexOf("\n", j + 2);
+      j = nl < 0 ? n : nl + 1;
+    } else if (c === "/" && source[j + 1] === "*") {
+      const end = source.indexOf("*/", j + 2);
+      j = end < 0 ? n : end + 2;
+    } else if (c === "'" || c === '"' || c === "`") {
+      j = skipJsStringOrTemplate(source, j);
+    } else if (c === "=" && source[j + 1] === ">") {
+      j += 2;
+    } else if (c === "<") {
+      angleDepth++;
+      j++;
+    } else if (c === ">") {
+      angleDepth--;
+      j++;
+    } else if (c === ";") {
+      return false;
+    } else {
+      j++;
+    }
+  }
+  if (angleDepth !== 0) return false;
+
+  j = skipWsAndComments(source, j);
+  if (source[j] !== "(") return false;
+  j++;
+  let parenDepth = 1;
+  while (j < n && parenDepth > 0) {
+    const c = source[j];
+    if (c === "/" && source[j + 1] === "/") {
+      const nl = source.indexOf("\n", j + 2);
+      j = nl < 0 ? n : nl + 1;
+    } else if (c === "/" && source[j + 1] === "*") {
+      const end = source.indexOf("*/", j + 2);
+      j = end < 0 ? n : end + 2;
+    } else if (c === "'" || c === '"' || c === "`") {
+      j = skipJsStringOrTemplate(source, j);
+    } else if (c === "(") {
+      parenDepth++;
+      j++;
+    } else if (c === ")") {
+      parenDepth--;
+      j++;
+    } else {
+      j++;
+    }
+  }
+  if (parenDepth !== 0) return false;
+
+  j = skipWsAndComments(source, j);
+  if (source.startsWith("=>", j)) return true;
+  if (source[j] !== ":") return false;
+
+  j++;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  parenDepth = 0;
+  angleDepth = 0;
+  while (j < n) {
+    const c = source[j];
+    if (c === "/" && source[j + 1] === "/") {
+      const nl = source.indexOf("\n", j + 2);
+      j = nl < 0 ? n : nl + 1;
+    } else if (c === "/" && source[j + 1] === "*") {
+      const end = source.indexOf("*/", j + 2);
+      j = end < 0 ? n : end + 2;
+    } else if (c === "'" || c === '"' || c === "`") {
+      j = skipJsStringOrTemplate(source, j);
+    } else if (c === "=" && source[j + 1] === ">") {
+      if (braceDepth === 0 && bracketDepth === 0 && parenDepth === 0 && angleDepth === 0) return true;
+      j += 2;
+    } else if (c === "{") {
+      braceDepth++;
+      j++;
+    } else if (c === "}") {
+      if (braceDepth === 0) return false;
+      braceDepth--;
+      j++;
+    } else if (c === "(") {
+      parenDepth++;
+      j++;
+    } else if (c === ")") {
+      if (parenDepth === 0) return false;
+      parenDepth--;
+      j++;
+    } else if (c === "[") {
+      bracketDepth++;
+      j++;
+    } else if (c === "]") {
+      if (bracketDepth === 0) return false;
+      bracketDepth--;
+      j++;
+    } else if (c === "<") {
+      angleDepth++;
+      j++;
+    } else if (c === ">") {
+      angleDepth = Math.max(0, angleDepth - 1);
+      j++;
+    } else if (c === ";" && braceDepth === 0 && bracketDepth === 0 && parenDepth === 0 && angleDepth === 0) {
+      return false;
+    } else if (c === "<" && source[j + 1] === "/" && braceDepth === 0 && parenDepth === 0) {
+      return false;
+    } else {
+      j++;
+    }
+  }
+  return false;
 }
 
 function tokenizeJs(source, { jsx = false } = {}) {
   const tokens = [];
   const n = source.length;
   let i = 0;
-  // Modes on stack: { kind: "tmpl", braceDepth } | { kind: "jsxOpen" } | { kind: "jsxText" } | { kind: "jsxExpr", braceDepth }
+  // Modes on stack: { kind: "tmpl", braceDepth } | { kind: "jsxOpen", typeArgDepth } | { kind: "jsxText" } | { kind: "jsxExpr", braceDepth }
   const modeStack = [];
+  const parenStack = [];
   const topMode = () => modeStack[modeStack.length - 1] ?? null;
 
   const scanTemplateChunk = () => {
@@ -370,7 +560,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
         }
         if (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? "")) {
           i++;
-          modeStack.push({ kind: "jsxOpen" });
+          modeStack.push({ kind: "jsxOpen", typeArgDepth: 0 });
           continue;
         }
       }
@@ -380,6 +570,53 @@ function tokenizeJs(source, { jsx = false } = {}) {
 
     if (mode?.kind === "jsxOpen") {
       const ch = source[i];
+      if (mode.typeArgDepth > 0) {
+        if (ch === "/" && source[i + 1] === "/") {
+          const nl = source.indexOf("\n", i + 2);
+          i = nl < 0 ? n : nl + 1;
+          continue;
+        }
+        if (ch === "/" && source[i + 1] === "*") {
+          const end = source.indexOf("*/", i + 2);
+          i = end < 0 ? n : end + 2;
+          continue;
+        }
+        if (ch === "'" || ch === '"' || ch === "`") {
+          i = skipJsStringOrTemplate(source, i);
+          continue;
+        }
+        if (ch === "=" && source[i + 1] === ">") {
+          i += 2;
+          continue;
+        }
+        if (ch === "<") {
+          mode.typeArgDepth++;
+          i++;
+          continue;
+        }
+        if (ch === ">") {
+          mode.typeArgDepth--;
+          i++;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "/") {
+        const nl = source.indexOf("\n", i + 2);
+        i = nl < 0 ? n : nl + 1;
+        continue;
+      }
+      if (ch === "/" && source[i + 1] === "*") {
+        const end = source.indexOf("*/", i + 2);
+        i = end < 0 ? n : end + 2;
+        continue;
+      }
+      if (ch === "<") {
+        mode.typeArgDepth = 1;
+        i++;
+        continue;
+      }
       if (ch === "/" && source[i + 1] === ">") {
         i += 2;
         modeStack.pop();
@@ -399,8 +636,9 @@ function tokenizeJs(source, { jsx = false } = {}) {
         continue;
       }
       if (ch === "'" || ch === '"') {
+        // Quoted JSX attributes span lines and do not treat backslashes as escapes.
         i++;
-        while (i < n && source[i] !== ch && source[i] !== "\n") i += source[i] === "\\" ? 2 : 1;
+        while (i < n && source[i] !== ch) i++;
         if (i < n && source[i] === ch) i++;
         continue;
       }
@@ -424,9 +662,10 @@ function tokenizeJs(source, { jsx = false } = {}) {
       continue;
     }
     if (ch === "/" && canStartExpr(tokens)) {
-      // Regex literal: respect escapes and [...] character classes so quotes/backticks inside stay opaque.
+      // Regex literal: respect escapes and [...] character classes, and backtrack if unclosed on this line.
       let j = i + 1;
       let inClass = false;
+      let closed = false;
       while (j < n && source[j] !== "\n") {
         if (source[j] === "\\") {
           j += 2;
@@ -437,21 +676,21 @@ function tokenizeJs(source, { jsx = false } = {}) {
         else if (source[j] === "/" && !inClass) {
           j++;
           while (j < n && /[a-z]/i.test(source[j])) j++;
+          closed = true;
           break;
         }
         j++;
       }
-      tokens.push({ type: "re", value: source.slice(i, j) });
-      i = j;
-      continue;
+      if (closed) {
+        tokens.push({ type: "re", value: source.slice(i, j) });
+        i = j;
+        continue;
+      }
     }
     if (jsx && ch === "<" && canStartExpr(tokens) && (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? ""))) {
-      // Distinguish JSX (<Tag>...</Tag>, <>...</>) from TS arrow generics (<T>(x) => ...).
-      const after = source.slice(i + 1, i + 40);
-      const isTsGeneric = /^[A-Za-z_$][\w$]*\s*(?:,|>)\s*(?:\(|:|extends\b)/.test(after);
-      if (!isTsGeneric) {
+      if (source[i + 1] === ">" || !isTsxGenericArrow(source, i)) {
         i++;
-        modeStack.push({ kind: "jsxOpen" });
+        modeStack.push({ kind: "jsxOpen", typeArgDepth: 0 });
         continue;
       }
     }
@@ -510,6 +749,31 @@ function tokenizeJs(source, { jsx = false } = {}) {
       while (j < n && /[\w$]/.test(source[j])) j++;
       tokens.push({ type: "id", value: source.slice(i, j) });
       i = j;
+      continue;
+    }
+    if (ch === "(") {
+      const prev = tokens[tokens.length - 1];
+      const prev2 = tokens.length >= 2 ? tokens[tokens.length - 2] : null;
+      const prev3 = tokens.length >= 3 ? tokens[tokens.length - 3] : null;
+      const isDirectHeader =
+        prev?.type === "id" &&
+        CONTROL_HEADER_KEYWORDS.has(prev.value) &&
+        !(prev2?.type === "p" && prev2.value === ".");
+      const isForAwait =
+        prev?.type === "id" &&
+        prev.value === "await" &&
+        prev2?.type === "id" &&
+        prev2.value === "for" &&
+        !(prev3?.type === "p" && prev3.value === ".");
+      parenStack.push({ isControlHeader: isDirectHeader || isForAwait });
+      tokens.push({ type: "p", value: "(" });
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      const meta = parenStack.pop();
+      tokens.push({ type: "p", value: ")", afterControlHeader: Boolean(meta?.isControlHeader) });
+      i++;
       continue;
     }
     tokens.push({ type: "p", value: ch });
