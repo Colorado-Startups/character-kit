@@ -114,6 +114,43 @@ pub enum PollOutcome {
     Authorized(Token),
 }
 
+/// Staged OAuth device authorization waiting to be committed after durable persistence.
+pub struct PendingAuthorization {
+    token: Token,
+    generation: u64,
+}
+
+impl fmt::Debug for PendingAuthorization {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PendingAuthorization(hidden)")
+    }
+}
+
+impl PendingAuthorization {
+    /// Returns the device-flow generation captured when this authorization began.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Exports raw token fields strictly for native keychain persistence (never exposed via IPC).
+    pub fn export_token_snapshot(&self) -> Option<(String, Option<String>, u64)> {
+        let bearer = self.token.bearer()?;
+        let rem = self.token.remaining_secs();
+        if rem == 0 {
+            return None;
+        }
+        Some((bearer.to_owned(), self.token.refresh_token().map(ToOwned::to_owned), rem))
+    }
+}
+
+/// Intermediate poll outcome holding an uncommitted [`PendingAuthorization`] until persisted.
+#[derive(Debug)]
+pub enum PollStage {
+    Pending { interval: u64 },
+    SlowDown { interval: u64 },
+    Authorized(PendingAuthorization),
+}
+
 /// Public poll state returned by [`GitHubAuth::poll`]; holds no token material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
@@ -172,13 +209,13 @@ impl GitHubAuth {
         Ok(public)
     }
 
-    /// Polls the pending device login once and stores the token natively when approved.
-    pub async fn poll(
+    /// Polls the pending device login once and returns [`PollStage::Authorized`] without mutating the active token yet.
+    pub async fn poll_staged(
         &self,
         http: &reqwest::Client,
         token_url: &str,
         client_id: &str,
-    ) -> Result<PollStatus, GitHubError> {
+    ) -> Result<PollStage, GitHubError> {
         let (generation, pending) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(pending) = st.pending.clone() else {
@@ -196,23 +233,55 @@ impl GitHubAuth {
             return Err(GitHubError::Cancelled);
         }
         match outcome {
-            Ok(PollOutcome::Pending) => Ok(PollStatus::Pending { interval: pending.interval }),
+            Ok(PollOutcome::Pending) => Ok(PollStage::Pending { interval: pending.interval }),
             Ok(PollOutcome::SlowDown { interval }) => {
                 if let Some(p) = st.pending.as_mut() {
                     p.interval = interval;
                 }
-                Ok(PollStatus::SlowDown { interval })
+                Ok(PollStage::SlowDown { interval })
             }
             Ok(PollOutcome::Authorized(token)) => {
                 st.pending = None;
-                st.token = Some(token);
-                Ok(PollStatus::Authorized)
+                Ok(PollStage::Authorized(PendingAuthorization { token, generation }))
             }
             Err(err @ (GitHubError::Expired | GitHubError::Denied)) => {
                 st.pending = None;
                 Err(err)
             }
             Err(err) => Err(err),
+        }
+    }
+
+    /// Returns `true` when neither disconnect nor a newer device login invalidated `generation`.
+    pub fn is_generation_current(&self, generation: u64) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.generation == generation
+    }
+
+    /// Publishes `staged` as the active in-memory token unless `generation` was invalidated.
+    pub fn commit_authorized(&self, staged: PendingAuthorization) -> Result<(), GitHubError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.generation != staged.generation {
+            return Err(GitHubError::Cancelled);
+        }
+        st.token = Some(staged.token);
+        Ok(())
+    }
+
+    /// Polls the pending device login once and stores the token natively when approved.
+    pub async fn poll(
+        &self,
+        http: &reqwest::Client,
+        token_url: &str,
+        client_id: &str,
+    ) -> Result<PollStatus, GitHubError> {
+        match self.poll_staged(http, token_url, client_id).await? {
+            PollStage::Pending { interval } => Ok(PollStatus::Pending { interval }),
+            PollStage::SlowDown { interval } => Ok(PollStatus::SlowDown { interval }),
+            PollStage::Authorized(staged) => {
+                self.commit_authorized(staged)?;
+                Ok(PollStatus::Authorized)
+            }
         }
     }
 

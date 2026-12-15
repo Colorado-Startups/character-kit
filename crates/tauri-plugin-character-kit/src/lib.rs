@@ -119,10 +119,10 @@ mod tests {
         let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
         let cf_tok =
             Token::with_refresh(String::from("cf-secret"), Some(String::from("cf-ref")), 900);
-        state.persist_cf_token(&cf_tok);
+        state.persist_cf_token(&cf_tok).unwrap();
         let gh_tok = Token::with_refresh(String::from("gh-secret"), None, 900);
         state.gh_auth.restore_token(gh_tok);
-        state.persist_gh_token();
+        state.persist_gh_token().unwrap();
 
         // Allowlist blocks reading internal provider keys through web secret commands.
         assert!(matches!(
@@ -149,7 +149,7 @@ mod tests {
             900,
         ));
         after_disconnect.disconnect_gh().unwrap();
-        after_disconnect.persist_gh_token();
+        after_disconnect.persist_gh_token().unwrap();
         assert_eq!(store.get(&cfg.service_id, "__character_kit_gh_token").unwrap(), None);
 
         // Expired persisted entries are ignored and deleted from the store.
@@ -193,12 +193,185 @@ mod tests {
         let cfg = PluginConfig::new("Sample Character", "org.example.sample");
         let state = PluginState::with_shared_store(cfg, store).unwrap();
         state.gh_auth.restore_token(Token::with_refresh(String::from("gh-secret"), None, 900));
-        state.persist_gh_token();
+        state.persist_gh_token().unwrap();
         let err = state.disconnect_gh().unwrap_err();
         assert!(err.contains("keychain locked"));
 
-        state.persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900));
+        state.persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900)).unwrap();
         let cf_err = state.clear_cf_token().unwrap_err();
         assert!(cf_err.contains("keychain locked"));
+    }
+
+    struct FailingSetStore;
+
+    impl SecretStore for FailingSetStore {
+        fn get(&self, _service: &str, _key: &str) -> Result<Option<String>, SecretError> {
+            Ok(None)
+        }
+
+        fn has(&self, _service: &str, _key: &str) -> Result<bool, SecretError> {
+            Ok(false)
+        }
+
+        fn set(&self, _service: &str, _key: &str, _value: &str) -> Result<(), SecretError> {
+            Err(SecretError::Backend(String::from("keychain write denied")))
+        }
+
+        fn delete(&self, _service: &str, _key: &str) -> Result<(), SecretError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provider_persist_propagates_keychain_write_failures() {
+        let store = Arc::new(FailingSetStore);
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = PluginState::with_shared_store(cfg, store).unwrap();
+
+        let cf_err = state
+            .persist_cf_token(&Token::with_refresh(String::from("cf-secret"), None, 900))
+            .unwrap_err();
+        assert!(cf_err.contains("keychain write denied"));
+
+        state.gh_auth.restore_token(Token::with_refresh(String::from("gh-secret"), None, 900));
+        let gh_err = state.persist_gh_token().unwrap_err();
+        assert!(gh_err.contains("keychain write denied"));
+    }
+
+    struct RejectReplaceStore {
+        data: std::sync::Mutex<std::collections::HashMap<(String, String), String>>,
+        reject_writes: std::sync::atomic::AtomicBool,
+    }
+
+    impl RejectReplaceStore {
+        fn new() -> Self {
+            Self {
+                data: std::sync::Mutex::new(std::collections::HashMap::new()),
+                reject_writes: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl SecretStore for RejectReplaceStore {
+        fn get(&self, service: &str, key: &str) -> Result<Option<String>, SecretError> {
+            Ok(self.data.lock().unwrap().get(&(service.to_owned(), key.to_owned())).cloned())
+        }
+
+        fn has(&self, service: &str, key: &str) -> Result<bool, SecretError> {
+            Ok(self.data.lock().unwrap().contains_key(&(service.to_owned(), key.to_owned())))
+        }
+
+        fn set(&self, service: &str, key: &str, value: &str) -> Result<(), SecretError> {
+            if self.reject_writes.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(SecretError::Backend(String::from("keychain write denied")));
+            }
+            self.data
+                .lock()
+                .unwrap()
+                .insert((service.to_owned(), key.to_owned()), value.to_owned());
+            Ok(())
+        }
+
+        fn delete(&self, service: &str, key: &str) -> Result<(), SecretError> {
+            self.data.lock().unwrap().remove(&(service.to_owned(), key.to_owned()));
+            Ok(())
+        }
+    }
+
+    fn spawn_device_mock(replies: Vec<&'static str>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for body in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn failed_gh_reconnect_preserves_prior_login_in_memory_and_keychain() {
+        let store = Arc::new(RejectReplaceStore::new());
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        state.gh_auth.restore_token(Token::with_refresh(String::from("old-gh-secret"), None, 900));
+        state.persist_gh_token().unwrap();
+        store.reject_writes.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let base = spawn_device_mock(vec![
+            r#"{"device_code":"dev-1","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+            r#"{"access_token":"new-gh-secret","token_type":"bearer","expires_in":3600}"#,
+        ]);
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let staged = rt.block_on(async {
+            state
+                .gh_auth
+                .start(&state.http, &format!("{base}/device"), "Iv1.testclient00")
+                .await
+                .unwrap();
+            match state
+                .gh_auth
+                .poll_staged(&state.http, &format!("{base}/token"), "Iv1.testclient00")
+                .await
+                .unwrap()
+            {
+                character_kit_core::github::PollStage::Authorized(s) => s,
+                other => panic!("expected Authorized, got {other:?}"),
+            }
+        });
+
+        let err = state.commit_gh_authorized(staged).unwrap_err();
+        assert!(err.contains("keychain write denied"));
+        assert_eq!(state.gh_bearer().unwrap(), "old-gh-secret");
+
+        let restored = PluginState::with_shared_store(cfg, store).unwrap();
+        assert_eq!(restored.gh_bearer().unwrap(), "old-gh-secret");
+    }
+
+    #[test]
+    fn cancelled_gh_commit_does_not_overwrite_keychain() {
+        let store = Arc::new(RejectReplaceStore::new());
+        let cfg = PluginConfig::new("Sample Character", "org.example.sample");
+        let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        let base = spawn_device_mock(vec![
+            r#"{"device_code":"dev-2","user_code":"EFGH-5678","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#,
+            r#"{"access_token":"stale-gh-secret","token_type":"bearer","expires_in":3600}"#,
+        ]);
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let staged = rt.block_on(async {
+            state
+                .gh_auth
+                .start(&state.http, &format!("{base}/device"), "Iv1.testclient00")
+                .await
+                .unwrap();
+            match state
+                .gh_auth
+                .poll_staged(&state.http, &format!("{base}/token"), "Iv1.testclient00")
+                .await
+                .unwrap()
+            {
+                character_kit_core::github::PollStage::Authorized(s) => s,
+                other => panic!("expected Authorized, got {other:?}"),
+            }
+        });
+
+        state.disconnect_gh().unwrap();
+        let err = state.commit_gh_authorized(staged).unwrap_err();
+        assert!(err.contains("cancelled"));
+        assert!(state.gh_bearer().is_err());
+
+        let restored = PluginState::with_shared_store(cfg, store).unwrap();
+        assert!(restored.gh_bearer().is_err());
     }
 }
