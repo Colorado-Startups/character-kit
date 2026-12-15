@@ -664,7 +664,7 @@ pub async fn save_download<R: Runtime>(
         return Err(String::from("Save cancelled"));
     };
     let path_buf = file_path.into_path().map_err(|e| e.to_string())?;
-    files::write_atomic(&path_buf, &bytes).map_err(|e| e.to_string())?;
+    files::write_user_selected(&path_buf, &bytes).map_err(|e| e.to_string())?;
     Ok(path_buf.display().to_string())
 }
 

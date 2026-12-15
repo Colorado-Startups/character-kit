@@ -182,6 +182,57 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     sync_parent_dir(parent)
 }
 
+/// Writes `bytes` directly to a user-selected `NSSavePanel` destination (`0o600` on newly created Unix files),
+/// avoiding sibling temp files and parent-dir opens blocked by Mac App Store sandboxes (`user-selected.read-write`).
+pub fn write_user_selected(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
+    if matches!(fs::symlink_metadata(path), Ok(m) if m.file_type().is_symlink()) {
+        return Err(FileError::InvalidPath(String::from("refusing to write to a symbolic link")));
+    }
+    let mut create = OpenOptions::new();
+    create.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        create.mode(0o600);
+    }
+    let mut file = match create.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(path).map_err(|err| FileError::Io(err.to_string()))?;
+            if meta.file_type().is_symlink() {
+                return Err(FileError::InvalidPath(String::from(
+                    "refusing to write to a symbolic link",
+                )));
+            }
+            let opened = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .map_err(|err| FileError::Io(err.to_string()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                let fmeta = opened.metadata().map_err(|err| FileError::Io(err.to_string()))?;
+                if meta.dev() != fmeta.dev() || meta.ino() != fmeta.ino() {
+                    return Err(FileError::InvalidPath(String::from(
+                        "destination path changed before overwrite",
+                    )));
+                }
+                if fmeta.nlink() > 1 {
+                    return Err(FileError::InvalidPath(String::from(
+                        "refusing to overwrite a hard-linked file",
+                    )));
+                }
+            }
+            opened.set_len(0).map_err(|err| FileError::Io(err.to_string()))?;
+            opened
+        }
+        Err(e) => return Err(FileError::Io(e.to_string())),
+    };
+    file.write_all(bytes).map_err(|e| FileError::Io(e.to_string()))?;
+    file.sync_all().map_err(|e| FileError::Io(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +316,53 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
+        }
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_user_selected_writes_overwrites_without_siblings_and_rejects_symlinks() {
+        let dir = temp_dir("user-selected");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("export.json");
+
+        write_user_selected(&target, br#"{"v":1}"#).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), br#"{"v":1}"#);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        write_user_selected(&target, br#"{"v":2}"#).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), br#"{"v":2}"#);
+
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec![String::from("export.json")]);
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("sym.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(matches!(
+                write_user_selected(&link, br#"bad"#),
+                Err(FileError::InvalidPath(_))
+            ));
+            assert_eq!(fs::read(&target).unwrap(), br#"{"v":2}"#);
+
+            let hard = dir.join("hard.json");
+            fs::hard_link(&target, &hard).unwrap();
+            assert!(matches!(
+                write_user_selected(&hard, br#"bad-hard"#),
+                Err(FileError::InvalidPath(_))
+            ));
+            assert_eq!(fs::read(&target).unwrap(), br#"{"v":2}"#);
         }
 
         fs::remove_dir_all(&dir).unwrap();
