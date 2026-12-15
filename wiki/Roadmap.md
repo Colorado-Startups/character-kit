@@ -39,7 +39,7 @@ flowchart LR
 | `#11` | **Wave E. Hygiene, Dual-Spec MCP & Plugin Canary** | `guildalf#47`, `perkules#25`, `v1.1.6`, `1` Store canary PR | ✅ `49 GiB` freed + `.gitignore`, `6 -> 4` MCP sets, `v1.1.6` sandbox-safe `write_user_selected` (`49494813747`), `1` Store canary (`17 -> 2` commands, `10545` Rust LOC) |
 | `#12` | **Wave F. Remaining Store Plugin Rollout** | `8` remaining Store apps (`core-only`) | ⏳ Todo next: migrate the `8` remaining Store apps onto `tauri-plugin-character-kit v1.1.6` |
 | `#13` | **6D. Upstream CI Standard** | `1` engine, `1` Store app | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18`) |
-| `#14` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple `U9VQ794NK3` & Microsoft Partner Center submissions paused per Owner |
+| `#14` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center submissions paused per Owner |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 
