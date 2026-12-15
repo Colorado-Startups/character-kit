@@ -17,8 +17,10 @@ flowchart LR
   P5 --> T6["#9 Track 6A-6C & #10 6F/Wave D: 18/18 Kit · 9/9 Avatars · v1.1.5 (Done)"]
   T6 --> WE["#11 Wave E: Dual-Spec MCP · v1.1.6 · 1/9 Canary (Done)"]
   WE --> WF["#12 Wave F: 9/9 Store Apps on Plugin v1.1.6 (Done)"]
-  WF --> T6D["#13 Track 6D: Upstream Bastion >= feedd40"]
-  WF --> Q6["#14 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
+  WF --> WG["#13 Wave G + v1.1.8: 9/9 Store /app · gh_store_lock (Done)"]
+  WG --> WH["#14 Wave H: 9/9 Engine /worker & /pack · 1 Version Set (Done)"]
+  WH --> T6D["#15 Track 6D: Upstream Bastion >= feedd40"]
+  WH --> Q6["#16 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
 ```
 
 ## Ordered Execution Queue
@@ -26,20 +28,22 @@ flowchart LR
 | Priority | Phase | Scope | Exit Status & Evidence |
 |---:|---|---|---|
 | `#0` | **0. Foundations** | `character-kit` | ✅ Board `#43` live, Issue `#8` closed, Spikes `#4` & `#5` passed, `Q1`-`Q5` locked |
-| `#1` | **1a. Rust Core** | `character-kit-core` (`10` modules) | ✅ PRs `#13`, `#16`, `#17`, `#18`, `#26`, `#43` merged (`oauth::Loopback`, `registry`, `74` core Rust tests, `0` CVEs) |
+| `#1` | **1a. Rust Core** | `character-kit-core` (`10` modules) | ✅ PRs `#13`, `#16`, `#17`, `#18`, `#26`, `#43` merged (`oauth::Loopback`, `registry`, `75` core Rust tests, `0` CVEs) |
 | `#2` | **Wiki & Visual Docs** | `character-kit` | ✅ `.github/workflows/wiki.yml` synced from `wiki/` |
-| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `clippy -D warnings` & 3-OS `sample-app` green) |
+| `#3` | **1b. Tauri Plugin** | `tauri-plugin-character-kit` + `sample-app` | ✅ PRs `#20`, `#21`, `#54` merged (`25` commands, OS `keyring`, `build.rs` ACLs, `gh_store_lock`, `clippy -D warnings` & 3-OS `sample-app` green) |
 | `#4` | **1c. Store CI & Canary** | `store-build.yml`, `linux-build.yml`, Spike `#3` | ✅ PRs `#23`, `#24`, `#25`, `#37` (`store-build.yml`), `v1.1.4` (`4ba5c35`) |
 | `#5` | **3. Worker Base (Parallel)** | `/mcp`, Pack, Registry & Conformance | ✅ PRs `#27`-`#30` merged: SEP-2127 server cards, `packages/pack/`, `registry/ai-clients.json`, MCP `<= 10 ms` CPU |
-| `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; `@colorado-startups/character-kit@1.1.4` (`Q5` npm OIDC + `NPM_OIDC_ENABLED=true`) live |
+| `#6` | **2. Setup UI** | `packages/app/`, `packages/connect/` | ✅ PR `#31` merged; `@colorado-startups/character-kit` (`v1.1.8`, `Q5` npm OIDC + `NPM_OIDC_ENABLED=true`) live |
 | `#7` | **4. 9 Store App Rollout** | All `9` Store apps on `character-kit` | ✅ `9/9` Store apps migrated, `9/9` Cloudflare PKCE `Public` + `Verified`, and `4/4` fine-grained GitHub Apps set (`Q4`) |
 | `#8` | **5. 9 Linux OSS Shells & Pins** | `legallas`, `assistwen`, `linken` + pins | ✅ `9/9` Linux engines (`legallas#235`, `assistwen#59`, `linken#282`). `PR #39` `pin/` + `11/11` `product.lock` pass; `36` CI callers at `0719662` |
 | `#9` | **6A-6C. Post-Q4/Q5 Consolidation** | `character-kit` (`v1.1.4`) + `18` repos | ✅ `18/18` repos on kit, `51 -> 16` client-list hits, `0/9` custom listeners (`10765` Rust LOC) |
 | `#10` | **6F + Wave D. Avatars, `v1.1.5` & OAuth Cleanup** | `avatars/`, `v1.1.5` OIDC, `7/7` GH Apps | ✅ `9/9` Avatars (`@colorado-startups/character-kit/avatars`), `v1.1.5` OIDC (`49484350527`), `webseidon#47`, `0` legacy character OAuth Apps |
 | `#11` | **Wave E. Hygiene, Dual-Spec MCP & Plugin Canary** | `guildalf#47`, `perkules#25`, `v1.1.6`, `1` Store canary PR | ✅ `49 GiB` freed + `.gitignore`, `6 -> 4` MCP sets, `v1.1.6` sandbox-safe `write_user_selected` (`49494813747`), `1` Store canary (`17 -> 2` commands, `10545` Rust LOC) |
-| `#12` | **Wave F. Full Store Plugin Rollout** | `9/9` Store apps (`tauri-plugin-character-kit v1.1.6`) | ✅ All `8` remaining Store apps migrated after canary (`9/9` on `v1.1.6`, `0/9` direct `keyring`; `104 -> 64` native commands, `10545 -> 9374` Rust LOC; follow-up [#49](https://github.com/Colorado-Startups/character-kit/issues/49)) |
-| `#13` | **6D. Upstream CI Standard** | `1` engine, `1` Store app | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18`) |
-| `#14` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center submissions paused per Owner |
+| `#12` | **Wave F. Full Store Plugin Rollout** | `9/9` Store apps (`tauri-plugin-character-kit v1.1.6`) | ✅ All `8` remaining Store apps migrated after canary (`9/9` on `v1.1.6`, `0/9` direct `keyring`; `104 -> 64` native commands, `10545 -> 9374` Rust LOC; [#49](https://github.com/Colorado-Startups/character-kit/issues/49) closed) |
+| `#13` | **Wave G + `v1.1.8`. Shared Setup UI & `gh_store_lock`** | `9/9` Store apps + [`PR #54`](https://github.com/Colorado-Startups/character-kit/pull/54) | ✅ `9/9` Store `/app` (`app_ui`), `v1.1.8` `gh_device_start` lock fix (`5/9` Store Cargo pins on `v1.1.8`, `9/9` `>= v1.1.7`, issue `#53` closed), `83` Rust + `60` Node tests green |
+| `#14` | **Wave H. Unified Worker & Packager Rollout** | `9/9` engines + [`PR #52`](https://github.com/Colorado-Startups/character-kit/pull/52) (`v1.1.7`) | ✅ `9/9` `/worker`, `9/9` `/pack`, [`assistwen#64`](https://github.com/Colorado-Startups/assistwen/pull/64) (`1` MCP version set), `5` engine crons, `0` open kit issues |
+| `#15` | **6D. Upstream CI Standard** | `1` engine, `1` Store app | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18`) |
+| `#16` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center submissions paused per Owner |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 

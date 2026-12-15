@@ -45,10 +45,10 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`74` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `3` tests) + 3-OS `sample-app` | ✅ `v1.1.4` (`oauth::Loopback`, `registry`) |
-| Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` | ✅ live (`18/18` repos on kit) |
-| Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ done (`Phase 3` + 5-step conformance) |
-| Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.1.4` (Trusted Publisher OIDC live) |
+| Native shell | `crates/character-kit-core` (`75` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `8` tests; `83` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.1.8` (`oauth::Loopback`, `registry`, `gh_store_lock`) |
+| Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` | ✅ live (`9/9` Store `/app`, `18/18` repos on kit) |
+| Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ `v1.1.8` (`9/9` `/worker` & `/pack`, `1` MCP version set, `5` crons) |
+| Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.1.8` (Trusted Publisher OIDC live) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`9/9` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `9/9` live |
 
