@@ -156,6 +156,13 @@ test("importsKitSubpath matches real imports/requires and ignores comments, rege
   assert.equal(importsKitSubpath('if (input) /[{]/.test(input);\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
   assert.equal(importsKitSubpath('const rates = rows.map(row => row.total! / row.count);\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
   assert.equal(importsKitSubpath('const ratio = rows.map(row => row.in / row.count);\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('log(input)\n!/[{]/.test(input) && warn(input)\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const id = <T extends { a: string; b: number }>(x: T) => x;\nexport { setup } from "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('const docs = <code>/* example */ (value): require("@colorado-startups/character-kit/app")</code>\nconst normalize = x => x', "app", { jsx: true }), false);
+  assert.equal(importsKitSubpath('const t = tag`${/[{]/}`;\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('const t = `${a} ${/[{]/}`;\nexport { setup } from "@colorado-startups/character-kit/app";', "app"), true);
+  assert.equal(importsKitSubpath('export default <div>(</div>;\nimport "@colorado-startups/character-kit/app";', "app", { jsx: true }), true);
+  assert.equal(importsKitSubpath('export default /[{]/;\nimport "@colorado-startups/character-kit/app";', "app"), true);
   assert.equal(importsKitSubpath('const s = `hi` / 2;\nimport { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";', "worker"), true);
   assert.equal(importsKitSubpath('// TODO: migrate to @colorado-startups/character-kit/worker', "worker"), false);
   assert.equal(importsKitSubpath('/* import { x } from "@colorado-startups/character-kit/pack"; */', "pack"), false);
@@ -291,12 +298,20 @@ test("the report counts a seeded family", () => {
         "quality/ideals/spec.json": '{"spec":"https://modelcontextprotocol.io/specification/2025-11-25/server/tools"}\n',
         "src/version.ts": 'export const V = "2026-07-28";\n',
       });
+      makeRepo(adoptRoot, "Beta App", "https://github.com/example/beta-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Beta", "https://github.com/example/beta.git", {
+        "worker/src/mcp.ts": 'import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";\nvoid createMcpWorkerHandler;\n',
+      });
       const adoptReport = measure(discover(adoptRoot, "origin/main"), { ref: "origin/main", suffix: "-pro" });
       const adoptToday = Object.fromEntries(adoptReport.rows.map((r) => [r.id, r.today]));
-      assert.equal(adoptToday.app_ui, "1 of 1");
-      assert.equal(adoptToday.worker_pkg, "1 of 1");
-      assert.equal(adoptToday.pack_pkg, "0 of 1");
+      assert.equal(adoptToday.app_ui, "2 of 2");
+      assert.equal(adoptToday.worker_pkg, "2 of 2");
+      assert.equal(adoptToday.pack_pkg, "0 of 2");
       assert.deepEqual(adoptReport.detail.version_sets.alpha, ["2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.beta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
     } finally {
       rmSync(adoptRoot, { recursive: true, force: true });
     }

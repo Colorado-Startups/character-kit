@@ -313,7 +313,7 @@ export function cronCount(text, isToml = false) {
 }
 
 const EXPR_KEYWORDS = new Set([
-  "return", "throw", "case", "else", "yield", "await", "typeof", "void", "delete", "in", "of", "instanceof", "new",
+  "return", "throw", "case", "else", "yield", "await", "typeof", "void", "delete", "in", "of", "instanceof", "new", "default",
 ]);
 const CONTROL_HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
@@ -327,7 +327,7 @@ function canStartExpr(tokens) {
   }
   if (prev.type !== "p") return false;
   if (prev.value === ")") return Boolean(prev.afterControlHeader);
-  if (prev.value === "!") return canStartExpr(tokens.slice(0, -1));
+  if (prev.value === "!") return Boolean(prev.afterNewline) || canStartExpr(tokens.slice(0, -1));
   return !["}", "]", "++", "--"].includes(prev.value);
 }
 
@@ -399,6 +399,9 @@ function isTsxGenericArrow(source, ltIdx) {
   if (j >= n || !/^(?:,|extends\b|=|>)/.test(source.slice(j))) return false;
 
   let angleDepth = 1;
+  let typeBraceDepth = 0;
+  let typeParenDepth = 0;
+  let typeBracketDepth = 0;
   j = ltIdx + 1;
   while (j < n && angleDepth > 0) {
     const c = source[j];
@@ -412,13 +415,31 @@ function isTsxGenericArrow(source, ltIdx) {
       j = skipJsStringOrTemplate(source, j);
     } else if (c === "=" && source[j + 1] === ">") {
       j += 2;
+    } else if (c === "{") {
+      typeBraceDepth++;
+      j++;
+    } else if (c === "}") {
+      typeBraceDepth = Math.max(0, typeBraceDepth - 1);
+      j++;
+    } else if (c === "(") {
+      typeParenDepth++;
+      j++;
+    } else if (c === ")") {
+      typeParenDepth = Math.max(0, typeParenDepth - 1);
+      j++;
+    } else if (c === "[") {
+      typeBracketDepth++;
+      j++;
+    } else if (c === "]") {
+      typeBracketDepth = Math.max(0, typeBracketDepth - 1);
+      j++;
     } else if (c === "<") {
       angleDepth++;
       j++;
     } else if (c === ">") {
       angleDepth--;
       j++;
-    } else if (c === ";") {
+    } else if (c === ";" && typeBraceDepth === 0 && typeParenDepth === 0 && typeBracketDepth === 0) {
       return false;
     } else {
       j++;
@@ -495,6 +516,8 @@ function isTsxGenericArrow(source, ltIdx) {
       if (bracketDepth === 0) return false;
       bracketDepth--;
       j++;
+    } else if (c === "<" && source[j + 1] === "/" && braceDepth === 0 && parenDepth === 0) {
+      return false;
     } else if (c === "<") {
       angleDepth++;
       j++;
@@ -502,8 +525,6 @@ function isTsxGenericArrow(source, ltIdx) {
       angleDepth = Math.max(0, angleDepth - 1);
       j++;
     } else if (c === ";" && braceDepth === 0 && bracketDepth === 0 && parenDepth === 0 && angleDepth === 0) {
-      return false;
-    } else if (c === "<" && source[j + 1] === "/" && braceDepth === 0 && parenDepth === 0) {
       return false;
     } else {
       j++;
@@ -516,6 +537,11 @@ function tokenizeJs(source, { jsx = false } = {}) {
   const tokens = [];
   const n = source.length;
   let i = 0;
+  let sawNewline = false;
+  const emit = (tok) => {
+    tokens.push(tok);
+    sawNewline = false;
+  };
   // Modes on stack: { kind: "tmpl", braceDepth } | { kind: "jsxOpen", typeArgDepth } | { kind: "jsxText" } | { kind: "jsxExpr", braceDepth }
   const modeStack = [];
   const parenStack = [];
@@ -527,17 +553,18 @@ function tokenizeJs(source, { jsx = false } = {}) {
         i += 2;
       } else if (source[i] === "`") {
         i++;
-        tokens.push({ type: "tmpl", value: "" });
+        emit({ type: "tmpl", value: "" });
         return;
       } else if (source[i] === "$" && source[i + 1] === "{") {
         i += 2;
+        emit({ type: "p", value: "${" });
         modeStack.push({ kind: "tmpl", braceDepth: 1 });
         return;
       } else {
         i++;
       }
     }
-    tokens.push({ type: "tmpl", value: "" });
+    emit({ type: "tmpl", value: "" });
   };
 
   while (i < n) {
@@ -546,7 +573,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
       const ch = source[i];
       if (ch === "{") {
         i++;
-        tokens.push({ type: "p", value: "{" });
+        emit({ type: "p", value: "{" });
         modeStack.push({ kind: "jsxExpr", braceDepth: 1 });
         continue;
       }
@@ -555,7 +582,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
           const closeGt = source.indexOf(">", i + 2);
           i = closeGt < 0 ? n : closeGt + 1;
           modeStack.pop();
-          tokens.push({ type: "jsx", value: "" });
+          emit({ type: "jsx", value: "" });
           continue;
         }
         if (source[i + 1] === ">" || /[A-Za-z_$]/.test(source[i + 1] ?? "")) {
@@ -620,7 +647,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
       if (ch === "/" && source[i + 1] === ">") {
         i += 2;
         modeStack.pop();
-        tokens.push({ type: "jsx", value: "" });
+        emit({ type: "jsx", value: "" });
         continue;
       }
       if (ch === ">") {
@@ -631,7 +658,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
       }
       if (ch === "{") {
         i++;
-        tokens.push({ type: "p", value: "{" });
+        emit({ type: "p", value: "{" });
         modeStack.push({ kind: "jsxExpr", braceDepth: 1 });
         continue;
       }
@@ -648,16 +675,20 @@ function tokenizeJs(source, { jsx = false } = {}) {
 
     const ch = source[i];
     if (/\s/.test(ch)) {
+      if (ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029") sawNewline = true;
       i++;
       continue;
     }
     if (ch === "/" && source[i + 1] === "/") {
       const nl = source.indexOf("\n", i + 2);
+      sawNewline = true;
       i = nl < 0 ? n : nl + 1;
       continue;
     }
     if (ch === "/" && source[i + 1] === "*") {
       const end = source.indexOf("*/", i + 2);
+      const commentBody = source.slice(i + 2, end < 0 ? n : end);
+      if (/[\n\r\u2028\u2029]/.test(commentBody)) sawNewline = true;
       i = end < 0 ? n : end + 2;
       continue;
     }
@@ -682,7 +713,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
         j++;
       }
       if (closed) {
-        tokens.push({ type: "re", value: source.slice(i, j) });
+        emit({ type: "re", value: source.slice(i, j) });
         i = j;
         continue;
       }
@@ -706,7 +737,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
         }
       }
       if (i < n && source[i] === ch) i++;
-      tokens.push({ type: "str", value: val });
+      emit({ type: "str", value: val });
       continue;
     }
     if (ch === "`") {
@@ -715,12 +746,12 @@ function tokenizeJs(source, { jsx = false } = {}) {
       continue;
     }
     if (source.startsWith("...", i)) {
-      tokens.push({ type: "p", value: "..." });
+      emit({ type: "p", value: "..." });
       i += 3;
       continue;
     }
     if ((ch === "+" && source[i + 1] === "+") || (ch === "-" && source[i + 1] === "-")) {
-      tokens.push({ type: "p", value: source.slice(i, i + 2) });
+      emit({ type: "p", value: source.slice(i, i + 2) });
       i += 2;
       continue;
     }
@@ -732,7 +763,7 @@ function tokenizeJs(source, { jsx = false } = {}) {
           modeStack.pop();
           i++;
           if (mode.kind === "tmpl") scanTemplateChunk();
-          else tokens.push({ type: "p", value: "}" });
+          else emit({ type: "p", value: "}" });
           continue;
         }
       }
@@ -740,14 +771,14 @@ function tokenizeJs(source, { jsx = false } = {}) {
     if (/[0-9]/.test(ch)) {
       let j = i + 1;
       while (j < n && /[0-9A-Za-z_.]/.test(source[j])) j++;
-      tokens.push({ type: "num", value: source.slice(i, j) });
+      emit({ type: "num", value: source.slice(i, j) });
       i = j;
       continue;
     }
     if (/[A-Za-z_$]/.test(ch)) {
       let j = i + 1;
       while (j < n && /[\w$]/.test(source[j])) j++;
-      tokens.push({ type: "id", value: source.slice(i, j) });
+      emit({ type: "id", value: source.slice(i, j) });
       i = j;
       continue;
     }
@@ -766,17 +797,22 @@ function tokenizeJs(source, { jsx = false } = {}) {
         prev2.value === "for" &&
         !(prev3?.type === "p" && prev3.value === ".");
       parenStack.push({ isControlHeader: isDirectHeader || isForAwait });
-      tokens.push({ type: "p", value: "(" });
+      emit({ type: "p", value: "(" });
       i++;
       continue;
     }
     if (ch === ")") {
       const meta = parenStack.pop();
-      tokens.push({ type: "p", value: ")", afterControlHeader: Boolean(meta?.isControlHeader) });
+      emit({ type: "p", value: ")", afterControlHeader: Boolean(meta?.isControlHeader) });
       i++;
       continue;
     }
-    tokens.push({ type: "p", value: ch });
+    if (ch === "!") {
+      emit({ type: "p", value: "!", afterNewline: sawNewline });
+      i++;
+      continue;
+    }
+    emit({ type: "p", value: ch });
     i++;
   }
   return tokens;
@@ -1064,9 +1100,26 @@ export function measure(repos, { ref, suffix }) {
   }
   const listFileCount = Object.values(listFiles).reduce((n, f) => n + f.length, 0);
 
+  const hasKitImport = (repo, subpath) =>
+    grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE).some((filePath) =>
+      importsKitSubpath(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
+        jsx: /\.[jt]sx$/i.test(filePath),
+      }),
+    );
+  const onKit = products.filter(
+    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
+  );
+  const appUi = apps.filter((a) => hasKitImport(a, "app"));
+  const workerPkg = engines.filter((e) => hasKitImport(e, "worker"));
+  const packPkg = engines.filter((e) => hasKitImport(e, "pack"));
+
   const versionRe = MCP_VERSIONS.join("|");
+  const workerPkgSet = new Set(workerPkg.map((e) => e.name));
   const versions = {};
-  for (const e of engines) versions[e.name] = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
+  for (const e of engines) {
+    const found = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
+    versions[e.name] = found.length === 0 && workerPkgSet.has(e.name) ? [...MCP_VERSIONS] : found;
+  }
 
   const bareMetadata = engines.filter(
     (e) => grepFiles(e, ref, "oauth-protected-resource", SOURCE).length > 0 && grepFiles(e, ref, AUTHORIZE_ROUTE, SOURCE).length === 0,
@@ -1090,19 +1143,6 @@ export function measure(repos, { ref, suffix }) {
     if (n) crons[e.name] = n;
   }
   const cronTotal = Object.values(crons).reduce((a, b) => a + b, 0);
-
-  const hasKitImport = (repo, subpath) =>
-    grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE).some((filePath) =>
-      importsKitSubpath(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
-        jsx: /\.[jt]sx$/i.test(filePath),
-      }),
-    );
-  const onKit = products.filter(
-    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
-  );
-  const appUi = apps.filter((a) => hasKitImport(a, "app"));
-  const workerPkg = engines.filter((e) => hasKitImport(e, "worker"));
-  const packPkg = engines.filter((e) => hasKitImport(e, "pack"));
 
   const of = (n, total) => `${n} of ${total}`;
   const pinText = Object.entries(pins).sort((a, b) => b[1] - a[1]).map(([sha, n]) => `${n} at ${sha}`).join(", ");

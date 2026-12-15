@@ -233,7 +233,7 @@ node tools/family-report.mjs --root <folder that holds the clones>
 | Permission list | A `build.rs` that sets an app manifest's commands |
 | Worker source from the web layer | A native command parameter named `worker_js` or `worker_js_override` |
 | Classic GitHub scopes | Native code that asks for `public_repo` |
-| MCP version sets | The set of known protocol version strings in each engine's source (excluding `quality/` and `quality-speed/`) |
+| MCP version sets | The set of known protocol version strings in each engine's source (excluding `quality/` and `quality-speed/`), defaulting to the kit's shared set when importing `/worker` with no literal overrides |
 | Metadata with no sign-in | An engine that names `oauth-protected-resource` and holds no path literal for its own `/authorize` route |
 | Free Linux shell | An engine that holds a `tauri.conf.json` |
 | Shared CI | A workflow that calls `ci-standard.yml` at a full commit |
