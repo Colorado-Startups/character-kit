@@ -303,23 +303,40 @@ test("the report counts a seeded family", () => {
         "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
       });
       makeRepo(adoptRoot, "Beta", "https://github.com/example/beta.git", {
-        "worker/src/mcp.ts": 'import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";\n// DUAL_SPEC_PROTOCOL_VERSIONS in a comment must not widen the fallback\nvoid createMcpWorkerHandler;\n',
+        "worker/src/mcp.ts": 'import * as worker from "@colorado-startups/character-kit/worker";\n// DUAL_SPEC_PROTOCOL_VERSIONS in a comment must not widen the fallback\nconst bad = config.worker.DUAL_SPEC_PROTOCOL_VERSIONS;\nvoid worker.createMcpWorkerHandler;\nvoid bad;\n',
+        "quality/check.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS } from "@colorado-startups/character-kit/worker";\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
       });
       makeRepo(adoptRoot, "Gamma App", "https://github.com/example/gamma-pro.git", {
         "app/src-tauri/tauri.conf.json": "{}\n",
         "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
       });
       makeRepo(adoptRoot, "Gamma", "https://github.com/example/gamma.git", {
-        "worker/src/mcp.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS } from "@colorado-startups/character-kit/worker";\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
+        "worker/src/mcp.ts": 'const { DUAL_SPEC_PROTOCOL_VERSIONS } = await import("@colorado-startups/character-kit/worker");\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
+      });
+      makeRepo(adoptRoot, "Delta App", "https://github.com/example/delta-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Delta", "https://github.com/example/delta.git", {
+        "worker/src/mcp.ts": 'const { LATEST_PROTOCOL_VERSION } = require("@colorado-startups/character-kit/worker");\nvoid LATEST_PROTOCOL_VERSION;\n',
+      });
+      makeRepo(adoptRoot, "Epsilon App", "https://github.com/example/epsilon-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Epsilon", "https://github.com/example/epsilon.git", {
+        "worker/src/mcp.ts": 'import * as kitWorker from "@colorado-startups/character-kit/worker";\nconst { DUAL_SPEC_PROTOCOL_VERSIONS } = kitWorker;\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
       });
       const adoptReport = measure(discover(adoptRoot, "origin/main"), { ref: "origin/main", suffix: "-pro" });
       const adoptToday = Object.fromEntries(adoptReport.rows.map((r) => [r.id, r.today]));
-      assert.equal(adoptToday.app_ui, "3 of 3");
-      assert.equal(adoptToday.worker_pkg, "3 of 3");
-      assert.equal(adoptToday.pack_pkg, "0 of 3");
+      assert.equal(adoptToday.app_ui, "5 of 5");
+      assert.equal(adoptToday.worker_pkg, "5 of 5");
+      assert.equal(adoptToday.pack_pkg, "0 of 5");
       assert.deepEqual(adoptReport.detail.version_sets.alpha, ["2026-07-28"]);
       assert.deepEqual(adoptReport.detail.version_sets.beta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
       assert.deepEqual(adoptReport.detail.version_sets.gamma, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.delta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.epsilon, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
     } finally {
       rmSync(adoptRoot, { recursive: true, force: true });
     }

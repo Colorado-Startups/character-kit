@@ -54,6 +54,7 @@ const JS_TS_SOURCE = [
   "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.mjs", "*.cjs", "*.jsx",
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)dist/*", ":(exclude)target/*", ":(exclude)docs/*",
 ];
+const VERSION_JS_TS_SOURCE = [...JS_TS_SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
 /** A path literal for the engine's own authorize route. Another service's full URL does not match. */
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
@@ -822,6 +823,37 @@ function tokenizeJs(source, { jsx = false } = {}) {
   return tokens;
 }
 
+function destructuringSelectsDualSpec(tokens, closeBraceIdx) {
+  if (closeBraceIdx < 0 || tokens[closeBraceIdx]?.type !== "p" || tokens[closeBraceIdx].value !== "}") return false;
+  let depth = 1;
+  let start = closeBraceIdx - 1;
+  while (start >= 0 && depth > 0) {
+    const t = tokens[start];
+    if (t.type === "p" && t.value === "}") depth++;
+    else if (t.type === "p" && t.value === "{") depth--;
+    if (depth === 0) break;
+    start--;
+  }
+  if (depth !== 0) return false;
+  let inner = 0;
+  let atKey = true;
+  for (let p = start + 1; p < closeBraceIdx; p++) {
+    const t = tokens[p];
+    if (t.type === "p") {
+      if (t.value === "{" || t.value === "[" || t.value === "(") inner++;
+      else if (t.value === "}" || t.value === "]" || t.value === ")") inner = Math.max(0, inner - 1);
+      else if (inner === 0 && t.value === ",") atKey = true;
+      else if (inner === 0 && t.value === ":") atKey = false;
+      continue;
+    }
+    if (inner === 0 && atKey && t.type === "id") {
+      if (DUAL_SPEC_EXPORTS.has(t.value)) return true;
+      atKey = false;
+    }
+  }
+  return false;
+}
+
 function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
   const fullSpec = `@colorado-startups/character-kit/${subpath}`;
   const tokens = tokenizeJs(source, { jsx });
@@ -842,8 +874,21 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
     }
     if (tok.type !== "id") continue;
     const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
-    if (prevDot && DUAL_SPEC_EXPORTS.has(tok.value) && namespaces.has(tokens[k - 2]?.value ?? "")) {
-      dualSpec = true;
+    if (!prevDot && namespaces.has(tok.value)) {
+      if (tokens[k + 1]?.type === "p" && tokens[k + 1].value === "." && tokens[k + 2]?.type === "id" && DUAL_SPEC_EXPORTS.has(tokens[k + 2].value)) {
+        dualSpec = true;
+      } else if (
+        tokens[k + 1]?.type === "p" &&
+        tokens[k + 1].value === "[" &&
+        tokens[k + 2]?.type === "str" &&
+        DUAL_SPEC_EXPORTS.has(tokens[k + 2].value) &&
+        tokens[k + 3]?.type === "p" &&
+        tokens[k + 3].value === "]"
+      ) {
+        dualSpec = true;
+      } else if (tokens[k - 1]?.type === "p" && tokens[k - 1].value === "=" && destructuringSelectsDualSpec(tokens, k - 2)) {
+        dualSpec = true;
+      }
     }
     const isBareModuleRequire =
       tok.value === "require" &&
@@ -858,6 +903,37 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
         const next = tokens[k + 3];
         if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
           imported = true;
+          let lhs = isBareModuleRequire ? k - 3 : k - 1;
+          while (lhs >= 0 && tokens[lhs].type === "id" && tokens[lhs].value === "await") lhs--;
+          if (tokens[lhs]?.type === "p" && tokens[lhs].value === "=" && destructuringSelectsDualSpec(tokens, lhs - 1)) {
+            dualSpec = true;
+          }
+          let closeIdx = k + 1;
+          let pDepth = 0;
+          for (; closeIdx < tokens.length; closeIdx++) {
+            if (tokens[closeIdx].type === "p" && tokens[closeIdx].value === "(") pDepth++;
+            else if (tokens[closeIdx].type === "p" && tokens[closeIdx].value === ")") {
+              pDepth--;
+              if (pDepth === 0) break;
+            }
+          }
+          if (
+            tokens[closeIdx + 1]?.type === "p" &&
+            tokens[closeIdx + 1].value === "." &&
+            tokens[closeIdx + 2]?.type === "id" &&
+            DUAL_SPEC_EXPORTS.has(tokens[closeIdx + 2].value)
+          ) {
+            dualSpec = true;
+          } else if (
+            tokens[closeIdx + 1]?.type === "p" &&
+            tokens[closeIdx + 1].value === "[" &&
+            tokens[closeIdx + 2]?.type === "str" &&
+            DUAL_SPEC_EXPORTS.has(tokens[closeIdx + 2].value) &&
+            tokens[closeIdx + 3]?.type === "p" &&
+            tokens[closeIdx + 3].value === "]"
+          ) {
+            dualSpec = true;
+          }
         }
         continue;
       }
@@ -1137,10 +1213,10 @@ export function measure(repos, { ref, suffix }) {
   }
   const listFileCount = Object.values(listFiles).reduce((n, f) => n + f.length, 0);
 
-  const kitImportFlags = (repo, subpath) => {
+  const kitImportFlags = (repo, subpath, pathSpecs = JS_TS_SOURCE) => {
     let imported = false;
     let dualSpec = false;
-    for (const filePath of grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE)) {
+    for (const filePath of grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, pathSpecs)) {
       const res = scanKitSubpathImports(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
         jsx: /\.[jt]sx$/i.test(filePath),
       });
@@ -1153,15 +1229,10 @@ export function measure(repos, { ref, suffix }) {
     (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
   );
   const appUi = apps.filter((a) => kitImportFlags(a, "app").imported);
-  const workerPkg = [];
-  const workerDualSpecSet = new Set();
-  for (const e of engines) {
-    const flags = kitImportFlags(e, "worker");
-    if (flags.imported) {
-      workerPkg.push(e);
-      if (flags.dualSpec) workerDualSpecSet.add(e.name);
-    }
-  }
+  const workerPkg = engines.filter((e) => kitImportFlags(e, "worker").imported);
+  const workerDualSpecSet = new Set(
+    engines.filter((e) => kitImportFlags(e, "worker", VERSION_JS_TS_SOURCE).dualSpec).map((e) => e.name),
+  );
   const packPkg = engines.filter((e) => kitImportFlags(e, "pack").imported);
 
   const versionRe = MCP_VERSIONS.join("|");
