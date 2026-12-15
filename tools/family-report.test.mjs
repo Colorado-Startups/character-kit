@@ -303,15 +303,23 @@ test("the report counts a seeded family", () => {
         "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
       });
       makeRepo(adoptRoot, "Beta", "https://github.com/example/beta.git", {
-        "worker/src/mcp.ts": 'import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";\nvoid createMcpWorkerHandler;\n',
+        "worker/src/mcp.ts": 'import { createMcpWorkerHandler } from "@colorado-startups/character-kit/worker";\n// DUAL_SPEC_PROTOCOL_VERSIONS in a comment must not widen the fallback\nvoid createMcpWorkerHandler;\n',
+      });
+      makeRepo(adoptRoot, "Gamma App", "https://github.com/example/gamma-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "app/src/main.ts": 'import { createCharacterKitIpc } from "@colorado-startups/character-kit/app";\nvoid createCharacterKitIpc;\n',
+      });
+      makeRepo(adoptRoot, "Gamma", "https://github.com/example/gamma.git", {
+        "worker/src/mcp.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS } from "@colorado-startups/character-kit/worker";\nvoid DUAL_SPEC_PROTOCOL_VERSIONS;\n',
       });
       const adoptReport = measure(discover(adoptRoot, "origin/main"), { ref: "origin/main", suffix: "-pro" });
       const adoptToday = Object.fromEntries(adoptReport.rows.map((r) => [r.id, r.today]));
-      assert.equal(adoptToday.app_ui, "2 of 2");
-      assert.equal(adoptToday.worker_pkg, "2 of 2");
-      assert.equal(adoptToday.pack_pkg, "0 of 2");
+      assert.equal(adoptToday.app_ui, "3 of 3");
+      assert.equal(adoptToday.worker_pkg, "3 of 3");
+      assert.equal(adoptToday.pack_pkg, "0 of 3");
       assert.deepEqual(adoptReport.detail.version_sets.alpha, ["2026-07-28"]);
-      assert.deepEqual(adoptReport.detail.version_sets.beta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
+      assert.deepEqual(adoptReport.detail.version_sets.beta, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
+      assert.deepEqual(adoptReport.detail.version_sets.gamma, ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]);
     } finally {
       rmSync(adoptRoot, { recursive: true, force: true });
     }

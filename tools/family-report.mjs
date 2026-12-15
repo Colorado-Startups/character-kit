@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { DUAL_SPEC_PROTOCOL_VERSIONS, SUPPORTED_PROTOCOL_VERSIONS } from "../packages/worker/mcp.mjs";
 
 /** AI clients a list would name. Each value is a case-insensitive extended regex. */
 export const CLIENTS = {
@@ -39,6 +40,9 @@ export const CLIENTS = {
 export const CLIENT_LIST_THRESHOLD = 8;
 /** MCP protocol revisions an engine can name. */
 export const MCP_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+const KIT_SUPPORTED_VERSIONS = [...SUPPORTED_PROTOCOL_VERSIONS].sort();
+const KIT_DUAL_SPEC_VERSIONS = [...DUAL_SPEC_PROTOCOL_VERSIONS].sort();
+const DUAL_SPEC_EXPORTS = new Set(["DUAL_SPEC_PROTOCOL_VERSIONS", "LATEST_PROTOCOL_VERSION"]);
 
 const NATIVE = [":(glob)app/src-tauri/src/**/*.rs"];
 const SOURCE = [
@@ -818,12 +822,15 @@ function tokenizeJs(source, { jsx = false } = {}) {
   return tokens;
 }
 
-/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments, regexes, JSX text, and string literals. */
-export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
+function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
   const fullSpec = `@colorado-startups/character-kit/${subpath}`;
   const tokens = tokenizeJs(source, { jsx });
   let braceDepth = 0;
   let parenDepth = 0;
+  let imported = false;
+  let dualSpec = false;
+  const namespaces = new Set();
+
   for (let k = 0; k < tokens.length; k++) {
     const tok = tokens[k];
     if (tok.type === "p") {
@@ -835,6 +842,9 @@ export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
     }
     if (tok.type !== "id") continue;
     const prevDot = k > 0 && tokens[k - 1].type === "p" && tokens[k - 1].value === ".";
+    if (prevDot && DUAL_SPEC_EXPORTS.has(tok.value) && namespaces.has(tokens[k - 2]?.value ?? "")) {
+      dualSpec = true;
+    }
     const isBareModuleRequire =
       tok.value === "require" &&
       prevDot &&
@@ -847,7 +857,7 @@ export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
         const arg = tokens[k + 2];
         const next = tokens[k + 3];
         if (arg?.type === "str" && arg.value === fullSpec && next?.type === "p" && (next.value === ")" || next.value === ",")) {
-          return true;
+          imported = true;
         }
         continue;
       }
@@ -858,7 +868,7 @@ export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
     if (braceDepth !== 0 || parenDepth !== 0) continue;
 
     if (tok.value === "import" && tokens[k + 1]?.type === "str" && tokens[k + 1].value === fullSpec) {
-      return true;
+      imported = true;
     }
 
     if (tok.value === "import" || tok.value === "export") {
@@ -877,14 +887,41 @@ export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
           if (cur.type === "p" && (cur.value === ";" || cur.value === "(" || cur.value === "=")) break;
           if (cur.type === "id" && (cur.value === "import" || cur.value === "export")) break;
           if (cur.type === "id" && cur.value === "from" && tokens[m + 1]?.type === "str") {
-            if (tokens[m + 1].value === fullSpec) return true;
+            if (tokens[m + 1].value === fullSpec) {
+              imported = true;
+              for (let c = k + 1; c < m; c++) {
+                const clauseTok = tokens[c];
+                if (clauseTok.type === "id" && DUAL_SPEC_EXPORTS.has(clauseTok.value)) {
+                  dualSpec = true;
+                } else if (
+                  clauseTok.type === "p" &&
+                  clauseTok.value === "*" &&
+                  tokens[c + 1]?.type === "id" &&
+                  tokens[c + 1].value === "as" &&
+                  tokens[c + 2]?.type === "id"
+                ) {
+                  namespaces.add(tokens[c + 2].value);
+                }
+              }
+            }
             break;
           }
         }
       }
     }
   }
-  return false;
+  return { imported, dualSpec };
+}
+
+/** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments, regexes, JSX text, and string literals. */
+export function importsKitSubpath(source, subpath, { jsx = false } = {}) {
+  return scanKitSubpathImports(source, subpath, { jsx }).imported;
+}
+
+/** Returns `true` when `source` imports dual-spec constants (`DUAL_SPEC_PROTOCOL_VERSIONS` or `LATEST_PROTOCOL_VERSION`) from `@colorado-startups/character-kit/worker`. */
+export function importsDualSpecWorker(source, { jsx = false } = {}) {
+  const res = scanKitSubpathImports(source, "worker", { jsx });
+  return res.imported && res.dualSpec;
 }
 
 function skipRustNonCode(source, i) {
@@ -1100,25 +1137,45 @@ export function measure(repos, { ref, suffix }) {
   }
   const listFileCount = Object.values(listFiles).reduce((n, f) => n + f.length, 0);
 
-  const hasKitImport = (repo, subpath) =>
-    grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE).some((filePath) =>
-      importsKitSubpath(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
+  const kitImportFlags = (repo, subpath) => {
+    let imported = false;
+    let dualSpec = false;
+    for (const filePath of grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, JS_TS_SOURCE)) {
+      const res = scanKitSubpathImports(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
         jsx: /\.[jt]sx$/i.test(filePath),
-      }),
-    );
+      });
+      if (res.imported) imported = true;
+      if (subpath === "worker" && res.imported && res.dualSpec) dualSpec = true;
+    }
+    return { imported, dualSpec };
+  };
   const onKit = products.filter(
     (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
   );
-  const appUi = apps.filter((a) => hasKitImport(a, "app"));
-  const workerPkg = engines.filter((e) => hasKitImport(e, "worker"));
-  const packPkg = engines.filter((e) => hasKitImport(e, "pack"));
+  const appUi = apps.filter((a) => kitImportFlags(a, "app").imported);
+  const workerPkg = [];
+  const workerDualSpecSet = new Set();
+  for (const e of engines) {
+    const flags = kitImportFlags(e, "worker");
+    if (flags.imported) {
+      workerPkg.push(e);
+      if (flags.dualSpec) workerDualSpecSet.add(e.name);
+    }
+  }
+  const packPkg = engines.filter((e) => kitImportFlags(e, "pack").imported);
 
   const versionRe = MCP_VERSIONS.join("|");
   const workerPkgSet = new Set(workerPkg.map((e) => e.name));
   const versions = {};
   for (const e of engines) {
     const found = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
-    versions[e.name] = found.length === 0 && workerPkgSet.has(e.name) ? [...MCP_VERSIONS] : found;
+    if (found.length > 0) {
+      versions[e.name] = found;
+    } else if (workerPkgSet.has(e.name)) {
+      versions[e.name] = workerDualSpecSet.has(e.name) ? [...KIT_DUAL_SPEC_VERSIONS] : [...KIT_SUPPORTED_VERSIONS];
+    } else {
+      versions[e.name] = [];
+    }
   }
 
   const bareMetadata = engines.filter(
