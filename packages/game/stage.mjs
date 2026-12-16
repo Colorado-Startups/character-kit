@@ -8,7 +8,7 @@ export const DEFAULT_GLB_LIMITS = Object.freeze({
 });
 
 export const DEFAULT_STAGE_CSP = Object.freeze(
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 );
 
 const GLTF_MAGIC = 0x46546c67; // 'glTF'
@@ -137,6 +137,18 @@ export function validateGlbBuffer(input, customLimits = {}) {
   }
 
   const buffers = Array.isArray(doc.buffers) ? doc.buffers : [];
+  if (doc.buffers !== undefined && !Array.isArray(doc.buffers)) {
+    errors.push('buffers must be an array');
+  }
+  if (buffers.length > 1) {
+    errors.push(`GLB must contain at most 1 buffer, found ${buffers.length}`);
+  }
+  for (let i = 0; i < buffers.length; i += 1) {
+    const buf = buffers[i];
+    if (buf && typeof buf === 'object' && !Array.isArray(buf) && buf.uri !== undefined) {
+      errors.push(`buffer ${i} must not specify a uri in GLB`);
+    }
+  }
   const declaredBuf0Len = (() => {
     const b0 = buffers[0];
     if (!b0 || typeof b0 !== 'object' || Array.isArray(b0) || !Number.isInteger(b0.byteLength) || b0.byteLength < 0) {
@@ -170,6 +182,37 @@ export function validateGlbBuffer(input, customLimits = {}) {
       || bvOffset + bvLen > declaredBuf0Len
     ) {
       errors.push(`bufferView ${i} lies outside declared buffer 0`);
+    }
+  }
+
+  if (doc.images !== undefined) {
+    if (!Array.isArray(doc.images)) {
+      errors.push('images must be an array');
+    } else {
+      for (let i = 0; i < doc.images.length; i += 1) {
+        const img = doc.images[i];
+        if (!img || typeof img !== 'object' || Array.isArray(img)) {
+          errors.push(`image ${i} must be an object`);
+          continue;
+        }
+        if (img.uri !== undefined) {
+          errors.push(`image ${i} must not specify a uri in GLB`);
+        }
+        if (img.bufferView === undefined) {
+          if (img.uri === undefined) {
+            errors.push(`image ${i} must specify a valid bufferView`);
+          }
+        } else if (
+          !Number.isInteger(img.bufferView)
+          || img.bufferView < 0
+          || img.bufferView >= bufferViews.length
+          || !bufferViews[img.bufferView]
+          || typeof bufferViews[img.bufferView] !== 'object'
+          || Array.isArray(bufferViews[img.bufferView])
+        ) {
+          errors.push(`image ${i} references out-of-bounds bufferView ${String(img.bufferView)}`);
+        }
+      }
     }
   }
 
@@ -382,8 +425,228 @@ export function buildMinimalGlb(options = {}) {
   return out;
 }
 
+const URI_ATTRS = new Set([
+  'href',
+  'xlink:href',
+  'src',
+  'action',
+  'formaction',
+  'data',
+  'poster',
+  'cite',
+  'background',
+  'longdesc',
+  'codebase',
+  'usemap',
+  'profile',
+]);
+
+const UNSAFE_SCRIPT_SRC_RE = /^(?:[/\\]{2}|[/\\]\\|https?:|data:|blob:|filesystem:|javascript:|vbscript:)/;
+const UNSAFE_URI_RE = /^(?:javascript|vbscript):/;
+const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'desc', 'title']);
+const HTML_VOID_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+const SVG_BREAKOUT_TAGS = new Set([
+  'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt',
+  'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img',
+  'li', 'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby', 's', 'small',
+  'span', 'strong', 'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var',
+]);
+
+function isSvgBreakoutTag(tagName, attrs) {
+  if (SVG_BREAKOUT_TAGS.has(tagName)) return true;
+  if (tagName === 'font') {
+    return attrs.some((a) => a.name === 'color' || a.name === 'face' || a.name === 'size');
+  }
+  return false;
+}
+
+function asciiLower(str) {
+  return str.replace(/[A-Z]/g, (char) => char.toLowerCase());
+}
+
+function decodeHtmlEntities(value) {
+  return value.replace(/&(?:#x([0-9a-f]+);?|#([0-9]+);?|(colon|tab|newline|amp|quot|apos|lt|gt);)/gi, (match, hex, dec, named) => {
+    if (hex) {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
+    }
+    if (dec) {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD';
+    }
+    switch (named.toLowerCase()) {
+      case 'colon': return ':';
+      case 'tab': return '\t';
+      case 'newline': return '\n';
+      case 'amp': return '&';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      case 'lt': return '<';
+      case 'gt': return '>';
+      default: return match;
+    }
+  });
+}
+
+function normalizeUriForSchemeCheck(raw) {
+  const decoded = decodeHtmlEntities(raw);
+  return asciiLower(
+    decoded
+      .replace(/[\u0009\u000a\u000d]/g, '')
+      .replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, ''),
+  );
+}
+
+function parseStartTag(html, startAfterName) {
+  const len = html.length;
+  const attrs = [];
+  let i = startAfterName;
+  let selfClosing = false;
+
+  while (i < len) {
+    while (i < len && /[\s/]/.test(html[i])) {
+      selfClosing = html[i] === '/';
+      i += 1;
+    }
+    if (i >= len) return null;
+    if (html[i] === '>') {
+      return { end: i, selfClosing, attrs };
+    }
+
+    selfClosing = false;
+    const nameStart = i;
+    if (i < len && html[i] === '=') {
+      i += 1;
+    }
+    while (i < len && !/[\s=/>]/.test(html[i])) {
+      i += 1;
+    }
+    const name = asciiLower(html.slice(nameStart, i));
+
+    let j = i;
+    while (j < len && /\s/.test(html[j])) {
+      j += 1;
+    }
+
+    let hasValue = false;
+    let value = '';
+    if (j < len && html[j] === '=') {
+      hasValue = true;
+      i = j + 1;
+      while (i < len && /\s/.test(html[i])) {
+        i += 1;
+      }
+      if (i >= len) return null;
+      const q = html[i];
+      if (q === '"' || q === "'") {
+        i += 1;
+        const valStart = i;
+        while (i < len && html[i] !== q) {
+          i += 1;
+        }
+        if (i >= len) return null;
+        value = html.slice(valStart, i);
+        i += 1;
+      } else {
+        const valStart = i;
+        while (i < len && !/[\s>]/.test(html[i])) {
+          i += 1;
+        }
+        if (i >= len) return null;
+        value = html.slice(valStart, i);
+      }
+    }
+
+    if (name) {
+      attrs.push({ name, value, hasValue });
+    }
+  }
+  return null;
+}
+
+function findClosingTag(lower, html, tagName, fromIndex) {
+  const prefix = `</${tagName}`;
+  let searchFrom = fromIndex;
+  while (searchFrom < lower.length) {
+    const idx = lower.indexOf(prefix, searchFrom);
+    if (idx === -1) return null;
+    const boundary = lower[idx + prefix.length];
+    if (boundary === undefined) {
+      return { start: idx, end: -1, malformed: true };
+    }
+    if (boundary === '>' || boundary === '/' || /\s/.test(boundary)) {
+      const closeTag = parseStartTag(html, idx + prefix.length);
+      if (!closeTag) {
+        return { start: idx, end: -1, malformed: true };
+      }
+      return { start: idx, end: closeTag.end, malformed: false };
+    }
+    searchFrom = idx + prefix.length;
+  }
+  return null;
+}
+
+function checkTagAttributes(tagName, attrs, inSvg, errors) {
+  let httpEquiv = '';
+  let metaContent = '';
+
+  for (const attr of attrs) {
+    if (attr.hasValue && /^on[a-z]+$/.test(attr.name)) {
+      errors.push('Inline on* event handler attributes are forbidden under strict CSP');
+    }
+
+    if (tagName === 'script' && attr.hasValue && (attr.name === 'src' || (inSvg && (attr.name === 'href' || attr.name === 'xlink:href')))) {
+      if (UNSAFE_SCRIPT_SRC_RE.test(normalizeUriForSchemeCheck(attr.value))) {
+        errors.push('External or unsafe <script> source URI is forbidden under strict CSP');
+      }
+      continue;
+    }
+
+    if (attr.hasValue && URI_ATTRS.has(attr.name)) {
+      if (UNSAFE_URI_RE.test(normalizeUriForSchemeCheck(attr.value))) {
+        errors.push('javascript: and vbscript: URIs are forbidden under strict CSP');
+      }
+    } else if (attr.hasValue && attr.name === 'ping') {
+      for (const token of attr.value.trim().split(/\s+/)) {
+        if (token && UNSAFE_URI_RE.test(normalizeUriForSchemeCheck(token))) {
+          errors.push('javascript: and vbscript: URIs are forbidden under strict CSP');
+          break;
+        }
+      }
+    } else if (attr.hasValue && attr.name === 'srcset') {
+      for (const candidate of attr.value.split(',')) {
+        const urlToken = candidate.trim().split(/\s+/, 1)[0];
+        if (urlToken && UNSAFE_URI_RE.test(normalizeUriForSchemeCheck(urlToken))) {
+          errors.push('javascript: and vbscript: URIs are forbidden under strict CSP');
+          break;
+        }
+      }
+    }
+
+    if (tagName === 'meta' && attr.hasValue) {
+      if (attr.name === 'http-equiv') httpEquiv = asciiLower(attr.value.trim());
+      if (attr.name === 'content') metaContent = attr.value;
+    }
+  }
+
+  if (tagName === 'meta' && httpEquiv === 'refresh' && metaContent) {
+    const match = metaContent.match(/[;,]\s*url\s*=\s*(.+)$/i);
+    if (match) {
+      let target = match[1].trim();
+      if ((target.startsWith('"') && target.endsWith('"')) || (target.startsWith("'") && target.endsWith("'"))) {
+        target = target.slice(1, -1);
+      }
+      if (UNSAFE_URI_RE.test(normalizeUriForSchemeCheck(target))) {
+        errors.push('javascript: and vbscript: URIs are forbidden under strict CSP');
+      }
+    }
+  }
+}
+
 /**
- * Checks an HTML document for inline <script> blocks, unclosed <script> tags, or inline event handlers.
+ * Checks an HTML document for inline <script> blocks, unclosed <script> tags, unsafe URIs, or inline event handlers.
  */
 export function assertStrictCspHtml(html) {
   if (typeof html !== 'string') {
@@ -391,83 +654,188 @@ export function assertStrictCspHtml(html) {
   }
   const errors = [];
   // ASCII-only lowercase fold keeps UTF-16 indices identical to `html` (avoids Turkish dotted I offset drift).
-  const lower = html.replace(/[A-Z]/g, (char) => char.toLowerCase());
+  const lower = asciiLower(html);
   let pos = 0;
-  let svgDepth = 0;
+  const contextStack = [];
+  const topContext = () => (contextStack.length > 0 ? contextStack[contextStack.length - 1] : null);
+  const isSvgContext = () => topContext()?.kind === 'svg';
+  const allowsCdata = () => {
+    const top = topContext();
+    return top !== null && (top.kind === 'svg' || top.kind === 'integration');
+  };
+  const findLastIndex = (predicate) => {
+    for (let idx = contextStack.length - 1; idx >= 0; idx -= 1) {
+      if (predicate(contextStack[idx])) return idx;
+    }
+    return -1;
+  };
 
   while (pos < lower.length) {
     const lt = lower.indexOf('<', pos);
     if (lt === -1) break;
 
-    if (lower.startsWith('<script', lt)) {
-      const boundary = lower[lt + 7];
-      if (boundary === undefined || boundary === '>' || boundary === '/' || /\s/.test(boundary)) {
-        const openEnd = lower.indexOf('>', lt + 7);
-        if (openEnd === -1) {
-          errors.push('Unclosed <script tag is forbidden under strict CSP');
-          break;
-        }
-        const attrs = html.slice(lt + 7, openEnd);
-        const hasSrc = /(?:^|[\s/])src\s*=/i.test(attrs);
-        const closeStart = lower.indexOf('</script', openEnd + 1);
-        if (closeStart === -1) {
-          errors.push('Unclosed <script> element is forbidden under strict CSP');
-          break;
-        }
-        const closeBoundary = lower[closeStart + 8];
-        const closeEnd = lower.indexOf('>', closeStart + 8);
-        if (
-          closeEnd === -1
-          || (closeBoundary !== '>' && !/\s/.test(closeBoundary || ''))
-        ) {
-          errors.push('Malformed </script> closing tag is forbidden under strict CSP');
-          break;
-        }
-        const body = html.slice(openEnd + 1, closeStart).trim();
-        if (!hasSrc || body.length > 0) {
-          errors.push('Inline <script> code is forbidden under script-src self CSP');
-        }
-        if (/(?:^|[\s/])on[a-z]+\s*=/i.test(attrs)) {
-          errors.push('Inline on* event handler attributes are forbidden under strict CSP');
-        }
-        pos = closeEnd + 1;
+    if (allowsCdata() && html.startsWith('<![CDATA[', lt)) {
+      const cdataEnd = html.indexOf(']]>', lt + 9);
+      if (cdataEnd === -1) break;
+      pos = cdataEnd + 3;
+      continue;
+    }
+
+    if (html.startsWith('<!--', lt)) {
+      if (html.startsWith('<!-->', lt)) {
+        pos = lt + 5;
         continue;
       }
-    }
-
-    const gt = lower.indexOf('>', lt + 1);
-    if (gt === -1) break;
-    const tagContent = html.slice(lt + 1, gt);
-    if (/(?:^|[\s/])on[a-z]+\s*=/i.test(tagContent)) {
-      errors.push('Inline on* event handler attributes are forbidden under strict CSP');
-    }
-    const lowerTag = lower.slice(lt + 1, gt).trimStart();
-    const isClosing = lowerTag.startsWith('/');
-    const isSelfClosing = tagContent.trimEnd().endsWith('/');
-    const tagName = (isClosing ? lowerTag.slice(1).trimStart() : lowerTag).split(/[\s/>]/, 1)[0];
-
-    if (tagName === 'svg') {
-      if (isClosing) {
-        svgDepth = Math.max(0, svgDepth - 1);
-      } else if (!isSelfClosing) {
-        svgDepth += 1;
+      if (html.startsWith('<!--->', lt)) {
+        pos = lt + 6;
+        continue;
       }
+      const endA = html.indexOf('-->', lt + 4);
+      const endB = html.indexOf('--!>', lt + 4);
+      if (endA === -1 && endB === -1) break;
+      if (endA !== -1 && (endB === -1 || endA < endB)) {
+        pos = endA + 3;
+      } else {
+        pos = endB + 4;
+      }
+      continue;
+    }
+
+    const nextCh = html[lt + 1];
+    if (nextCh === '!' || nextCh === '?') {
+      const gt = html.indexOf('>', lt + 2);
+      if (gt === -1) break;
       pos = gt + 1;
       continue;
     }
 
-    if (!isClosing && !isSelfClosing && svgDepth === 0 && (tagName === 'textarea' || tagName === 'title' || tagName === 'style')) {
-      const closeTag = `</${tagName}`;
-      const rawCloseStart = lower.indexOf(closeTag, gt + 1);
-      if (rawCloseStart === -1) {
+    if (nextCh === '/') {
+      const afterSlash = html[lt + 2];
+      if (!afterSlash || !/[a-z]/i.test(afterSlash)) {
+        const gt = html.indexOf('>', lt + 2);
+        if (gt === -1) break;
         pos = gt + 1;
+        continue;
+      }
+      let cursor = lt + 2;
+      while (cursor < lower.length && !/[\s/>]/.test(lower[cursor])) {
+        cursor += 1;
+      }
+      const tagName = lower.slice(lt + 2, cursor);
+      const tag = parseStartTag(html, cursor);
+      if (!tag) break;
+      if (tagName === 'svg') {
+        const idx = findLastIndex((entry) => entry.kind === 'svg');
+        if (idx !== -1) contextStack.length = idx;
+      } else if (SVG_HTML_INTEGRATION_POINTS.has(tagName)) {
+        const lastSvg = findLastIndex((entry) => entry.kind === 'svg');
+        const idx = findLastIndex((entry) => entry.kind === 'integration' && entry.tagName === tagName);
+        if (idx > lastSvg) contextStack.length = idx;
+      } else if (contextStack.length > 0 && !isSvgContext()) {
+        const lastIntegration = findLastIndex((entry) => entry.kind === 'integration');
+        for (let idx = contextStack.length - 1; idx > lastIntegration; idx -= 1) {
+          if (contextStack[idx].kind === 'html' && contextStack[idx].tagName === tagName) {
+            contextStack.length = idx;
+            break;
+          }
+        }
+      }
+      pos = tag.end + 1;
+      continue;
+    }
+
+    if (!nextCh || !/[a-z]/i.test(nextCh)) {
+      pos = lt + 1;
+      continue;
+    }
+
+    let cursor = lt + 1;
+    while (cursor < lower.length && !/[\s/>]/.test(lower[cursor])) {
+      cursor += 1;
+    }
+    const tagName = lower.slice(lt + 1, cursor);
+    const tag = parseStartTag(html, cursor);
+    if (!tag) {
+      if (tagName === 'script') {
+        errors.push('Unclosed <script tag is forbidden under strict CSP');
+      }
+      break;
+    }
+
+    const inSvg = isSvgContext();
+    checkTagAttributes(tagName, tag.attrs, inSvg, errors);
+
+    if (tagName === 'script') {
+      const hasSrc = tag.attrs.some((a) => (
+        (a.name === 'src' || (inSvg && (a.name === 'href' || a.name === 'xlink:href')))
+        && a.hasValue
+        && a.value.trim().length > 0
+      ));
+      if (inSvg && tag.selfClosing) {
+        if (!hasSrc) {
+          errors.push('Inline <script> code is forbidden under script-src self CSP');
+        }
+        pos = tag.end + 1;
+        continue;
+      }
+      const close = findClosingTag(lower, html, 'script', tag.end + 1);
+      if (!close) {
+        errors.push('Unclosed <script> element is forbidden under strict CSP');
+        break;
+      }
+      if (close.malformed) {
+        errors.push('Malformed </script> closing tag is forbidden under strict CSP');
+        break;
+      }
+      const body = html.slice(tag.end + 1, close.start).trim();
+      if (!hasSrc || body.length > 0) {
+        errors.push('Inline <script> code is forbidden under script-src self CSP');
+      }
+      pos = close.end + 1;
+      continue;
+    }
+
+    if (tagName === 'svg') {
+      if (!tag.selfClosing) {
+        contextStack.push({ kind: 'svg', tagName: 'svg' });
+      }
+      pos = tag.end + 1;
+      continue;
+    }
+
+    if (inSvg && SVG_HTML_INTEGRATION_POINTS.has(tagName)) {
+      if (!tag.selfClosing) {
+        contextStack.push({ kind: 'integration', tagName });
+      }
+      pos = tag.end + 1;
+      continue;
+    }
+
+    if (!inSvg && (tagName === 'textarea' || tagName === 'title' || tagName === 'style')) {
+      const close = findClosingTag(lower, html, tagName, tag.end + 1);
+      if (!close || close.malformed) {
+        pos = tag.end + 1;
       } else {
-        const rawCloseEnd = lower.indexOf('>', rawCloseStart + closeTag.length);
-        pos = rawCloseEnd === -1 ? lower.length : rawCloseEnd + 1;
+        pos = close.end + 1;
       }
       continue;
     }
-    pos = gt + 1;
+
+    if (inSvg && isSvgBreakoutTag(tagName, tag.attrs)) {
+      const lastIntegration = findLastIndex((entry) => entry.kind === 'integration');
+      contextStack.length = lastIntegration === -1 ? 0 : lastIntegration + 1;
+      if (contextStack.length > 0 && !HTML_VOID_ELEMENTS.has(tagName)) {
+        contextStack.push({ kind: 'html', tagName });
+      }
+      pos = tag.end + 1;
+      continue;
+    }
+
+    if (!inSvg && contextStack.length > 0 && !HTML_VOID_ELEMENTS.has(tagName)) {
+      contextStack.push({ kind: 'html', tagName });
+    }
+
+    pos = tag.end + 1;
   }
 
   return { ok: errors.length === 0, errors };
