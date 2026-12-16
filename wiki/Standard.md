@@ -94,7 +94,7 @@ Every game app shares `packages/game/`, `registry/oss-stack.json`, and `conforma
 |---|---|---|
 | Daily free quota | `10,000` free Neurons/day (`00:00` UTC reset), cardless `$0` Workers AI `env.AI` | `registry/workers-ai.json` |
 | Zero-retry client | `createWorkersAiClient` enforces allowlist, bounds, and `0` retries on HTTP `429` quota exhaustion | `packages/worker/ai.mjs` |
-| Opt-in Worker scaffold | `workersAi.enabled` emits auth-gated `/ai` + `ai_assist` routes and strict comment-free JSON `wrangler.jsonc` | `packages/scaffold/` (`PR #83`) |
+| Opt-in Worker scaffold | `workersAi.enabled` emits auth-gated `POST /api/ai` route + `ai_assist` MCP tool and strict comment-free JSON `wrangler.jsonc` | `packages/scaffold/` (`PR #83`) |
 | Native binding digest | `cf_deploy` validates `env.AI` binding names and surfaces billing warning in the SHA-256 approval payload | `bundle.rs`, `commands.rs` (`PR #79`) |
 | PRC API/cloud block | `23` PRC API/cloud domains permanently blocked (`PRC_BLOCKED_DOMAINS`, zero data egress) | `registry/index.mjs`, Rust `registry` |
 | PRC open-weight policy | PRC open-weight models (`@cf/qwen/`, `@cf/deepseek-ai/`, `@cf/baai/`, `excludedModelTokens`) held off and deferred by owner policy | `registry/workers-ai.json`, `registry/oss-stack.json` |

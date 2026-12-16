@@ -68,6 +68,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     archetype: 'workflow',
   });
   assert.equal(good.ok, true, good.errors.join('; '));
+  assert.equal(good.blueprint.kitVersion, '1.4.0');
   assert.equal(good.blueprint.kitCommitSha, null);
   assert.equal(good.blueprint.assetPipelines.ossFirst, true);
   assert.deepEqual([...good.blueprint.assetPipelines.models], [...DEFAULT_OSS_MODEL_IDS]);
