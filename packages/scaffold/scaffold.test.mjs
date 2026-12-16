@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { validateProductLock } from '../../pin/index.mjs';
+import { assertStrictCspHtml } from '../game/stage.mjs';
+import {
+  scaffoldCharacterApp,
+  STARTER_ARCHETYPES,
+  validateBlueprint,
+} from './index.mjs';
+
+test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OSS defaults', () => {
+  const bad = validateBlueprint({
+    id: 'deepseek-app',
+    name: 'Bad \u2014 App',
+    tagline: 'Broken',
+    disclosure: 'No mention here',
+    distribution: { linuxFree: false },
+  });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some((e) => e.includes('excluded PRC')));
+  assert.ok(bad.errors.some((e) => e.includes('em dashes')));
+  assert.ok(bad.errors.some((e) => e.includes('AI agent')));
+  assert.ok(bad.errors.some((e) => e.includes('linuxFree')));
+
+  const badTools = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    domainTools: ['game_state', 'bad-tool-name'],
+  });
+  assert.equal(badTools.ok, false);
+  assert.ok(badTools.errors.some((e) => e.includes('collides')));
+  assert.ok(badTools.errors.some((e) => e.includes('domainTool')));
+
+  const good = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    pronunciation: 'FORJ-mint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper. Verify outputs before shipping.',
+    archetype: 'workflow',
+  });
+  assert.equal(good.ok, true, good.errors.join('; '));
+  assert.equal(good.blueprint.assetPipelines.ossFirst, true);
+  assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.meshy3d, false);
+  assert.equal(good.blueprint.distribution.storePriceUsd, 99);
+});
+
+test('scaffoldCharacterApp emits deterministic files across all 5 starter archetypes', () => {
+  for (const archetype of Object.keys(STARTER_ARCHETYPES)) {
+    const res = scaffoldCharacterApp({
+      id: `sample-${archetype}`,
+      name: `Sample ${archetype}`,
+      tagline: `Sample ${archetype} character app.`,
+      disclosure: `Sample ${archetype} is an open-source AI agent app.`,
+      archetype,
+    });
+    assert.equal(res.ok, true);
+    assert.ok(res.engineFiles['package.json']);
+    assert.ok(res.engineFiles[`blueprints/sample-${archetype}.yaml`]);
+    assert.ok(res.engineFiles['worker/src/index.mjs']);
+    assert.ok(res.engineFiles['game/public/index.html']);
+    assert.ok(res.engineFiles['desktop-linux/src-tauri/Cargo.toml']);
+    assert.ok(res.storeProFiles['product.lock']);
+    assert.ok(res.storeProFiles['app/src-tauri/tauri.conf.json']);
+
+    // Generated HTML passes strict CSP (zero inline scripts or handlers)
+    const csp = assertStrictCspHtml(res.engineFiles['game/public/index.html']);
+    assert.equal(csp.ok, true, csp.errors.join('; '));
+
+    // Generated product.lock passes pin validator
+    const parsedLock = JSON.parse(res.storeProFiles['product.lock']);
+    const lockCheck = validateProductLock(parsedLock, { expectedRepo: `example-org/sample-${archetype}` });
+    assert.equal(lockCheck.ok, true, lockCheck.errors.join('; '));
+
+    // Zero em dashes anywhere in generated files
+    for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeProFiles })) {
+      assert.equal(content.includes('\u2014'), false, `${path} contains forbidden em dash`);
+    }
+  }
+});

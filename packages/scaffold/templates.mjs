@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pure deterministic template emitters for character-kit OSS engines and optional Store companions.
+
+import { formatProductLock } from '../../pin/index.mjs';
+import { escapeHtml } from '../worker/headers.mjs';
+
+function yamlQuote(value) {
+  return JSON.stringify(String(value));
+}
+
+function toSnake(slug) {
+  return slug.replace(/-/g, '_');
+}
+
+/**
+ * Generates a declarative `blueprints/<id>.yaml` configuration file.
+ */
+export function generateBlueprintYaml(bp) {
+  const lines = [
+    `# ${bp.name} (${bp.pronunciation}) Character App Blueprint`,
+    `id: ${yamlQuote(bp.id)}`,
+    `name: ${yamlQuote(bp.name)}`,
+    `pronunciation: ${yamlQuote(bp.pronunciation)}`,
+    `tagline: ${yamlQuote(bp.tagline)}`,
+    `archetype: ${yamlQuote(bp.archetype)}`,
+    `repo_owner: ${yamlQuote(bp.repoOwner)}`,
+    `kit_version: ${yamlQuote(bp.kitVersion)}`,
+    `disclosure: ${yamlQuote(bp.disclosure)}`,
+    'distribution:',
+    `  linux_free: ${bp.distribution.linuxFree}`,
+    `  store_pro: ${bp.distribution.storePro}`,
+    `  store_price_usd: ${bp.distribution.storePriceUsd}`,
+    'asset_pipelines:',
+    `  oss_first: ${bp.assetPipelines.ossFirst}`,
+    '  models:',
+    ...bp.assetPipelines.models.map((m) => `    - ${yamlQuote(m)}`),
+    '  optional_paid_adapters:',
+    `    meshy3d: ${bp.assetPipelines.optionalPaidAdapters.meshy3d}`,
+    `    rive_editor: ${bp.assetPipelines.optionalPaidAdapters.riveEditor}`,
+    `    elevenlabs: ${bp.assetPipelines.optionalPaidAdapters.elevenLabs}`,
+    `    suno: ${bp.assetPipelines.optionalPaidAdapters.suno}`,
+    'ai_clients:',
+    ...bp.aiClients.map((c) => `  - ${yamlQuote(c)}`),
+    'quests:',
+    ...bp.quests.map((q) => `  - { id: ${yamlQuote(q.id)}, title: ${yamlQuote(q.title)}, xp: ${q.xp} }`),
+    'boss_audits:',
+    ...bp.bossAudits.map((b) => `  - { id: ${yamlQuote(b.id)}, title: ${yamlQuote(b.title)}, shield: ${yamlQuote(b.shield)}, category: ${yamlQuote(b.category)}, xp: ${b.xp} }`),
+    'domain_tools:',
+    ...bp.domainTools.map((t) => `  - ${yamlQuote(t)}`),
+    '',
+  ];
+  return lines.join('\n');
+}
+
+function buildEnginePackageJson(bp) {
+  return JSON.stringify(
+    {
+      name: `@${bp.repoOwner.toLowerCase()}/${bp.id}`,
+      version: '0.1.0',
+      license: 'Apache-2.0',
+      type: 'module',
+      scripts: {
+        test: 'node --test "tests/*.test.mjs"',
+        pack: 'npx character-kit-pack --config pack/pack.config.json --out dist --server-json --mcpb --openai-zip',
+      },
+      dependencies: {
+        '@colorado-startups/character-kit': `^${bp.kitVersion}`,
+      },
+      engines: {
+        node: '>=24',
+      },
+    },
+    null,
+    2,
+  ) + '\n';
+}
+
+function buildEngineReadme(bp) {
+  return [
+    `# ${bp.name} (\`${bp.pronunciation}\`)`,
+    '',
+    bp.tagline,
+    '',
+    `> **Disclosure:** ${bp.disclosure}`,
+    '',
+    '```mermaid',
+    'flowchart LR',
+    '  AI["1. Connect AI Desktop"] --> GH["2. GitHub Repo"] --> CF["3. Cloudflare Free Edge"] --> MCP["4. Live /mcp"] --> PLAY["5. Play & Boss Audits"]',
+    '```',
+    '',
+    '| Surface | Details |',
+    '|---|---|',
+    `| Archetype | \`${bp.archetype}\` |`,
+    `| Kit Base | \`@colorado-startups/character-kit\` (\`${bp.kitVersion}\`) |`,
+    `| Free Linux App | Included (\`desktop-linux/\`, Apache-2.0) |`,
+    `| AI Clients | ${bp.aiClients.length} supported connectors |`,
+    `| Default Asset Stack | ${bp.assetPipelines.models.join(', ')} ($0 OSS first) |`,
+    '',
+    '## Run checks',
+    '',
+    '```bash',
+    'npm test',
+    '```',
+    '',
+  ].join('\n');
+}
+
+function buildWorkerModule(bp) {
+  const customToolBlock = bp.domainTools
+    .map((toolName) => `  {
+    name: ${JSON.stringify(toolName)},
+    description: ${JSON.stringify(`${bp.name} domain tool: ${toolName}`)},
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: {
+      title: ${JSON.stringify(`${bp.name}: ${toolName}`)},
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    handler: async () => ({
+      character: ${JSON.stringify(bp.id)},
+      archetype: ${JSON.stringify(bp.archetype)},
+      tool: ${JSON.stringify(toolName)},
+      mode: 'sample',
+    }),
+  }`)
+    .join(',\n');
+
+  return `// SPDX-License-Identifier: Apache-2.0
+import { createMcpWorkerHandler } from '@colorado-startups/character-kit/worker';
+import {
+  createBossAuditEngine,
+  createGameMcpTools,
+  createQuestEngine,
+  createStageController,
+} from '@colorado-startups/character-kit/game';
+
+export const QUEST_DEFINITIONS = ${JSON.stringify(bp.quests, null, 2)};
+export const BOSS_DEFINITIONS = ${JSON.stringify(bp.bossAudits, null, 2)};
+
+export function createAppState() {
+  const quests = createQuestEngine(QUEST_DEFINITIONS, { demoMode: true });
+  const bosses = createBossAuditEngine(BOSS_DEFINITIONS);
+  const stage = createStageController({ mode: 'sample' });
+
+  return {
+    quests,
+    bosses,
+    stage,
+    snapshot() {
+      const q = quests.snapshot();
+      const b = bosses.snapshot();
+      return {
+        mode: stage.snapshot().mode,
+        xp: q.xp + b.xp,
+        level: q.level,
+        questDefinitions: QUEST_DEFINITIONS,
+        quests: q,
+        bosses: b,
+        stage: stage.snapshot(),
+      };
+    },
+  };
+}
+
+export function createWorkerHandler() {
+  const state = createAppState();
+  const gameTools = createGameMcpTools({
+    getState: () => state.snapshot(),
+    previewAction: (args) => ({
+      ok: true,
+      dryRun: true,
+      action: args.action,
+      targetId: args.targetId ?? null,
+    }),
+    performAction: (args) => {
+      if (args.action === 'complete_quest' && args.targetId && args.evidence) {
+        return { ok: true, result: state.quests.completeQuest(String(args.targetId), String(args.evidence)) };
+      }
+      if (args.action === 'toggle_sample_mode') {
+        const nextMode = state.stage.snapshot().mode === 'sample' ? 'live' : 'sample';
+        state.stage.setMode(nextMode);
+        return { ok: true, mode: nextMode };
+      }
+      return { ok: false, error: 'unsupported action' };
+    },
+  });
+
+  const domainTools = [
+${customToolBlock}
+  ];
+
+  return createMcpWorkerHandler({
+    server: {
+      name: ${JSON.stringify(`${bp.repoOwner}/${bp.id}`)},
+      version: '0.1.0',
+      description: ${JSON.stringify(bp.tagline)},
+    },
+    tools: [...gameTools, ...domainTools],
+    auth: { mode: 'none' },
+  });
+}
+
+const defaultHandler = createWorkerHandler();
+
+export default {
+  fetch(request) {
+    return defaultHandler(request);
+  },
+};
+`;
+}
+
+function buildStageHtml(bp) {
+  const safeName = escapeHtml(bp.name);
+  const safePron = escapeHtml(bp.pronunciation);
+  const safeTagline = escapeHtml(bp.tagline);
+  const safeDisclosure = escapeHtml(bp.disclosure);
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeName} (${safePron})</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <p class="eyebrow">Colorado Startups Character App</p>
+      <h1>${safeName}</h1>
+      <p class="tagline">${safeTagline}</p>
+      <p class="disclosure">${safeDisclosure}</p>
+    </header>
+    <section class="controls">
+      <button id="sampleToggle" type="button">Sample Mode: On</button>
+      <button id="motionToggle" type="button">Pause motion</button>
+      <button id="muteToggle" type="button">Mute audio</button>
+    </section>
+    <section id="wizard" class="panel" aria-label="5-Step Setup"></section>
+    <section id="bosses" class="panel" aria-label="Boss Audits"></section>
+  </main>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
+`;
+}
+
+function buildStageCss() {
+  return `:root {
+  color-scheme: light;
+  --navy: #001970;
+  --cobalt: #005de0;
+  --gold: #d97706;
+  --paper: #f8fafc;
+  --ink: #0f172a;
+}
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+.shell {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+.hero {
+  border-bottom: 2px solid var(--navy);
+  padding-bottom: 1rem;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.panel {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+`;
+}
+
+function buildStageAppJs(bp) {
+  return `// SPDX-License-Identifier: Apache-2.0
+import { createWizardState, WIZARD_STEPS } from '@colorado-startups/character-kit/app';
+import { createBossAuditEngine, createQuestEngine, createStageController } from '@colorado-startups/character-kit/game';
+
+export function bootCharacterApp() {
+  const wizard = createWizardState();
+  const quests = createQuestEngine(${JSON.stringify(bp.quests)});
+  const bosses = createBossAuditEngine(${JSON.stringify(bp.bossAudits)});
+  const stage = createStageController({ mode: 'sample' });
+  return {
+    steps: WIZARD_STEPS,
+    wizard,
+    quests,
+    bosses,
+    stage,
+  };
+}
+`;
+}
+
+function buildEngineConformanceTest(bp) {
+  return `// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runMcpConformance, runSkeletonConformance } from '@colorado-startups/character-kit/conformance';
+import { assertStrictCspHtml, buildMinimalGlb, validateGlbBuffer } from '@colorado-startups/character-kit/game';
+import { createWorkerHandler } from '../worker/src/index.mjs';
+
+test('${bp.id} passes MCP conformance, 5-step skeleton, CSP, and GLB budgets', async () => {
+  const handler = createWorkerHandler();
+  const mcpReport = await runMcpConformance(handler, { mcpPath: '/mcp', authMode: 'none' });
+  assert.ok(mcpReport.checks.length > 0);
+
+  const skeletonReport = await runSkeletonConformance({ appId: ${JSON.stringify(bp.id)} });
+  assert.ok(skeletonReport.checks.length > 0);
+
+  const html = readFileSync(new URL('../game/public/index.html', import.meta.url), 'utf8');
+  const csp = assertStrictCspHtml(html);
+  assert.equal(csp.ok, true, csp.errors.join('; '));
+
+  const glb = buildMinimalGlb({ name: ${JSON.stringify(bp.name)} });
+  const glbReport = validateGlbBuffer(glb);
+  assert.equal(glbReport.ok, true, glbReport.errors.join('; '));
+});
+`;
+}
+
+/**
+ * Generates deterministic file contents for a public Apache-2.0 Character App engine repository.
+ */
+export function generateEngineFiles(bp) {
+  const snake = toSnake(bp.id);
+  const files = {
+    'package.json': buildEnginePackageJson(bp),
+    'README.md': buildEngineReadme(bp),
+    [`blueprints/${bp.id}.yaml`]: generateBlueprintYaml(bp),
+    'worker/src/index.mjs': buildWorkerModule(bp),
+    'worker/wrangler.jsonc': JSON.stringify(
+      {
+        name: `${bp.id}-mcp`,
+        main: 'src/index.mjs',
+        compatibility_date: '2026-12-01',
+        assets: {
+          directory: '../game/public',
+          run_worker_first: ['/mcp', '/api/*'],
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+    'game/public/index.html': buildStageHtml(bp),
+    'game/public/styles.css': buildStageCss(),
+    'game/public/app.mjs': buildStageAppJs(bp),
+    'pack/pack.config.json': JSON.stringify(
+      {
+        slug: bp.id,
+        name: bp.name,
+        description: bp.tagline,
+        repositoryUrl: `https://github.com/${bp.repoOwner}/${bp.id}`,
+        clientIds: [...bp.aiClients],
+      },
+      null,
+      2,
+    ) + '\n',
+    'desktop-linux/src-tauri/Cargo.toml': [
+      '[package]',
+      `name = "${bp.id}"`,
+      'version = "0.1.0"',
+      `description = ${JSON.stringify(bp.tagline)}`,
+      'edition = "2024"',
+      'rust-version = "1.94"',
+      'license = "Apache-2.0"',
+      '',
+      '[lib]',
+      `name = "${snake}_lib"`,
+      'crate-type = ["staticlib", "cdylib", "rlib"]',
+      '',
+      '[build-dependencies]',
+      'tauri-build = { version = "2.8.0", features = [] }',
+      '',
+      '[dependencies]',
+      `character-kit-core = { git = "https://github.com/Colorado-Startups/character-kit", tag = "v${bp.kitVersion}" }`,
+      `tauri-plugin-character-kit = { git = "https://github.com/Colorado-Startups/character-kit", tag = "v${bp.kitVersion}" }`,
+      'tauri = { version = "2.13.0", features = [] }',
+      '',
+    ].join('\n'),
+    'desktop-linux/src-tauri/build.rs': [
+      'fn main() {',
+      '    tauri_build::try_build(',
+      '        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new()),',
+      '    )',
+      '    .expect("failed to run tauri-build");',
+      '}',
+      '',
+    ].join('\n'),
+    'desktop-linux/src-tauri/tauri.conf.json': JSON.stringify(
+      {
+        $schema: 'https://schema.tauri.app/config/2',
+        productName: bp.name,
+        version: '0.1.0',
+        identifier: `${bp.bundleIdPrefix}.${bp.id}`,
+        build: {
+          frontendDist: '../../game/public',
+        },
+        app: {
+          withGlobalTauri: true,
+          security: {
+            csp: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+          },
+        },
+        bundle: {
+          active: true,
+          targets: ['deb', 'appimage'],
+          shortDescription: bp.tagline,
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+    'tests/conformance.test.mjs': buildEngineConformanceTest(bp),
+    '.github/workflows/ci.yml': [
+      'name: ci',
+      'on:',
+      '  pull_request:',
+      '  push:',
+      '    branches: [main]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  test:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      '      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1',
+      '        with:',
+      '          node-version: "26"',
+      '      - run: npm ci',
+      '      - run: npm test',
+      '',
+    ].join('\n'),
+    '.github/workflows/linux-build.yml': [
+      'name: linux-build',
+      'on:',
+      '  workflow_dispatch:',
+      '  push:',
+      '    tags: ["v*"]',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  linux:',
+      `    uses: Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v${bp.kitVersion}`,
+      '    with:',
+      '      app-dir: desktop-linux',
+      '',
+    ].join('\n'),
+  };
+  return files;
+}
+
+/**
+ * Generates deterministic file contents for an optional private `-pro` Store companion repository.
+ */
+export function generateStoreProFiles(bp) {
+  const snake = toSnake(bp.id);
+  const lockJson = formatProductLock({
+    repo: `${bp.repoOwner}/${bp.id}`,
+    ref: 'main',
+    commit: bp.engineCommitSha,
+    updated_at: '2026-12-15T00:00:00Z',
+  });
+
+  return {
+    'package.json': JSON.stringify(
+      {
+        name: `${bp.id}-pro`,
+        version: '1.0.0',
+        private: true,
+        type: 'module',
+        scripts: {
+          test: 'node --test "app/test/*.test.mjs"',
+        },
+        dependencies: {
+          '@colorado-startups/character-kit': `^${bp.kitVersion}`,
+        },
+        engines: {
+          node: '>=24',
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+    'product.lock': lockJson,
+    'README.md': [
+      `# ${bp.name} App`,
+      '',
+      `Mac App Store and Microsoft Store setup companion ($${bp.distribution.storePriceUsd}) for [${bp.repoOwner}/${bp.id}](https://github.com/${bp.repoOwner}/${bp.id}).`,
+      '',
+    ].join('\n'),
+    'app/src-tauri/Cargo.toml': [
+      '[package]',
+      `name = "${bp.id}-pro"`,
+      'version = "1.0.0"',
+      `description = ${JSON.stringify(`${bp.name} App: Mac App Store and Microsoft Store setup companion`)}`,
+      'edition = "2024"',
+      'rust-version = "1.94"',
+      'license = "LicenseRef-Proprietary"',
+      'publish = false',
+      '',
+      '[lib]',
+      `name = "${snake}_pro_lib"`,
+      'crate-type = ["staticlib", "cdylib", "rlib"]',
+      '',
+      '[build-dependencies]',
+      'tauri-build = { version = "2.8.0", features = [] }',
+      '',
+      '[dependencies]',
+      `character-kit-core = { git = "https://github.com/Colorado-Startups/character-kit", tag = "v${bp.kitVersion}" }`,
+      `tauri-plugin-character-kit = { git = "https://github.com/Colorado-Startups/character-kit", tag = "v${bp.kitVersion}" }`,
+      'tauri = { version = "2.13.0", features = ["tray-icon"] }',
+      '',
+    ].join('\n'),
+    'app/src-tauri/build.rs': [
+      'fn main() {',
+      '    tauri_build::try_build(',
+      '        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new()),',
+      '    )',
+      '    .expect("failed to run tauri-build");',
+      '}',
+      '',
+    ].join('\n'),
+    'app/src-tauri/tauri.conf.json': JSON.stringify(
+      {
+        $schema: 'https://schema.tauri.app/config/2',
+        productName: `${bp.name} App`,
+        version: '1.0.0',
+        identifier: `${bp.bundleIdPrefix}.${bp.id}app`,
+        build: {
+          frontendDist: '../src',
+        },
+        app: {
+          withGlobalTauri: true,
+          windows: [
+            {
+              label: 'main',
+              title: `${bp.name} App`,
+              url: 'index.html',
+              width: 1160,
+              height: 800,
+            },
+          ],
+          security: {
+            csp: "default-src 'self' ipc: http://ipc.localhost; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+          },
+        },
+        bundle: {
+          active: true,
+          targets: ['app'],
+          shortDescription: bp.tagline,
+          icon: [
+            'icons/32x32.png',
+            'icons/128x128.png',
+            'icons/256x256.png',
+            'icons/icon.icns',
+            'icons/icon.ico',
+          ],
+          macOS: {
+            entitlements: './Entitlements.plist',
+          },
+        },
+      },
+      null,
+      2,
+    ) + '\n',
+    'app/src-tauri/capabilities/main.json': JSON.stringify(
+      {
+        identifier: 'main',
+        description: 'Main setup window capabilities (zero approval commands)',
+        windows: ['main'],
+        permissions: ['core:default'],
+      },
+      null,
+      2,
+    ) + '\n',
+    'app/src-tauri/capabilities/approve.json': JSON.stringify(
+      {
+        identifier: 'approve',
+        description: 'Isolated native approval window capability',
+        windows: ['approve-*'],
+        permissions: ['character-kit:approve'],
+      },
+      null,
+      2,
+    ) + '\n',
+    'app/src-tauri/Entitlements.plist': [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0">',
+      '<dict>',
+      '  <key>com.apple.security.app-sandbox</key>',
+      '  <true/>',
+      '  <key>com.apple.security.network.client</key>',
+      '  <true/>',
+      '  <key>com.apple.security.network.server</key>',
+      '  <true/>',
+      '  <key>com.apple.security.files.user-selected.read-write</key>',
+      '  <true/>',
+      '</dict>',
+      '</plist>',
+      '',
+    ].join('\n'),
+    'app/src-tauri/Info.plist': [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+      '<plist version="1.0">',
+      '<dict>',
+      '  <key>ITSAppUsesNonExemptEncryption</key>',
+      '  <false/>',
+      '</dict>',
+      '</plist>',
+      '',
+    ].join('\n'),
+    'app/src-tauri/windows/AppxManifest.xml': [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<Package',
+      '  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"',
+      '  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"',
+      '  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"',
+      '  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"',
+      '  IgnorableNamespaces="uap uap10 rescap">',
+      '  <Identity Name="{{IDENTITY_NAME}}" Version="{{VERSION}}" Publisher="{{PUBLISHER}}" ProcessorArchitecture="x64" />',
+      '  <Properties>',
+      '    <DisplayName>{{DISPLAY_NAME}}</DisplayName>',
+      '    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>',
+      '    <Description>{{DESCRIPTION}}</Description>',
+      '    <Logo>Assets\\StoreLogo.png</Logo>',
+      '  </Properties>',
+      '  <Resources><Resource Language="en-us" /></Resources>',
+      '  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>',
+      '  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>',
+      '  <Applications>',
+      '    <Application Id="{{APP_ID}}" Executable="{{EXECUTABLE}}" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">',
+      '      <uap:VisualElements DisplayName="{{DISPLAY_NAME}}" Description="{{DESCRIPTION}}" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" />',
+      '    </Application>',
+      '  </Applications>',
+      '</Package>',
+      '',
+    ].join('\n'),
+    'app/src/index.html': buildStageHtml(bp),
+    'app/src/styles.css': buildStageCss(),
+    'app/src/app.mjs': buildStageAppJs(bp),
+    'app/test/store.test.mjs': [
+      '// SPDX-License-Identifier: Apache-2.0',
+      "import assert from 'node:assert/strict';",
+      "import { readFileSync } from 'node:fs';",
+      "import test from 'node:test';",
+      "import { validateProductLock } from '@colorado-startups/character-kit/pin';",
+      '',
+      `test('${bp.id}-pro product.lock is valid', () => {`,
+      "  const raw = JSON.parse(readFileSync(new URL('../../product.lock', import.meta.url), 'utf8'));",
+      `  const res = validateProductLock(raw, { expectedRepo: ${JSON.stringify(`${bp.repoOwner}/${bp.id}`)} });`,
+      '  assert.equal(res.ok, true, res.errors.join("; "));',
+      '});',
+      '',
+    ].join('\n'),
+    '.github/workflows/store-build.yml': [
+      'name: store-build',
+      'on:',
+      '  workflow_dispatch:',
+      'permissions:',
+      '  contents: read',
+      'jobs:',
+      '  store:',
+      `    uses: Colorado-Startups/character-kit/.github/workflows/store-build.yml@v${bp.kitVersion}`,
+      '    with:',
+      '      app-dir: app',
+      '',
+    ].join('\n'),
+  };
+}

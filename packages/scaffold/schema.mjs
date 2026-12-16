@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+// Character App Blueprint validator and starter archetype definitions.
+
+import { AI_CLIENTS, PRC_EXCLUDED_TOKENS } from '../../registry/index.mjs';
+
+const SLUG_RE = /^[a-z][a-z0-9-]{1,39}$/;
+const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const SHA40_RE = /^[0-9a-f]{40}$/;
+const SEMVER_RE = /^\d+\.\d+\.\d+$/;
+const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
+const RESERVED_GAME_TOOLS = new Set(['game_state', 'game_quests', 'game_guide', 'game_act']);
+
+const VALID_ARCHETYPE_IDS = new Set([
+  'directory',
+  'calendar',
+  'community',
+  'workflow',
+  'custom',
+]);
+
+const DEFAULT_AI_CLIENT_IDS = Object.freeze(AI_CLIENTS.map((c) => c.id));
+const VALID_AI_CLIENT_IDS = new Set(DEFAULT_AI_CLIENT_IDS);
+
+export const STARTER_ARCHETYPES = Object.freeze({
+  directory: Object.freeze({
+    id: 'directory',
+    label: 'Resource Directory & Atlas',
+    summary: 'Verified A-to-Z corpus, Cloudflare static assets, stateless /mcp search, and completeness quests.',
+    defaultTools: ['list_entries', 'search_entries'],
+  }),
+  calendar: Object.freeze({
+    id: 'calendar',
+    label: 'Topic & Region Calendar',
+    summary: 'Multi-format feed harvester, noise filter, .ics export, and regional event /mcp tools.',
+    defaultTools: ['list_events', 'search_events'],
+  }),
+  community: Object.freeze({
+    id: 'community',
+    label: 'Gamified Community Guild',
+    summary: 'Tiers, trophies, D1/SQLite persistence, and read-only community discovery /mcp tools.',
+    defaultTools: ['list_topics', 'get_member_progress'],
+  }),
+  workflow: Object.freeze({
+    id: 'workflow',
+    label: 'AI Assistant & Workflow Hub',
+    summary: 'Human-in-the-loop approval gates, local sync vault, and multi-client MCP workflow tools.',
+    defaultTools: ['list_workflows', 'preview_action'],
+  }),
+  custom: Object.freeze({
+    id: 'custom',
+    label: 'Custom Character App',
+    summary: 'Minimal 5-step setup skeleton, base gaming dynamics, 3D .glb stage, and /mcp starter.',
+    defaultTools: ['get_status', 'run_domain_check'],
+  }),
+});
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasForbiddenPunctuation(text) {
+  return text.includes('\u2014') || text.includes(' \u2013 ');
+}
+
+function checkCleanText(value, label, errors) {
+  if (typeof value !== 'string' || !value.trim()) {
+    errors.push(`${label} must be a non-empty string`);
+    return '';
+  }
+  const trimmed = value.trim();
+  if (hasForbiddenPunctuation(trimmed)) {
+    errors.push(`${label} must not contain em dashes or spaced en dashes`);
+  }
+  const lowerWords = trimmed.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  for (const w of lowerWords) {
+    if (PRC_EXCLUDED_TOKENS.has(w)) {
+      errors.push(`${label} references excluded PRC token "${w}"`);
+    }
+  }
+  return trimmed;
+}
+
+function normalizeQuests(rawQuests, errors) {
+  const source = Array.isArray(rawQuests) && rawQuests.length > 0
+    ? rawQuests
+    : [
+        { id: 'q1-connect-ai', title: 'Connect AI Desktop', xp: 100 },
+        { id: 'q2-seed-github', title: 'Create Private GitHub Repo', xp: 150 },
+        { id: 'q3-deploy-edge', title: 'Deploy Free Cloudflare Worker', xp: 200 },
+        { id: 'q4-verify-pair', title: 'Verify First Live MCP Call', xp: 250 },
+      ];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < source.length; i += 1) {
+    const q = source[i];
+    if (!isPlainObject(q)) {
+      errors.push(`quests[${i}] must be an object`);
+      continue;
+    }
+    const id = checkCleanText(q.id, `quests[${i}].id`, errors);
+    const title = checkCleanText(q.title, `quests[${i}].title`, errors);
+    const xp = Number(q.xp ?? 100);
+    if (!Number.isFinite(xp) || xp < 0) {
+      errors.push(`quests[${i}].xp must be a non-negative finite number`);
+    }
+    if (id && seen.has(id)) {
+      errors.push(`duplicate quest id "${id}"`);
+    }
+    if (id) seen.add(id);
+    out.push(Object.freeze({ id, title, xp }));
+  }
+  return Object.freeze(out);
+}
+
+function normalizeBossAudits(rawBosses, errors) {
+  const source = Array.isArray(rawBosses) && rawBosses.length > 0
+    ? rawBosses
+    : [
+        { id: 'siren-secrets', title: 'Siren of Secrets', shield: 'Shield 1: Clean Hull', category: 'secrets-csp', xp: 180 },
+        { id: 'hydra-bloat', title: 'Hydra of Bloat', shield: 'Shield 2: Lean Rig', category: 'bundle-budget', xp: 260 },
+        { id: 'kraken-edge', title: 'Kraken of Drift', shield: 'Shield 3: Zero-Card Edge', category: 'free-edge', xp: 320 },
+        { id: 'warden-glb', title: 'Warden of Meshes', shield: 'Shield 4: 3D Stage Budget', category: 'glb-budget', xp: 400 },
+        { id: 'titan-mcp', title: 'Titan of Specs', shield: 'Shield 5: MCP Conformance', category: 'mcp-conformance', xp: 500 },
+      ];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < source.length; i += 1) {
+    const b = source[i];
+    if (!isPlainObject(b)) {
+      errors.push(`bossAudits[${i}] must be an object`);
+      continue;
+    }
+    const id = checkCleanText(b.id, `bossAudits[${i}].id`, errors);
+    const title = checkCleanText(b.title, `bossAudits[${i}].title`, errors);
+    const shield = checkCleanText(b.shield, `bossAudits[${i}].shield`, errors);
+    const category = typeof b.category === 'string' && b.category.trim() ? b.category.trim() : 'general';
+    const xp = Number(b.xp ?? 100);
+    if (!Number.isFinite(xp) || xp < 0) {
+      errors.push(`bossAudits[${i}].xp must be a non-negative finite number`);
+    }
+    if (id && seen.has(id)) {
+      errors.push(`duplicate bossAudit id "${id}"`);
+    }
+    if (id) seen.add(id);
+    out.push(Object.freeze({ id, title, shield, category, xp }));
+  }
+  return Object.freeze(out);
+}
+
+/**
+ * Validates and normalizes a Character App Blueprint.
+ * Guarantees open-source defaults, AI disclosure, clean naming, and zero embedded secrets.
+ */
+export function validateBlueprint(input) {
+  const errors = [];
+  if (!isPlainObject(input)) {
+    return { ok: false, errors: ['blueprint must be an object'], blueprint: null };
+  }
+
+  const id = typeof input.id === 'string' ? input.id.trim().toLowerCase() : '';
+  if (!SLUG_RE.test(id)) {
+    errors.push('id must match ^[a-z][a-z0-9-]{1,39}$');
+  } else {
+    for (const part of id.split('-')) {
+      if (PRC_EXCLUDED_TOKENS.has(part)) {
+        errors.push(`id must not contain excluded PRC token "${part}"`);
+      }
+    }
+  }
+
+  const name = checkCleanText(input.name, 'name', errors);
+  const pronunciation = typeof input.pronunciation === 'string' && input.pronunciation.trim()
+    ? checkCleanText(input.pronunciation, 'pronunciation', errors)
+    : id;
+  const tagline = checkCleanText(input.tagline, 'tagline', errors);
+  const disclosure = checkCleanText(input.disclosure, 'disclosure', errors);
+  if (disclosure && !/ai/i.test(disclosure)) {
+    errors.push('disclosure must explicitly note AI agent behavior');
+  }
+
+  const archetype = typeof input.archetype === 'string' && input.archetype.trim()
+    ? input.archetype.trim()
+    : 'custom';
+  if (!VALID_ARCHETYPE_IDS.has(archetype)) {
+    errors.push(`archetype must be one of: ${[...VALID_ARCHETYPE_IDS].join(', ')}`);
+  }
+
+  const repoOwner = typeof input.repoOwner === 'string' && input.repoOwner.trim()
+    ? input.repoOwner.trim()
+    : 'example-org';
+  if (!OWNER_RE.test(repoOwner)) {
+    errors.push('repoOwner must be a valid GitHub owner handle');
+  }
+
+  const kitVersion = typeof input.kitVersion === 'string' && input.kitVersion.trim()
+    ? input.kitVersion.trim()
+    : '1.2.0';
+  if (!SEMVER_RE.test(kitVersion)) {
+    errors.push('kitVersion must match X.Y.Z semver');
+  }
+  const engineCommitSha = typeof input.engineCommitSha === 'string' && input.engineCommitSha.trim()
+    ? input.engineCommitSha.trim()
+    : '0'.repeat(40);
+  if (!SHA40_RE.test(engineCommitSha)) {
+    errors.push('engineCommitSha must be a 40-character lowercase hex SHA');
+  }
+
+  let aiClients = DEFAULT_AI_CLIENT_IDS;
+  if (input.aiClients !== undefined) {
+    if (!Array.isArray(input.aiClients) || input.aiClients.length === 0) {
+      errors.push('aiClients must be a non-empty array of registry client ids');
+    } else {
+      const cleaned = [];
+      for (const clientId of input.aiClients) {
+        if (typeof clientId !== 'string' || !VALID_AI_CLIENT_IDS.has(clientId)) {
+          errors.push(`unknown or excluded aiClient id "${String(clientId)}"`);
+        } else if (!cleaned.includes(clientId)) {
+          cleaned.push(clientId);
+        }
+      }
+      aiClients = Object.freeze(cleaned);
+    }
+  }
+
+  const distRaw = isPlainObject(input.distribution) ? input.distribution : {};
+  const linuxFree = distRaw.linuxFree !== false;
+  const storePro = distRaw.storePro !== false;
+  const storePriceUsd = Number(distRaw.storePriceUsd ?? 99);
+  if (!linuxFree) {
+    errors.push('distribution.linuxFree must remain true for open-source Linux support');
+  }
+  if (!Number.isFinite(storePriceUsd) || storePriceUsd < 0) {
+    errors.push('distribution.storePriceUsd must be a non-negative finite number');
+  }
+
+  const rawPipelines = isPlainObject(input.assetPipelines) ? input.assetPipelines : {};
+  const paidRaw = isPlainObject(rawPipelines.optionalPaidAdapters) ? rawPipelines.optionalPaidAdapters : {};
+  const assetPipelines = Object.freeze({
+    ossFirst: true,
+    models: Object.freeze(
+      Array.isArray(rawPipelines.models) && rawPipelines.models.length > 0
+        ? rawPipelines.models.map((m) => String(m))
+        : ['blender-3d', 'comfyui-trellis-mit', 'threejs-webgl', 'stable-audio-open'],
+    ),
+    optionalPaidAdapters: Object.freeze({
+      meshy3d: Boolean(paidRaw.meshy3d),
+      riveEditor: Boolean(paidRaw.riveEditor),
+      elevenLabs: Boolean(paidRaw.elevenLabs),
+      suno: Boolean(paidRaw.suno),
+    }),
+  });
+
+  const quests = normalizeQuests(input.quests, errors);
+  const bossAudits = normalizeBossAudits(input.bossAudits, errors);
+  let domainTools;
+  if (input.domainTools !== undefined) {
+    if (!Array.isArray(input.domainTools) || input.domainTools.length === 0) {
+      errors.push('domainTools must be a non-empty array of tool names');
+      domainTools = Object.freeze([]);
+    } else {
+      const seenTools = new Set();
+      const cleanedTools = [];
+      for (const rawTool of input.domainTools) {
+        const toolName = typeof rawTool === 'string' ? rawTool.trim() : '';
+        if (!TOOL_NAME_RE.test(toolName)) {
+          errors.push(`domainTool "${String(rawTool)}" must match ^[a-z][a-z0-9_]{1,47}$`);
+        } else if (RESERVED_GAME_TOOLS.has(toolName)) {
+          errors.push(`domainTool "${toolName}" collides with shared /game MCP tools`);
+        } else if (seenTools.has(toolName)) {
+          errors.push(`duplicate domainTool "${toolName}"`);
+        } else {
+          seenTools.add(toolName);
+          cleanedTools.push(toolName);
+        }
+      }
+      domainTools = Object.freeze(cleanedTools);
+    }
+  } else {
+    domainTools = STARTER_ARCHETYPES[archetype]?.defaultTools || Object.freeze(['get_status']);
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors, blueprint: null };
+  }
+
+  return {
+    ok: true,
+    errors: [],
+    blueprint: Object.freeze({
+      id,
+      name,
+      pronunciation,
+      tagline,
+      disclosure,
+      archetype,
+      repoOwner,
+      kitVersion,
+      engineCommitSha,
+      aiClients,
+      distribution: Object.freeze({ linuxFree, storePro, storePriceUsd }),
+      assetPipelines,
+      quests,
+      bossAudits,
+      domainTools,
+      bundleIdPrefix: typeof input.bundleIdPrefix === 'string' && /^[a-z][a-z0-9.]+$/.test(input.bundleIdPrefix)
+        ? input.bundleIdPrefix
+        : 'org.example',
+    }),
+  };
+}
