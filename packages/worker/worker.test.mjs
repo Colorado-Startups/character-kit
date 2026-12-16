@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   applySecurityHeaders,
@@ -9,15 +10,23 @@ import {
   createMcpWorkerHandler,
   createRateLimiter,
   createServerCardHandler,
+  createWorkersAiClient,
   DEFAULT_CSP,
   DEFAULT_PROTOCOL_VERSION,
+  DEFAULT_WORKERS_AI_MAX_INPUT_CHARS,
+  DEFAULT_WORKERS_AI_MAX_TOKENS,
+  DEFAULT_WORKERS_AI_TIMEOUT_MS,
   DUAL_SPEC_PROTOCOL_VERSIONS,
   escapeHtml,
   etagMatches,
   formatSessionCookie,
+  HARD_MAX_WORKERS_AI_TOKENS,
+  isWorkersAiQuotaError,
   LATEST_PROTOCOL_VERSION,
   LEGACY_PROTOCOL_VERSION,
   makeServerCardEtag,
+  MAX_WORKERS_AI_IMAGE_DIM,
+  MIN_WORKERS_AI_IMAGE_DIM,
   parseCookies,
   readBoundedBody,
   SERVER_CARD_MEDIA_TYPE,
@@ -806,4 +815,436 @@ test('dual-spec protocol version constants preserve backwards-compatible orderin
   assert.equal(LEGACY_PROTOCOL_VERSION, '2025-06-18');
   assert.equal(DUAL_SPEC_PROTOCOL_VERSIONS[0], '2026-07-28');
   assert.deepEqual(DUAL_SPEC_PROTOCOL_VERSIONS.slice(1), SUPPORTED_PROTOCOL_VERSIONS);
+});
+
+test('packages/worker/ai.mjs keeps zero cold-start bloat by importing only registry/workers-ai.mjs', () => {
+  const aiSource = readFileSync(new URL('./ai.mjs', import.meta.url), 'utf8');
+  const importSpecifiers = [...aiSource.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  assert.deepEqual(importSpecifiers, ['../../registry/workers-ai.mjs']);
+  assert.equal(aiSource.includes('oss-stack.json'), false);
+  assert.equal(aiSource.includes('ai-clients.json'), false);
+  assert.equal(aiSource.includes('registry/index.mjs'), false);
+  assert.equal(aiSource.includes('structuredClone'), false);
+});
+
+test('createWorkersAiClient runs text, json, embed, image, transcribe, and listModels with defaults and guardrails', async () => {
+  assert.equal(DEFAULT_WORKERS_AI_MAX_INPUT_CHARS, 16_000);
+  assert.equal(DEFAULT_WORKERS_AI_MAX_TOKENS, 1024);
+  assert.equal(HARD_MAX_WORKERS_AI_TOKENS, 4096);
+  assert.equal(DEFAULT_WORKERS_AI_TIMEOUT_MS, 15_000);
+
+  const calls = [];
+  const envAi = {
+    async run(model, input, opts) {
+      calls.push({ model, input, hasSignal: Boolean(opts?.signal) });
+      if (model === '@cf/openai/gpt-oss-20b') {
+        if (input.response_format?.type === 'json_object') {
+          if (input.messages.at(-1).content.includes('fenced')) {
+            return { response: '```json\n{"quest":"Ready","score":10}\n```' };
+          }
+          if (input.messages.at(-1).content.includes('malformed')) {
+            return { response: '{not-valid-json' };
+          }
+          if (input.messages.at(-1).content.includes('polluted')) {
+            return { response: '{"__proto__":{"polluted":true},"safe":1}' };
+          }
+          return { output_text: '{"ok":true,"items":["a","b"]}' };
+        }
+        return {
+          output: [
+            { type: 'reasoning', content: [{ type: 'reasoning_text', text: 'internal thought must not leak' }] },
+            { type: 'message', content: [{ type: 'output_text', text: 'Hello from gpt-oss-20b' }] },
+          ],
+        };
+      }
+      if (model === '@cf/meta/llama-4-scout-17b-16e-instruct') {
+        return { response: 'Multimodal reply' };
+      }
+      if (model === '@cf/google/embeddinggemma-2') {
+        assert.equal('text' in input, false, 'embeddinggemma-2 uses input, not text');
+        if (input.input === 'bad-vector') {
+          return { data: [{ index: 0, embedding: ['bad'] }] };
+        }
+        if (Array.isArray(input.input)) {
+          return {
+            shape: [2, 2],
+            data: [
+              { index: 0, embedding: [0.1, 0.2] },
+              { index: 1, embedding: [0.3, 0.4] },
+            ],
+          };
+        }
+        return { shape: [1, 3], data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }] };
+      }
+      if (model === '@cf/black-forest-labs/flux-2-klein-4b') {
+        assert.ok(input?.multipart?.body, 'flux-2-klein-4b requires multipart.body');
+        assert.match(input?.multipart?.contentType || '', /^multipart\/form-data; boundary=/);
+        const parsedForm = await new Response(input.multipart.body, {
+          headers: { 'content-type': input.multipart.contentType },
+        }).formData();
+        calls.at(-1).parsedForm = {
+          prompt: parsedForm.get('prompt'),
+          width: parsedForm.get('width'),
+          height: parsedForm.get('height'),
+          steps: parsedForm.get('steps'),
+        };
+        return { image: 'YmFzZTY0LWltYWdl' };
+      }
+      if (model === '@cf/openai/whisper-large-v3-turbo') {
+        assert.equal(typeof input.audio, 'string', 'whisper-large-v3-turbo requires base64 string audio');
+        if (input.audio === 'AQIDBA==') {
+          return {
+            text: 'Stage cue ready',
+            segments: [
+              { words: [{ word: 'Stage', start: 0, end: 0.4 }] },
+              { words: [{ word: 'cue', start: 0.4, end: 0.8 }] },
+            ],
+            vtt: 'WEBVTT\n',
+          };
+        }
+        return { text: 'Plain transcript' };
+      }
+      throw new Error(`Unexpected model: ${model}`);
+    },
+  };
+
+  const client = createWorkersAiClient(envAi);
+  assert.equal(client.listModels().length, 9);
+  assert.ok(client.listModels('text').every((m) => m.task === 'text'));
+  assert.throws(() => client.listModels('invalid'), TypeError);
+
+  const textRes = await client.runText({ prompt: 'Greet the player.', system: 'Be concise.', maxTokens: 256 });
+  assert.deepEqual(textRes, {
+    ok: true,
+    fallback: false,
+    rateLimited: false,
+    model: '@cf/openai/gpt-oss-20b',
+    text: 'Hello from gpt-oss-20b',
+  });
+  assert.equal(calls[0].hasSignal, true);
+  assert.deepEqual(calls[0].input, {
+    messages: [
+      { role: 'system', content: 'Be concise.' },
+      { role: 'user', content: 'Greet the player.' },
+    ],
+    max_tokens: 256,
+  });
+
+  const multimodalRes = await client.runText({
+    model: '@cf/meta/llama-4-scout-17b-16e-instruct',
+    prompt: 'Describe the scene.',
+  });
+  assert.equal(multimodalRes.ok, true);
+  assert.equal(multimodalRes.text, 'Multimodal reply');
+
+  const jsonPlain = await client.runJson({ prompt: 'Return JSON', schemaName: 'QuestState' });
+  assert.deepEqual(jsonPlain, {
+    ok: true,
+    fallback: false,
+    rateLimited: false,
+    model: '@cf/openai/gpt-oss-20b',
+    data: { ok: true, items: ['a', 'b'] },
+    text: '{"ok":true,"items":["a","b"]}',
+  });
+  const jsonCall = calls.at(-1);
+  assert.equal(jsonCall.input.messages[0].role, 'system');
+  assert.match(jsonCall.input.messages[0].content, /QuestState/);
+
+  const jsonFenced = await client.runJson({ prompt: 'Return fenced JSON' });
+  assert.equal(jsonFenced.ok, true);
+  assert.deepEqual(jsonFenced.data, { quest: 'Ready', score: 10 });
+
+  const jsonMalformed = await client.runJson({ prompt: 'Return malformed JSON' });
+  assert.equal(jsonMalformed.ok, false);
+  assert.equal(jsonMalformed.fallback, true);
+  assert.equal(jsonMalformed.rateLimited, false);
+  assert.equal(jsonMalformed.reason, 'invalid_json');
+
+  const jsonPolluted = await client.runJson({ prompt: 'Return polluted JSON' });
+  assert.equal(jsonPolluted.ok, false);
+  assert.equal(jsonPolluted.fallback, true);
+  assert.equal(jsonPolluted.reason, 'invalid_json');
+  assert.equal(({}).polluted, undefined);
+
+  const embedRes = await client.embed({ text: 'character kit' });
+  assert.deepEqual(embedRes, {
+    ok: true,
+    fallback: false,
+    rateLimited: false,
+    model: '@cf/google/embeddinggemma-2',
+    embeddings: [[0.1, 0.2, 0.3]],
+    shape: [1, 3],
+  });
+  const embedBatch = await client.embed({ text: ['alpha', 'beta'] });
+  assert.deepEqual(embedBatch, {
+    ok: true,
+    fallback: false,
+    rateLimited: false,
+    model: '@cf/google/embeddinggemma-2',
+    embeddings: [[0.1, 0.2], [0.3, 0.4]],
+    shape: [2, 2],
+  });
+  const badEmbed = await client.embed({ text: 'bad-vector' });
+  assert.equal(badEmbed.ok, false);
+  assert.equal(badEmbed.fallback, true);
+  assert.equal(badEmbed.reason, 'upstream_error');
+
+  const imageRes = await client.generateImage({ prompt: 'Pixel lantern', steps: 4, width: 512, height: 512 });
+  assert.deepEqual(imageRes, {
+    ok: true,
+    fallback: false,
+    rateLimited: false,
+    model: '@cf/black-forest-labs/flux-2-klein-4b',
+    image: 'YmFzZTY0LWltYWdl',
+    format: 'base64',
+  });
+  assert.deepEqual(calls.at(-1).parsedForm, {
+    prompt: 'Pixel lantern',
+    width: '512',
+    height: '512',
+    steps: null,
+  });
+
+  // Test all four transcribe input types (Uint8Array, ArrayBuffer, number[], base64) and segments[].words flattening.
+  const expectedWords = [
+    { word: 'Stage', start: 0, end: 0.4 },
+    { word: 'cue', start: 0.4, end: 0.8 },
+  ];
+  for (const audioInput of [
+    new Uint8Array([1, 2, 3, 4]),
+    new Uint8Array([1, 2, 3, 4]).buffer,
+    [1, 2, 3, 4],
+    'AQIDBA==',
+    'data:audio/wav;base64,AQIDBA==',
+    `data:audio/wav;name=${'x'.repeat(160)};base64,AQIDBA==`,
+  ]) {
+    const speechRes = await client.transcribe({ audio: audioInput });
+    assert.deepEqual(speechRes, {
+      ok: true,
+      fallback: false,
+      rateLimited: false,
+      model: '@cf/openai/whisper-large-v3-turbo',
+      text: 'Stage cue ready',
+      words: expectedWords,
+      vtt: 'WEBVTT\n',
+    });
+    assert.equal(calls.at(-1).input.audio, 'AQIDBA==');
+  }
+  const plainSpeech = await client.transcribe({ audio: 'AQID' });
+  assert.equal(plainSpeech.words, null);
+});
+
+test('createWorkersAiClient enforces allowlist, PRC exclusions, task matching, bounds, and prototype-key rejection', async () => {
+  const client = createWorkersAiClient(null);
+
+  for (const blockedModel of [
+    '@cf/qwen/qwen3-30b',
+    '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
+    '@cf/baai/bge-m3',
+    '@cf/meta/nonexistent-model',
+  ]) {
+    await assert.rejects(() => client.runText({ model: blockedModel, prompt: 'Hello' }), TypeError);
+  }
+
+  // Task mismatch checks.
+  await assert.rejects(() => client.runText({ model: '@cf/google/embeddinggemma-2', prompt: 'Hi' }), TypeError);
+  await assert.rejects(() => client.runJson({ model: '@cf/black-forest-labs/flux-2-klein-4b', prompt: 'Hi' }), TypeError);
+  await assert.rejects(() => client.embed({ model: '@cf/openai/gpt-oss-20b', text: 'Hi' }), TypeError);
+  await assert.rejects(() => client.generateImage({ model: '@cf/openai/whisper-large-v3-turbo', prompt: 'Hi' }), TypeError);
+  await assert.rejects(() => client.transcribe({ model: '@cf/openai/gpt-oss-20b', audio: [1, 2] }), TypeError);
+
+  // Input, image dimension, audio base64, and token bounds.
+  assert.throws(() => createWorkersAiClient(null, { maxTokens: HARD_MAX_WORKERS_AI_TOKENS + 1 }), RangeError);
+  await assert.rejects(() => client.runText({ prompt: 'Hi', maxTokens: HARD_MAX_WORKERS_AI_TOKENS + 1 }), RangeError);
+  await assert.rejects(
+    () => client.runText({ prompt: 'a'.repeat(DEFAULT_WORKERS_AI_MAX_INPUT_CHARS + 1) }),
+    RangeError,
+  );
+  await assert.rejects(() => client.generateImage({ prompt: 'Lantern', width: MIN_WORKERS_AI_IMAGE_DIM - 1 }), RangeError);
+  await assert.rejects(() => client.generateImage({ prompt: 'Lantern', height: MAX_WORKERS_AI_IMAGE_DIM + 1 }), RangeError);
+
+  const smallAudioClient = createWorkersAiClient(
+    { async run(_model, input) { return { text: input.audio }; } },
+    { maxAudioBytes: 4 },
+  );
+  assert.equal((await smallAudioClient.transcribe({ audio: 'AQIDBA==' })).ok, true);
+  assert.equal((await smallAudioClient.transcribe({ audio: 'data:audio/ogg;base64,AQIDBA==' })).ok, true);
+  assert.equal((await smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4]) })).ok, true);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'AQIDBAU=' }), RangeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'A'.repeat(100_000) }), RangeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4, 5]) }), RangeError);
+  await assert.rejects(() => client.transcribe({ audio: 'data:text/plain,hello' }), TypeError);
+  await assert.rejects(() => client.transcribe({ audio: 'data:text/plain,notes;base64,AQID' }), TypeError);
+  await assert.rejects(() => client.transcribe({ audio: 'not-base64!' }), TypeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'ab$d' }), TypeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: '====' }), TypeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'abc' }), TypeError);
+
+  // Large binary transcription encodes 1 MiB well under the 10 ms Workers CPU limit.
+  const oneMiB = new Uint8Array(1024 * 1024);
+  oneMiB.fill(0x5a);
+  const largeAudioClient = createWorkersAiClient({
+    async run(_model, input) {
+      return { text: `len:${input.audio.length}` };
+    },
+  });
+  const startCpu = process.cpuUsage();
+  const largeRes = await largeAudioClient.transcribe({ audio: oneMiB });
+  const deltaCpu = process.cpuUsage(startCpu);
+  const cpuMs = (deltaCpu.user + deltaCpu.system) / 1000;
+  assert.equal(largeRes.ok, true);
+  assert.equal(largeRes.text, `len:${Math.ceil(oneMiB.byteLength / 3) * 4}`);
+  assert.ok(cpuMs < 10, `expected 1 MiB audio encoding CPU < 10 ms, got ${cpuMs.toFixed(3)} ms`);
+
+  // runJson schemaName counts against maxInputChars both with and without system.
+  const tightJsonClient = createWorkersAiClient(
+    { async run() { return { response: '{"ok":true}' }; } },
+    { maxInputChars: 64 },
+  );
+  assert.equal((await tightJsonClient.runJson({ prompt: 'a'.repeat(64) })).ok, true);
+  await assert.rejects(
+    () => tightJsonClient.runJson({ prompt: 'a'.repeat(64), schemaName: 'QuestState' }),
+    RangeError,
+  );
+  const mediumJsonClient = createWorkersAiClient(
+    { async run() { return { response: '{"ok":true}' }; } },
+    { maxInputChars: 120 },
+  );
+  await assert.rejects(
+    () => mediumJsonClient.runJson({ prompt: 'a'.repeat(40), system: 'b'.repeat(40), schemaName: 'QuestState' }),
+    RangeError,
+  );
+  assert.equal(
+    (await mediumJsonClient.runJson({ prompt: 'a'.repeat(30), system: 'b'.repeat(30), schemaName: 'QuestState' })).ok,
+    true,
+  );
+
+  // Prototype-pollution key rejection on options and method payloads.
+  assert.throws(() => createWorkersAiClient(null, JSON.parse('{"__proto__":{"polluted":true}}')), TypeError);
+  assert.throws(() => createWorkersAiClient(null, { ['constructor']: {} }), TypeError);
+  assert.throws(() => createWorkersAiClient(null, { __proto__: { polluted: true } }), TypeError);
+  await assert.rejects(
+    () => client.runText(JSON.parse('{"prompt":"Hi","__proto__":{"polluted":true}}')),
+    TypeError,
+  );
+  await assert.rejects(
+    () => client.embed({ text: 'Hi', ['prototype']: {} }),
+    TypeError,
+  );
+});
+
+test('createWorkersAiClient handles missing binding, zero-retry daily quota errors, upstream failures, and timeout cleanup', async () => {
+  // Missing env.AI binding degrades cleanly across every method.
+  const sampleClient = createWorkersAiClient(undefined);
+  assert.deepEqual(await sampleClient.runText({ prompt: 'Hello' }), {
+    ok: false,
+    fallback: true,
+    rateLimited: false,
+    reason: 'binding_unavailable',
+    model: '@cf/openai/gpt-oss-20b',
+  });
+  assert.equal((await sampleClient.runJson({ prompt: 'Hello' })).reason, 'binding_unavailable');
+  assert.equal((await sampleClient.embed({ text: 'Hello' })).reason, 'binding_unavailable');
+  assert.equal((await sampleClient.generateImage({ prompt: 'Hello' })).reason, 'binding_unavailable');
+  assert.equal((await sampleClient.transcribe({ audio: [1, 2, 3] })).reason, 'binding_unavailable');
+
+  // Quota errors across status/code/cause/message return rateLimited: true with ZERO retries (calls === 1).
+  const quotaPayloads = [
+    Object.assign(new Error('Too Many Requests'), { status: 429 }),
+    Object.assign(new Error('Workers AI failure'), { code: 3036 }),
+    Object.assign(new Error('Upstream quota'), { cause: { code: 4006 } }),
+    new Error('Exceeded 10,000 neurons daily free allocation'),
+    new Error('Rate limit hit: quota exceeded'),
+  ];
+  for (const quotaErr of quotaPayloads) {
+    assert.equal(isWorkersAiQuotaError(quotaErr), true);
+    let calls = 0;
+    const quotaClient = createWorkersAiClient({
+      async run() {
+        calls += 1;
+        throw quotaErr;
+      },
+    });
+    const res = await quotaClient.runText({ prompt: 'Check quota' });
+    assert.equal(calls, 1, 'must perform zero retries on quota exhaustion');
+    assert.deepEqual(res, {
+      ok: false,
+      fallback: true,
+      rateLimited: true,
+      reason: 'daily_neuron_limit',
+      retryAtUtc: '00:00Z',
+      model: '@cf/openai/gpt-oss-20b',
+    });
+  }
+
+  // Non-quota upstream failure degrades cleanly with sanitized error and zero retries.
+  let errCalls = 0;
+  const errClient = createWorkersAiClient({
+    async run() {
+      errCalls += 1;
+      throw new Error('Upstream\nnetwork\tfailure');
+    },
+  });
+  const upstreamFail = await errClient.runText({ prompt: 'Test failure' });
+  assert.equal(errCalls, 1);
+  assert.deepEqual(upstreamFail, {
+    ok: false,
+    fallback: true,
+    rateLimited: false,
+    reason: 'upstream_error',
+    model: '@cf/openai/gpt-oss-20b',
+    error: 'Upstream network failure',
+  });
+
+  // Timeout enforcement aborts and cleans up timer without leaving dangling handles.
+  let abortedOnTimeout = false;
+  const hangingClient = createWorkersAiClient(
+    {
+      run(_model, _input, { signal }) {
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              abortedOnTimeout = true;
+              reject(signal.reason || new Error('aborted'));
+            },
+            { once: true },
+          );
+        });
+      },
+    },
+    { timeoutMs: 25 },
+  );
+  const timeoutRes = await hangingClient.runText({ prompt: 'Hang test' });
+  assert.equal(timeoutRes.ok, false);
+  assert.equal(timeoutRes.fallback, true);
+  assert.equal(timeoutRes.rateLimited, false);
+  assert.equal(timeoutRes.reason, 'timeout');
+  assert.equal(abortedOnTimeout, true);
+
+  // Fast call with long timeoutMs clears its timeout handle in finally.
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const activeTimers = new Set();
+  globalThis.setTimeout = (...args) => {
+    const handle = originalSetTimeout(...args);
+    activeTimers.add(handle);
+    return handle;
+  };
+  globalThis.clearTimeout = (handle) => {
+    activeTimers.delete(handle);
+    return originalClearTimeout(handle);
+  };
+  try {
+    const fastClient = createWorkersAiClient(
+      { async run() { return { response: 'fast' }; } },
+      { timeoutMs: 60_000 },
+    );
+    const fastRes = await fastClient.runText({ prompt: 'Fast call' });
+    assert.equal(fastRes.ok, true);
+    assert.equal(activeTimers.size, 0);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
 });

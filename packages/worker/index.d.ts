@@ -171,3 +171,144 @@ export function createServerCardHandler(
   cardsByTarget: Record<string, ServerCardInput | ServerCardDocument>,
   opts?: ServerCardHandlerOptions,
 ): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+
+export type {
+  WorkersAiFreeTierPolicy,
+  WorkersAiModelEntry,
+  WorkersAiRegistry,
+  WorkersAiTask,
+} from '../../registry/workers-ai.d.ts';
+
+export {
+  getWorkersAiModel,
+  validateWorkersAiModelId,
+  validateWorkersAiRegistry,
+  WORKERS_AI_MODELS,
+  WORKERS_AI_REGISTRY,
+} from '../../registry/workers-ai.d.ts';
+
+import type { WorkersAiModelEntry, WorkersAiTask } from '../../registry/workers-ai.d.ts';
+
+export interface WorkersAiBinding {
+  run: (model: string, input: Record<string, unknown>, options?: { signal?: AbortSignal }) => Promise<unknown>;
+}
+
+export interface WorkersAiClientOptions {
+  maxInputChars?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+  maxAudioBytes?: number;
+  defaultModels?: Partial<Record<WorkersAiTask, string>>;
+}
+
+export type WorkersAiFallbackReason =
+  | 'binding_unavailable'
+  | 'daily_neuron_limit'
+  | 'upstream_error'
+  | 'invalid_json'
+  | 'timeout'
+  | 'aborted';
+
+export interface WorkersAiFallbackResult {
+  readonly ok: false;
+  readonly fallback: true;
+  readonly rateLimited: boolean;
+  readonly reason: WorkersAiFallbackReason;
+  readonly model: string;
+  readonly retryAtUtc?: string;
+  readonly error?: string;
+}
+
+export interface WorkersAiTextSuccess {
+  readonly ok: true;
+  readonly fallback: false;
+  readonly rateLimited: false;
+  readonly model: string;
+  readonly text: string;
+}
+
+export interface WorkersAiJsonSuccess<T = unknown> {
+  readonly ok: true;
+  readonly fallback: false;
+  readonly rateLimited: false;
+  readonly model: string;
+  readonly data: T;
+  readonly text: string;
+}
+
+export interface WorkersAiEmbedSuccess {
+  readonly ok: true;
+  readonly fallback: false;
+  readonly rateLimited: false;
+  readonly model: string;
+  readonly embeddings: number[][];
+  readonly shape: number[] | null;
+}
+
+export interface WorkersAiImageSuccess {
+  readonly ok: true;
+  readonly fallback: false;
+  readonly rateLimited: false;
+  readonly model: string;
+  readonly image: string | Uint8Array | ReadableStream;
+  readonly format: 'base64' | 'bytes' | 'stream';
+}
+
+export interface WorkersAiTranscribeSuccess {
+  readonly ok: true;
+  readonly fallback: false;
+  readonly rateLimited: false;
+  readonly model: string;
+  readonly text: string;
+  readonly words: unknown[] | null;
+  readonly vtt: string | null;
+}
+
+export interface WorkersAiClient {
+  runText: (params: {
+    model?: string;
+    prompt: string;
+    system?: string;
+    maxTokens?: number;
+    signal?: AbortSignal;
+  }) => Promise<WorkersAiTextSuccess | WorkersAiFallbackResult>;
+  runJson: <T = unknown>(params: {
+    model?: string;
+    prompt: string;
+    system?: string;
+    schemaName?: string;
+    maxTokens?: number;
+    signal?: AbortSignal;
+  }) => Promise<WorkersAiJsonSuccess<T> | WorkersAiFallbackResult>;
+  embed: (params: {
+    model?: string;
+    text: string | string[];
+    signal?: AbortSignal;
+  }) => Promise<WorkersAiEmbedSuccess | WorkersAiFallbackResult>;
+  generateImage: (params: {
+    model?: string;
+    prompt: string;
+    steps?: number;
+    width?: number;
+    height?: number;
+    signal?: AbortSignal;
+  }) => Promise<WorkersAiImageSuccess | WorkersAiFallbackResult>;
+  transcribe: (params: {
+    model?: string;
+    audio: string | Uint8Array | ArrayBuffer | number[];
+    signal?: AbortSignal;
+  }) => Promise<WorkersAiTranscribeSuccess | WorkersAiFallbackResult>;
+  listModels: (task?: WorkersAiTask) => readonly WorkersAiModelEntry[];
+}
+
+export const DEFAULT_WORKERS_AI_MAX_INPUT_CHARS: number;
+export const DEFAULT_WORKERS_AI_MAX_TOKENS: number;
+export const HARD_MAX_WORKERS_AI_TOKENS: number;
+export const DEFAULT_WORKERS_AI_TIMEOUT_MS: number;
+export const DEFAULT_WORKERS_AI_AUDIO_BYTES: number;
+export const WORKERS_AI_RETRY_AT_UTC: string;
+export const MIN_WORKERS_AI_IMAGE_DIM: number;
+export const MAX_WORKERS_AI_IMAGE_DIM: number;
+
+export function isWorkersAiQuotaError(err: unknown): boolean;
+export function createWorkersAiClient(envAi: WorkersAiBinding | null | undefined, options?: WorkersAiClientOptions): WorkersAiClient;
