@@ -39,6 +39,7 @@ export const PRC_BLOCKED_DOMAINS = Object.freeze([
   'moonshot.ai',
   'moonshot.cn',
   'zhipuai.cn',
+  'zhipuai.com',
   'bigmodel.cn',
   'baichuan-ai.com',
   'minimax.chat',
@@ -50,9 +51,13 @@ export const PRC_BLOCKED_DOMAINS = Object.freeze([
   'volces.com',
   'bytedance.com',
   'baidu.com',
+  'bcebos.com',
   'tencent.com',
+  'qcloud.com',
+  'huaweicloud.com',
   'sensetime.com',
   'lingyiwanwu.com',
+  'gitee.com',
 ]);
 
 const VALID_CONFIG_FORMATS = new Set(['json', 'toml', 'yaml', 'portal']);
@@ -124,7 +129,7 @@ function stripTrailingDots(value) {
   return value.slice(0, end);
 }
 
-function isBlockedPrcHost(hostname) {
+export function isBlockedPrcHost(hostname) {
   const normalized = stripTrailingDots(String(hostname || '').trim().toLowerCase());
   if (!normalized) return false;
   if (normalized === 'cn' || normalized.endsWith('.cn')) return true;

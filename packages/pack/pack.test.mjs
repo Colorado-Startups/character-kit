@@ -16,6 +16,7 @@ import {
   isBlockedPrcHost,
   normalizeZipPath,
   parsePackCli,
+  PRC_BLOCKED_DOMAINS,
   runPackCli,
   SERVER_SCHEMA_URL,
   validateToolAnnotations,
@@ -59,9 +60,17 @@ test('buildZip produces deterministic reproducible archives and blocks path trav
 });
 
 test('URL and PRC host validation reject insecure schemes, embedded credentials, and blocked domains', () => {
+  assert.equal(Object.isFrozen(PRC_BLOCKED_DOMAINS), true);
+  assert.equal(PRC_BLOCKED_DOMAINS.length, 23);
   assert.equal(isBlockedPrcHost('api.deepseek.com'), true);
   assert.equal(isBlockedPrcHost('SUB.EXAMPLE.CN.'), true);
+  assert.equal(isBlockedPrcHost('mcp.qwen-proxy.example.com'), true);
   assert.equal(isBlockedPrcHost('coloradostartups.org'), false);
+
+  for (const host of ['open.zhipuai.com', 'cdn.bcebos.com', 'api.qcloud.com', 'console.huaweicloud.com', 'gitee.com', 'deepseek-bridge.example.org']) {
+    assert.equal(isBlockedPrcHost(host), true, `expected ${host} to be blocked`);
+    assert.throws(() => assertSafePublicUrl(`https://${host}/mcp`, 'mcp'), /PRC-hosted/);
+  }
 
   assert.throws(() => assertSafePublicUrl('http://example.com', 'website'), /https:\/\//);
   assert.throws(() => assertSafePublicUrl('https://user:pass@example.com', 'website'), /credentials/);
@@ -324,6 +333,34 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
     }),
     /Unsupported M365 plugin auth\.type/,
   );
+
+  // M365 short/long strings truncate on Unicode code-point boundaries without splitting surrogate pairs.
+  const m365Unicode = buildM365Bundle({
+    id: 'unicode-app',
+    appId: '11111111-2222-4333-8444-555555555555',
+    name: `${'a'.repeat(29)}🚀extra`,
+    shortDescription: `${'b'.repeat(79)}✨extra`,
+    longDescription: `${'c'.repeat(3999)}🌟extra`,
+    version: '1.0.0',
+    websiteUrl: 'https://demo.coloradostartups.org',
+    privacyUrl: 'https://coloradostartups.org/privacy/',
+    termsOfUseUrl: 'https://coloradostartups.org/terms/',
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    tools: sampleTools(),
+  });
+  assert.equal(m365Unicode.manifestJson.name.short, `${'a'.repeat(29)}🚀`);
+  assert.equal(Array.from(m365Unicode.manifestJson.name.short).length, 30);
+  assert.equal(m365Unicode.manifestJson.description.short, `${'b'.repeat(79)}✨`);
+  assert.equal(Array.from(m365Unicode.manifestJson.description.short).length, 80);
+  assert.equal(m365Unicode.manifestJson.description.full, `${'c'.repeat(3999)}🌟`);
+  assert.equal(Array.from(m365Unicode.manifestJson.description.full).length, 4000);
+  for (const text of [
+    m365Unicode.manifestJson.name.short,
+    m365Unicode.manifestJson.description.short,
+    m365Unicode.manifestJson.description.full,
+  ]) {
+    assert.equal(Buffer.from(text, 'utf8').toString('utf8'), text);
+  }
 });
 
 test('runPackCli writes requested outputs, blocks symlinks and path escapes, and verifies ZIP readability', () => {

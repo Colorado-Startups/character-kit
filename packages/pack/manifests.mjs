@@ -1,30 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Generators and safety validators for server.json, .mcpb, OpenAI Agent Plugin ZIPs, and M365 Copilot packages.
 
+import { isBlockedPrcHost, PRC_BLOCKED_DOMAINS } from '../../registry/index.mjs';
 import { buildZip } from './zip.mjs';
 
-export const SERVER_SCHEMA_URL = 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
+export { isBlockedPrcHost, PRC_BLOCKED_DOMAINS };
 
-export const PRC_BLOCKED_DOMAINS = Object.freeze([
-  'deepseek.com',
-  'moonshot.ai',
-  'moonshot.cn',
-  'zhipuai.cn',
-  'bigmodel.cn',
-  'baichuan-ai.com',
-  'minimax.chat',
-  'minimaxi.com',
-  '01.ai',
-  'aliyun.com',
-  'alibabacloud.com',
-  'aliyuncs.com',
-  'volces.com',
-  'bytedance.com',
-  'baidu.com',
-  'tencent.com',
-  'sensetime.com',
-  'lingyiwanwu.com',
-]);
+export const SERVER_SCHEMA_URL = 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json';
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -38,12 +20,8 @@ function stripTrailingSlashes(value) {
   return value.slice(0, end);
 }
 
-function stripTrailingDots(value) {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 46) {
-    end -= 1;
-  }
-  return value.slice(0, end);
+function truncateCodePoints(text, max) {
+  return Array.from(text).slice(0, max).join('');
 }
 
 function requireNonEmptyString(value, label) {
@@ -51,13 +29,6 @@ function requireNonEmptyString(value, label) {
     throw new TypeError(`${label} must be a non-empty string`);
   }
   return value.trim();
-}
-
-export function isBlockedPrcHost(hostname) {
-  const normalized = stripTrailingDots(String(hostname || '').trim().toLowerCase());
-  if (!normalized) return false;
-  if (normalized === 'cn' || normalized.endsWith('.cn')) return true;
-  return PRC_BLOCKED_DOMAINS.some((domain) => normalized === domain || normalized.endsWith(`.${domain}`));
 }
 
 export function assertSafePublicUrl(rawUrl, label = 'URL', opts = {}) {
@@ -493,8 +464,8 @@ export function buildM365Bundle(config) {
       privacyUrl,
       termsOfUseUrl,
     },
-    name: { short: name.slice(0, 30), full: name },
-    description: { short: shortDescription.slice(0, 80), full: longDescription.slice(0, 4000) },
+    name: { short: truncateCodePoints(name, 30), full: name },
+    description: { short: truncateCodePoints(shortDescription, 80), full: truncateCodePoints(longDescription, 4000) },
     icons: {
       color: config.colorIcon || 'color.png',
       outline: config.outlineIcon || 'outline.png',

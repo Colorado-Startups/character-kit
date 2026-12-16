@@ -660,6 +660,15 @@ test('buildServerCard and createServerCardHandler serve SEP-2127 cards with ETag
     version: '1.0.0',
     remoteUrl: 'https://chat.deepseek.com/mcp',
   }), TypeError);
+  for (const blockedHost of ['zhipuai.com', 'cdn.bcebos.com', 'api.qcloud.com', 'console.huaweicloud.com', 'gitee.com', 'my-qwen.example.com']) {
+    assert.throws(() => buildServerCard({
+      name: 'io.github.Colorado-Startups/demo',
+      title: 'Demo',
+      description: 'Demo server',
+      version: '1.0.0',
+      remoteUrl: `https://${blockedHost}/mcp`,
+    }), TypeError);
+  }
 
   let eventusCalls = 0;
   const cardHandler = createServerCardHandler(
@@ -789,7 +798,9 @@ test('buildServerCard and createServerCardHandler serve SEP-2127 cards with ETag
   }), TypeError);
 });
 
-test('dual-spec protocol version constants preserve backwards-compatible ordering', () => {
+test('dual-spec protocol version constants preserve backwards-compatible ordering and immutability', () => {
+  assert.equal(Object.isFrozen(SUPPORTED_PROTOCOL_VERSIONS), true);
+  assert.throws(() => SUPPORTED_PROTOCOL_VERSIONS.push('1999-01-01'), TypeError);
   assert.equal(LATEST_PROTOCOL_VERSION, '2026-07-28');
   assert.equal(DEFAULT_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS[0]);
   assert.equal(LEGACY_PROTOCOL_VERSION, '2025-06-18');

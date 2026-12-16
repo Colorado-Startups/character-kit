@@ -2,7 +2,7 @@
 /**
  * Updates pinned references to Colorado-Startups/character-kit across a downstream repository:
  *   - Cargo.toml git dependencies (`character-kit-core`, `tauri-plugin-character-kit`)
- *   - .github/workflows/*.yml reusable workflow SHA pins (`# vX.Y.Z`)
+ *   - .github/workflows/*.yml reusable workflow SHA or tag pins (`# vX.Y.Z`)
  *   - package.json dependency ranges for `@colorado-startups/character-kit`
  * Optionally refreshes matching `Cargo.lock` and `package-lock.json` files using sanitized env.
  */
@@ -18,7 +18,7 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const KIT_CRATES = new Set(['character-kit-core', 'tauri-plugin-character-kit']);
 const KIT_REPO_RE = /\bgit\s*=\s*["']https:\/\/github\.com\/colorado-startups\/character-kit(?:\.git)?["']/i;
 const WORKFLOW_PIN_RE =
-  /((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@[0-9a-f]{40}\2)([ \t]*#[^\r\n]*)?/g;
+  /((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@(?:[0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\2)([ \t]*#[^\r\n]*)?/g;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'gen']);
 const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 const NPM_PACKAGE = '@colorado-startups/character-kit';
@@ -240,7 +240,7 @@ export function rewriteCargoToml(content, tag) {
   return lines.join(eol);
 }
 
-/** Updates full-SHA workflow `uses:` pins pointing at Colorado-Startups/character-kit reusable workflows. */
+/** Updates full-SHA or semver-tag workflow `uses:` pins pointing at Colorado-Startups/character-kit reusable workflows. */
 export function rewriteWorkflowPins(content, sha, tag) {
   const validSha = validateSha(sha);
   const validTag = validateTag(tag);

@@ -8,6 +8,8 @@ import {
   filterClientsForApp,
   getClient,
   isAllowedAiClient,
+  isBlockedPrcHost,
+  PRC_BLOCKED_DOMAINS,
   REGISTRY_VERSION,
   renderClientRecipe,
   resolveClientId,
@@ -65,6 +67,20 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
   assert.equal(isAllowedAiClient('claude'), true);
 });
 
+test('PRC_BLOCKED_DOMAINS matches the 23 Rust domains and isBlockedPrcHost blocks domains, subdomains, .cn, and tokens', () => {
+  assert.equal(Object.isFrozen(PRC_BLOCKED_DOMAINS), true);
+  assert.equal(PRC_BLOCKED_DOMAINS.length, 23);
+  for (const domain of ['zhipuai.com', 'bcebos.com', 'qcloud.com', 'huaweicloud.com', 'gitee.com']) {
+    assert.ok(PRC_BLOCKED_DOMAINS.includes(domain), `expected ${domain} in PRC_BLOCKED_DOMAINS`);
+    assert.equal(isBlockedPrcHost(domain), true, `expected ${domain} to be blocked`);
+    assert.equal(isBlockedPrcHost(`sub.${domain}.`), true, `expected sub.${domain}. to be blocked`);
+  }
+  assert.equal(isBlockedPrcHost('api.example.cn'), true);
+  assert.equal(isBlockedPrcHost('mcp.qwen-proxy.example.com'), true);
+  assert.equal(isBlockedPrcHost('coloradostartups.org'), false);
+  assert.equal(isBlockedPrcHost(''), false);
+});
+
 test('filterClientsForApp deduplicates aliases, keeps order, and rejects unknown or blocked IDs', () => {
   const filtered = filterClientsForApp(['copilot', 'claude', 'm365-copilot', 'goose']);
   assert.deepEqual(filtered.map((c) => c.id), ['m365-copilot', 'claude', 'goose']);
@@ -110,7 +126,19 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   // Security validation: http://, credentials, PRC hosts, bad slugs, shell metacharacters, or traversal stdio packages fail.
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'http://demo.example.com/mcp' }), TypeError);
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'https://user:pass@demo.example.com/mcp' }), TypeError);
-  for (const host of ['chat.deepseek.com', 'api.baichuan-ai.com', 'api.minimaxi.com', 'api.01.ai', 'mcp.aliyun.com', 'open.bigmodel.cn']) {
+  for (const host of [
+    'chat.deepseek.com',
+    'api.baichuan-ai.com',
+    'api.minimaxi.com',
+    'api.01.ai',
+    'mcp.aliyun.com',
+    'open.bigmodel.cn',
+    'open.zhipuai.com',
+    'cdn.bcebos.com',
+    'api.qcloud.com',
+    'console.huaweicloud.com',
+    'gitee.com',
+  ]) {
     assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: `https://${host}/mcp` }), TypeError);
   }
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'https://demo.example.com/mcp;rm' }), TypeError);
