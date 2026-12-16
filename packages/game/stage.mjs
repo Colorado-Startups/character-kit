@@ -399,6 +399,9 @@ export function assertStrictCspHtml(html) {
         if (!hasSrc || body.length > 0) {
           errors.push('Inline <script> code is forbidden under script-src self CSP');
         }
+        if (/(?:^|[\s/])on[a-z]+\s*=/i.test(attrs)) {
+          errors.push('Inline on* event handler attributes are forbidden under strict CSP');
+        }
         pos = closeEnd + 1;
         continue;
       }

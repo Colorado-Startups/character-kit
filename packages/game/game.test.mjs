@@ -90,6 +90,9 @@ test('stage controller and strict CSP HTML checker enforce controls and no inlin
   const slashHandlerHtml = '<!doctype html><html><body><img/onclick=alert(1)></body></html>';
   assert.equal(assertStrictCspHtml(slashHandlerHtml).ok, false);
 
+  const scriptOnloadHtml = '<!doctype html><html><body><script src="/a.js" onload="alert(1)"></script></body></html>';
+  assert.equal(assertStrictCspHtml(scriptOnloadHtml).ok, false);
+
   const inlineHandlerHtml = '<!doctype html><html><body><button onclick="go()">Go</button></body></html>';
   assert.equal(assertStrictCspHtml(inlineHandlerHtml).ok, false);
 });
