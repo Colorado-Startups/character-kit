@@ -18,7 +18,7 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const KIT_CRATES = new Set(['character-kit-core', 'tauri-plugin-character-kit']);
 const KIT_REPO_RE = /\bgit\s*=\s*["']https:\/\/github\.com\/colorado-startups\/character-kit(?:\.git)?["']/i;
 const WORKFLOW_PIN_RE =
-  /((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@(?:[0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\2)([ \t]*#[^\r\n]*)?/g;
+  /(^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)(uses:[ \t]*)((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@(?:[0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\4)(?:(?<=["'])|(?=[ \t#,}\r\n]|$))([ \t]*#[^\r\n]*)?([ \t]*(?:\r?\n|$))?/gm;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'gen']);
 const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 const NPM_PACKAGE = '@colorado-startups/character-kit';
@@ -244,11 +244,12 @@ export function rewriteCargoToml(content, tag) {
 export function rewriteWorkflowPins(content, sha, tag) {
   const validSha = validateSha(sha);
   const validTag = validateTag(tag);
-  return content.replace(WORKFLOW_PIN_RE, (full, _whole, quote, wfPath) => {
+  return content.replace(WORKFLOW_PIN_RE, (full, prefix, usesKey, _whole, quote, wfPath, _comment, eol) => {
     if (!wfPath.toLowerCase().startsWith('colorado-startups/character-kit/.github/workflows/')) {
       return full;
     }
-    return `${quote}${wfPath}@${validSha}${quote} # ${validTag}`;
+    const pinned = `${prefix}${usesKey}${quote}${wfPath}@${validSha}${quote}`;
+    return eol !== undefined ? `${pinned} # ${validTag}${eol}` : pinned;
   });
 }
 
