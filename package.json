@@ -38,7 +38,11 @@
       "types": "./avatars/index.d.ts",
       "default": "./avatars/index.mjs"
     },
-    "./avatars/manifest.json": "./avatars/manifest.json"
+    "./avatars/manifest.json": "./avatars/manifest.json",
+    "./game": {
+      "types": "./packages/game/index.d.ts",
+      "default": "./packages/game/index.mjs"
+    }
   },
   "files": [
     "avatars/index.mjs",
