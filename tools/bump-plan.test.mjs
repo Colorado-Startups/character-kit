@@ -108,9 +108,19 @@ test('rewriteWorkflowPins updates single/double quoted, unquoted, and case-insen
     '    uses: Colorado-Startups/character-kit/.github/workflows/branch.yml@v1.2.3/hotfix',
     '  branch_quoted:',
     '    uses: "Colorado-Startups/character-kit/.github/workflows/branch-q.yml@v1.2.3+build.4"',
+    '  invalid_tag:',
+    '    uses: Colorado-Startups/character-kit/.github/workflows/bad-tag.yml@v1.2.3-rc..1',
+    '  leading_zero_tag:',
+    '    uses: Colorado-Startups/character-kit/.github/workflows/bad-zero.yml@v01.0.0',
     '  shell_step:',
     '    steps:',
     '      - run: echo "Colorado-Startups/character-kit/.github/workflows/store-build.yml@v1.2.3" > workflow-ref.txt',
+    '      - run: |',
+    '          example = {"uses": "Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v1.2.3"}',
+    '          uses: Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v1.2.3',
+    '          uses:',
+    '            Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v1.2.3',
+    '      - uses: Colorado-Startups/character-kit/.github/workflows/step-pin.yml@v1.2.3',
     '',
   ].join('\n');
 
@@ -131,7 +141,13 @@ test('rewriteWorkflowPins updates single/double quoted, unquoted, and case-insen
   );
   assert.match(out, /uses: Colorado-Startups\/character-kit\/\.github\/workflows\/branch\.yml@v1\.2\.3\/hotfix/);
   assert.match(out, /uses: "Colorado-Startups\/character-kit\/\.github\/workflows\/branch-q\.yml@v1\.2\.3\+build\.4"/);
+  assert.match(out, /uses: Colorado-Startups\/character-kit\/\.github\/workflows\/bad-tag\.yml@v1\.2\.3-rc\.\.1/);
+  assert.match(out, /uses: Colorado-Startups\/character-kit\/\.github\/workflows\/bad-zero\.yml@v01\.0\.0/);
   assert.match(out, /- run: echo "Colorado-Startups\/character-kit\/\.github\/workflows\/store-build\.yml@v1\.2\.3" > workflow-ref\.txt/);
+  assert.match(out, /example = \{"uses": "Colorado-Startups\/character-kit\/\.github\/workflows\/linux-build\.yml@v1\.2\.3"\}/);
+  assert.match(out, /\n {10}uses: Colorado-Startups\/character-kit\/\.github\/workflows\/linux-build\.yml@v1\.2\.3\n/);
+  assert.match(out, /\n {10}uses:\n {12}Colorado-Startups\/character-kit\/\.github\/workflows\/linux-build\.yml@v1\.2\.3\n/);
+  assert.match(out, new RegExp(`- uses: Colorado-Startups/character-kit/\\.github/workflows/step-pin\\.yml@${SHA_NEW} # v1\\.0\\.0`));
 });
 
 test('rewritePackageJson updates @colorado-startups/character-kit only when present', () => {

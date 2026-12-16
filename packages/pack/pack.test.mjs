@@ -361,6 +361,24 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
   ]) {
     assert.equal(Buffer.from(text, 'utf8').toString('utf8'), text);
   }
+
+  for (const badText of ['Bad\uD800App', 'Bad\uDC00App']) {
+    assert.throws(
+      () => buildM365Bundle({
+        id: 'lone-surrogate',
+        appId: '11111111-2222-4333-8444-555555555555',
+        name: badText,
+        shortDescription: 'Valid summary',
+        version: '1.0.0',
+        websiteUrl: 'https://demo.coloradostartups.org',
+        privacyUrl: 'https://coloradostartups.org/privacy/',
+        termsOfUseUrl: 'https://coloradostartups.org/terms/',
+        mcpUrl: 'https://demo.coloradostartups.org/mcp',
+        tools: sampleTools(),
+      }),
+      /unpaired UTF-16 surrogate/,
+    );
+  }
 });
 
 test('runPackCli writes requested outputs, blocks symlinks and path escapes, and verifies ZIP readability', () => {

@@ -21,12 +21,15 @@ function stripTrailingSlashes(value) {
 }
 
 function truncateCodePoints(text, max) {
-  return Array.from(text).slice(0, max).join('');
+  return Array.from(String(text).toWellFormed()).slice(0, max).join('');
 }
 
 function requireNonEmptyString(value, label) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new TypeError(`${label} must be a non-empty string`);
+  }
+  if (!value.isWellFormed()) {
+    throw new TypeError(`${label} contains unpaired UTF-16 surrogate`);
   }
   return value.trim();
 }
