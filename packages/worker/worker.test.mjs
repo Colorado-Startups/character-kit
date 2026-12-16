@@ -1015,6 +1015,7 @@ test('createWorkersAiClient runs text, json, embed, image, transcribe, and listM
     new Uint8Array([1, 2, 3, 4]).buffer,
     [1, 2, 3, 4],
     'AQIDBA==',
+    'data:audio/wav;base64,AQIDBA==',
   ]) {
     const speechRes = await client.transcribe({ audio: audioInput });
     assert.deepEqual(speechRes, {
@@ -1066,12 +1067,55 @@ test('createWorkersAiClient enforces allowlist, PRC exclusions, task matching, b
     { maxAudioBytes: 4 },
   );
   assert.equal((await smallAudioClient.transcribe({ audio: 'AQIDBA==' })).ok, true);
+  assert.equal((await smallAudioClient.transcribe({ audio: 'data:audio/ogg;base64,AQIDBA==' })).ok, true);
   assert.equal((await smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4]) })).ok, true);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: 'AQIDBAU=' }), RangeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'A'.repeat(100_000) }), RangeError);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4, 5]) }), RangeError);
-  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'not-base64!' }), TypeError);
+  await assert.rejects(() => client.transcribe({ audio: 'data:text/plain,hello' }), TypeError);
+  await assert.rejects(() => client.transcribe({ audio: 'not-base64!' }), TypeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'ab$d' }), TypeError);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: '====' }), TypeError);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: 'abc' }), TypeError);
+
+  // Large binary transcription encodes 1 MiB well under the 10 ms Workers CPU limit.
+  const oneMiB = new Uint8Array(1024 * 1024);
+  oneMiB.fill(0x5a);
+  const largeAudioClient = createWorkersAiClient({
+    async run(_model, input) {
+      return { text: `len:${input.audio.length}` };
+    },
+  });
+  const startCpu = process.cpuUsage();
+  const largeRes = await largeAudioClient.transcribe({ audio: oneMiB });
+  const deltaCpu = process.cpuUsage(startCpu);
+  const cpuMs = (deltaCpu.user + deltaCpu.system) / 1000;
+  assert.equal(largeRes.ok, true);
+  assert.equal(largeRes.text, `len:${Math.ceil(oneMiB.byteLength / 3) * 4}`);
+  assert.ok(cpuMs < 10, `expected 1 MiB audio encoding CPU < 10 ms, got ${cpuMs.toFixed(3)} ms`);
+
+  // runJson schemaName counts against maxInputChars both with and without system.
+  const tightJsonClient = createWorkersAiClient(
+    { async run() { return { response: '{"ok":true}' }; } },
+    { maxInputChars: 64 },
+  );
+  assert.equal((await tightJsonClient.runJson({ prompt: 'a'.repeat(64) })).ok, true);
+  await assert.rejects(
+    () => tightJsonClient.runJson({ prompt: 'a'.repeat(64), schemaName: 'QuestState' }),
+    RangeError,
+  );
+  const mediumJsonClient = createWorkersAiClient(
+    { async run() { return { response: '{"ok":true}' }; } },
+    { maxInputChars: 120 },
+  );
+  await assert.rejects(
+    () => mediumJsonClient.runJson({ prompt: 'a'.repeat(40), system: 'b'.repeat(40), schemaName: 'QuestState' }),
+    RangeError,
+  );
+  assert.equal(
+    (await mediumJsonClient.runJson({ prompt: 'a'.repeat(30), system: 'b'.repeat(30), schemaName: 'QuestState' })).ok,
+    true,
+  );
 
   // Prototype-pollution key rejection on options and method payloads.
   assert.throws(() => createWorkersAiClient(null, JSON.parse('{"__proto__":{"polluted":true}}')), TypeError);

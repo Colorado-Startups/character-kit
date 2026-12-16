@@ -349,6 +349,12 @@ function validateOptionalSystem(system, maxChars, usedChars) {
 }
 
 function bytesToBase64(bytes) {
+  if (typeof bytes.toBase64 === 'function') {
+    return bytes.toBase64();
+  }
+  if (typeof globalThis.Buffer?.from === 'function') {
+    return globalThis.Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
   let binary = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -360,11 +366,47 @@ function bytesToBase64(bytes) {
 
 function validateAudioInput(audio, maxAudioBytes) {
   if (typeof audio === 'string') {
-    if (hasDisallowedControlChars(audio, false)) {
-      throw new TypeError('audio string must be valid base64 without control characters or lone surrogates');
+    let start = 0;
+    let end = audio.length;
+    while (start < end && audio.charCodeAt(start) <= 0x20) {
+      const code = audio.charCodeAt(start);
+      if (code !== 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+        throw new TypeError('audio string must be valid base64 without control characters or lone surrogates');
+      }
+      start += 1;
     }
-    const clean = audio.trim();
-    if (!clean || clean.length % 4 !== 0 || !BASE64_STRICT_RE.test(clean)) {
+    while (end > start && audio.charCodeAt(end - 1) <= 0x20) {
+      const code = audio.charCodeAt(end - 1);
+      if (code !== 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+        throw new TypeError('audio string must be valid base64 without control characters or lone surrogates');
+      }
+      end -= 1;
+    }
+
+    const head = audio.slice(start, Math.min(end, start + 128));
+    if (head.slice(0, 5).toLowerCase() === 'data:') {
+      const markerIdx = head.toLowerCase().indexOf(';base64,');
+      if (markerIdx === -1) {
+        throw new TypeError('audio data URL must use ;base64, encoding');
+      }
+      const prefix = head.slice(0, markerIdx + 8);
+      if (hasDisallowedControlChars(prefix, false)) {
+        throw new TypeError('audio string prefix contains disallowed control characters');
+      }
+      start += prefix.length;
+    }
+
+    const cleanLen = end - start;
+    if (cleanLen === 0) {
+      throw new TypeError('audio string must be a valid non-empty base64 string');
+    }
+    const maxBase64Chars = Math.ceil(maxAudioBytes / 3) * 4;
+    if (cleanLen > maxBase64Chars) {
+      throw new RangeError(`audio payload exceeds limit (${maxAudioBytes} bytes)`);
+    }
+
+    const clean = audio.slice(start, end);
+    if (clean.length % 4 !== 0 || !BASE64_STRICT_RE.test(clean)) {
       throw new TypeError('audio string must be a valid non-empty base64 string');
     }
     const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
@@ -685,6 +727,10 @@ export function createWorkersAiClient(envAi, options = {}) {
           messages[0] = { role: 'system', content: `${messages[0].content}\n${schemaHint}` };
         } else {
           messages.unshift({ role: 'system', content: schemaHint });
+        }
+        const totalChars = messages.reduce((sum, message) => sum + message.content.length, 0);
+        if (totalChars > maxInputChars) {
+          throw new RangeError(`Combined prompt, system, and schemaName length exceeds maxInputChars (${maxInputChars})`);
         }
       }
       const outcome = await invokeModel(
