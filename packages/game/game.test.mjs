@@ -67,7 +67,8 @@ test('validateGlbBuffer accepts valid minimal GLB and rejects corrupt or over-bu
 });
 
 test('stage controller and strict CSP HTML checker enforce controls and no inline scripts', () => {
-  const stage = createStageController();
+  const stage = createStageController({ cameraAngleDeg: -45 });
+  assert.equal(stage.snapshot().cameraAngleDeg, 315);
   assert.equal(stage.snapshot().mode, 'sample');
   assert.equal(stage.toggleMotion(), true);
   assert.equal(stage.toggleMuted(), true);
@@ -79,6 +80,15 @@ test('stage controller and strict CSP HTML checker enforce controls and no inlin
 
   const inlineScriptHtml = '<!doctype html><html><body><script>alert(1)</script></body></html>';
   assert.equal(assertStrictCspHtml(inlineScriptHtml).ok, false);
+
+  const spacedEndScriptHtml = '<!doctype html><html><body><script>alert(1)</script ></body></html>';
+  assert.equal(assertStrictCspHtml(spacedEndScriptHtml).ok, false);
+
+  const unclosedScriptHtml = '<!doctype html><html><body><script src="/a.js"></body></html>';
+  assert.equal(assertStrictCspHtml(unclosedScriptHtml).ok, false);
+
+  const slashHandlerHtml = '<!doctype html><html><body><img/onclick=alert(1)></body></html>';
+  assert.equal(assertStrictCspHtml(slashHandlerHtml).ok, false);
 
   const inlineHandlerHtml = '<!doctype html><html><body><button onclick="go()">Go</button></body></html>';
   assert.equal(assertStrictCspHtml(inlineHandlerHtml).ok, false);

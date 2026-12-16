@@ -127,9 +127,22 @@ export function validateGlbBuffer(input, customLimits = {}) {
   const bufferViews = Array.isArray(doc.bufferViews) ? doc.bufferViews : [];
   for (let i = 0; i < bufferViews.length; i += 1) {
     const bv = bufferViews[i];
-    const bvOffset = bv.byteOffset ?? 0;
-    const bvLen = bv.byteLength ?? -1;
-    if (!hasBin || (bv.buffer ?? 0) !== 0 || bvOffset < 0 || bvLen < 0 || bvOffset + bvLen > binLength) {
+    if (!bv || typeof bv !== 'object' || Array.isArray(bv)) {
+      errors.push(`bufferView ${i} must be an object`);
+      continue;
+    }
+    const bvBuffer = bv.buffer === undefined ? 0 : bv.buffer;
+    const bvOffset = bv.byteOffset === undefined ? 0 : bv.byteOffset;
+    const bvLen = bv.byteLength;
+    if (
+      !hasBin
+      || bvBuffer !== 0
+      || !Number.isInteger(bvOffset)
+      || !Number.isInteger(bvLen)
+      || bvOffset < 0
+      || bvLen < 0
+      || bvOffset + bvLen > binLength
+    ) {
       errors.push(`bufferView ${i} lies outside binary chunk`);
     }
   }
@@ -137,6 +150,10 @@ export function validateGlbBuffer(input, customLimits = {}) {
   const accessors = Array.isArray(doc.accessors) ? doc.accessors : [];
   for (let i = 0; i < accessors.length; i += 1) {
     const acc = accessors[i];
+    if (!acc || typeof acc !== 'object' || Array.isArray(acc)) {
+      errors.push(`accessor ${i} must be an object`);
+      continue;
+    }
     const compCount = COMP_COUNT[acc.type];
     const compBytes = COMP_BYTES[acc.componentType];
     if (!compCount || !compBytes || !Number.isInteger(acc.count) || acc.count < 0) {
@@ -144,15 +161,29 @@ export function validateGlbBuffer(input, customLimits = {}) {
       continue;
     }
     if (acc.bufferView !== undefined) {
-      const bv = bufferViews[acc.bufferView];
-      if (!bv) {
-        errors.push(`accessor ${i} references missing bufferView ${acc.bufferView}`);
+      if (!Number.isInteger(acc.bufferView) || acc.bufferView < 0 || acc.bufferView >= bufferViews.length) {
+        errors.push(`accessor ${i} references missing bufferView ${String(acc.bufferView)}`);
         continue;
       }
-      const stride = bv.byteStride || compCount * compBytes;
-      const accOffset = acc.byteOffset ?? 0;
-      const endByte = acc.count === 0 ? accOffset : accOffset + (acc.count - 1) * stride + compCount * compBytes;
-      if (accOffset < 0 || endByte > (bv.byteLength ?? 0)) {
+      const bv = bufferViews[acc.bufferView];
+      if (!bv || typeof bv !== 'object' || Array.isArray(bv)) {
+        errors.push(`accessor ${i} references invalid bufferView ${acc.bufferView}`);
+        continue;
+      }
+      const elemBytes = compCount * compBytes;
+      const stride = bv.byteStride === undefined ? elemBytes : bv.byteStride;
+      const accOffset = acc.byteOffset === undefined ? 0 : acc.byteOffset;
+      const bvLen = Number.isInteger(bv.byteLength) ? bv.byteLength : 0;
+      if (!Number.isInteger(stride) || stride < elemBytes) {
+        errors.push(`bufferView ${acc.bufferView} has invalid byteStride ${String(bv.byteStride)}`);
+        continue;
+      }
+      if (!Number.isInteger(accOffset) || accOffset < 0) {
+        errors.push(`accessor ${i} has invalid byteOffset ${String(acc.byteOffset)}`);
+        continue;
+      }
+      const endByte = acc.count === 0 ? accOffset : accOffset + (acc.count - 1) * stride + elemBytes;
+      if (endByte > bvLen) {
         errors.push(`accessor ${i} runs past bufferView ${acc.bufferView}`);
       }
     }
@@ -161,12 +192,26 @@ export function validateGlbBuffer(input, customLimits = {}) {
   const meshes = Array.isArray(doc.meshes) ? doc.meshes : [];
   let triangles = 0;
   for (let mi = 0; mi < meshes.length; mi += 1) {
-    const primitives = Array.isArray(meshes[mi]?.primitives) ? meshes[mi].primitives : [];
+    const mesh = meshes[mi];
+    if (!mesh || typeof mesh !== 'object' || Array.isArray(mesh)) {
+      errors.push(`mesh ${mi} must be an object`);
+      continue;
+    }
+    const primitives = Array.isArray(mesh.primitives) ? mesh.primitives : [];
     for (const prim of primitives) {
-      const mode = prim.mode ?? 4;
-      if (mode !== 4) continue;
-      const posIdx = prim.attributes?.POSITION;
-      if (!Number.isInteger(posIdx) || !accessors[posIdx]) {
+      if (!prim || typeof prim !== 'object' || Array.isArray(prim)) {
+        errors.push(`mesh ${mi} contains invalid primitive`);
+        continue;
+      }
+      const mode = prim.mode === undefined ? 4 : prim.mode;
+      if (!Number.isInteger(mode) || mode < 0 || mode > 6) {
+        errors.push(`mesh ${mi} has unsupported primitive mode ${String(prim.mode)}`);
+        continue;
+      }
+      if (mode < 4) continue; // points/lines contribute 0 triangles
+      const attrs = prim.attributes && typeof prim.attributes === 'object' ? prim.attributes : null;
+      const posIdx = attrs?.POSITION;
+      if (!Number.isInteger(posIdx) || posIdx < 0 || posIdx >= accessors.length || !accessors[posIdx]) {
         errors.push(`mesh ${mi} primitive missing valid POSITION accessor`);
         continue;
       }
@@ -174,15 +219,19 @@ export function validateGlbBuffer(input, customLimits = {}) {
       if (!Array.isArray(posAcc.min) || !Array.isArray(posAcc.max)) {
         errors.push(`mesh ${mi} POSITION accessor missing min/max bounds`);
       }
+      let elemCount = Number.isInteger(posAcc.count) && posAcc.count >= 0 ? posAcc.count : 0;
       if (prim.indices !== undefined) {
-        const idxAcc = accessors[prim.indices];
-        if (!idxAcc) {
-          errors.push(`mesh ${mi} references missing indices accessor ${prim.indices}`);
+        if (!Number.isInteger(prim.indices) || prim.indices < 0 || prim.indices >= accessors.length || !accessors[prim.indices]) {
+          errors.push(`mesh ${mi} references missing indices accessor ${String(prim.indices)}`);
           continue;
         }
-        triangles += Math.floor(idxAcc.count / 3);
-      } else {
-        triangles += Math.floor(posAcc.count / 3);
+        const idxAcc = accessors[prim.indices];
+        elemCount = Number.isInteger(idxAcc.count) && idxAcc.count >= 0 ? idxAcc.count : 0;
+      }
+      if (mode === 4) {
+        triangles += Math.floor(elemCount / 3);
+      } else if (elemCount >= 3) {
+        triangles += elemCount - 2;
       }
     }
   }
@@ -308,26 +357,62 @@ export function buildMinimalGlb(options = {}) {
 }
 
 /**
- * Checks an HTML document for inline <script> blocks or inline event handlers.
+ * Checks an HTML document for inline <script> blocks, unclosed <script> tags, or inline event handlers.
  */
 export function assertStrictCspHtml(html) {
   if (typeof html !== 'string') {
     throw new TypeError('assertStrictCspHtml expects an HTML string');
   }
   const errors = [];
-  const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  let match;
-  while ((match = scriptRe.exec(html)) !== null) {
-    const attrs = match[1] || '';
-    const body = (match[2] || '').trim();
-    const hasSrc = /\bsrc\s*=/i.test(attrs);
-    if (!hasSrc || body.length > 0) {
-      errors.push('Inline <script> code is forbidden under script-src self CSP');
+  const lower = html.toLowerCase();
+  let pos = 0;
+
+  while (pos < lower.length) {
+    const lt = lower.indexOf('<', pos);
+    if (lt === -1) break;
+
+    if (lower.startsWith('<script', lt)) {
+      const boundary = lower[lt + 7];
+      if (boundary === undefined || boundary === '>' || boundary === '/' || /\s/.test(boundary)) {
+        const openEnd = lower.indexOf('>', lt + 7);
+        if (openEnd === -1) {
+          errors.push('Unclosed <script tag is forbidden under strict CSP');
+          break;
+        }
+        const attrs = html.slice(lt + 7, openEnd);
+        const hasSrc = /(?:^|[\s/])src\s*=/i.test(attrs);
+        const closeStart = lower.indexOf('</script', openEnd + 1);
+        if (closeStart === -1) {
+          errors.push('Unclosed <script> element is forbidden under strict CSP');
+          break;
+        }
+        const closeBoundary = lower[closeStart + 8];
+        const closeEnd = lower.indexOf('>', closeStart + 8);
+        if (
+          closeEnd === -1
+          || (closeBoundary !== '>' && !/\s/.test(closeBoundary || ''))
+        ) {
+          errors.push('Malformed </script> closing tag is forbidden under strict CSP');
+          break;
+        }
+        const body = html.slice(openEnd + 1, closeStart).trim();
+        if (!hasSrc || body.length > 0) {
+          errors.push('Inline <script> code is forbidden under script-src self CSP');
+        }
+        pos = closeEnd + 1;
+        continue;
+      }
     }
+
+    const gt = lower.indexOf('>', lt + 1);
+    if (gt === -1) break;
+    const tagContent = html.slice(lt + 1, gt);
+    if (/(?:^|[\s/])on[a-z]+\s*=/i.test(tagContent)) {
+      errors.push('Inline on* event handler attributes are forbidden under strict CSP');
+    }
+    pos = gt + 1;
   }
-  if (/\son[a-z]+\s*=/i.test(html)) {
-    errors.push('Inline on* event handler attributes are forbidden under strict CSP');
-  }
+
   return { ok: errors.length === 0, errors };
 }
 
@@ -338,7 +423,9 @@ export function createStageController(initialState = {}) {
   let motionPaused = Boolean(initialState.motionPaused);
   let muted = Boolean(initialState.muted);
   let mode = initialState.mode === 'live' ? 'live' : 'sample';
-  let cameraAngleDeg = Number.isFinite(initialState.cameraAngleDeg) ? Number(initialState.cameraAngleDeg) : 0;
+  let cameraAngleDeg = Number.isFinite(initialState.cameraAngleDeg)
+    ? ((Number(initialState.cameraAngleDeg) % 360) + 360) % 360
+    : 0;
   let glbReport = initialState.glbReport ? { ...initialState.glbReport } : null;
 
   return {
