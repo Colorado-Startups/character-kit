@@ -6,6 +6,8 @@ import { validateProductLock } from '../../pin/index.mjs';
 import { buildServerJson } from '../pack/index.mjs';
 import { assertStrictCspHtml } from '../game/stage.mjs';
 import {
+  generateStoreAppFiles,
+  generateStoreProFiles,
   scaffoldCharacterApp,
   STARTER_ARCHETYPES,
   validateBlueprint,
@@ -118,6 +120,10 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
 
     const storePkg = JSON.parse(res.storeAppFiles['package.json']);
     assert.equal(storePkg.name, `sample-${archetype}-app`);
+    assert.ok(res.engineFiles[`blueprints/sample-${archetype}.yaml`].includes('store_app: true'));
+    assert.ok(res.storeAppFiles['app/src-tauri/Cargo.toml'].includes(`name = "sample-${archetype}-app"`));
+    assert.ok(res.storeAppFiles['app/src-tauri/Cargo.toml'].includes(`name = "sample_${archetype}_app_lib"`));
+    assert.ok(res.storeAppFiles['app/src-tauri/src/main.rs'].includes(`sample_${archetype}_app_lib::run()`));
 
     const mainCap = JSON.parse(res.storeAppFiles['app/src-tauri/capabilities/main.json']);
     assert.deepEqual(mainCap.permissions, ['core:default', 'character-kit:default']);
@@ -162,5 +168,23 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeAppFiles })) {
       assert.equal(content.includes('\u2014'), false, `${path} contains forbidden em dash`);
     }
+  }
+});
+
+test('scaffoldCharacterApp keeps generateStoreProFiles alias and honors storeApp/storePro=false suppression', () => {
+  assert.equal(generateStoreProFiles, generateStoreAppFiles);
+  for (const distFlag of [{ storeApp: false }, { storePro: false }]) {
+    const res = scaffoldCharacterApp({
+      id: 'engine-only-app',
+      name: 'Engine Only',
+      tagline: 'Public Linux engine without a Store wrapper.',
+      disclosure: 'Engine Only is an open-source AI agent app.',
+      distribution: distFlag,
+    });
+    assert.equal(res.blueprint.distribution.storeApp, false);
+    assert.equal(res.blueprint.distribution.storePro, false);
+    assert.deepEqual(res.storeAppFiles, {});
+    assert.deepEqual(res.storeProFiles, {});
+    assert.ok(res.engineFiles['blueprints/engine-only-app.yaml'].includes('store_app: false'));
   }
 });
