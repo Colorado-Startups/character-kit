@@ -244,7 +244,9 @@ export function validateBlueprint(input) {
 
   const distRaw = isPlainObject(input.distribution) ? input.distribution : {};
   const linuxFree = distRaw.linuxFree !== false;
-  const storePro = distRaw.storePro !== false;
+  const storeApp = distRaw.storeApp !== undefined
+    ? distRaw.storeApp !== false
+    : distRaw.storePro !== false;
   const storePriceUsd = Number(distRaw.storePriceUsd ?? 99);
   if (!linuxFree) {
     errors.push('distribution.linuxFree must remain true for open-source Linux support');
@@ -338,7 +340,7 @@ export function validateBlueprint(input) {
       kitVersion,
       engineCommitSha,
       aiClients,
-      distribution: Object.freeze({ linuxFree, storePro, storePriceUsd }),
+      distribution: Object.freeze({ linuxFree, storeApp, storePro: storeApp, storePriceUsd }),
       assetPipelines,
       quests,
       bossAudits,

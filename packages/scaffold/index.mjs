@@ -5,19 +5,20 @@ import { STARTER_ARCHETYPES, validateBlueprint } from './schema.mjs';
 import {
   generateBlueprintYaml,
   generateEngineFiles,
-  generateStoreProFiles,
+  generateStoreAppFiles,
 } from './templates.mjs';
 
 export { STARTER_ARCHETYPES, validateBlueprint } from './schema.mjs';
 export {
   generateBlueprintYaml,
   generateEngineFiles,
+  generateStoreAppFiles,
   generateStoreProFiles,
 } from './templates.mjs';
 
 /**
  * Validates a Character App Blueprint and emits deterministic file maps for
- * the public OSS engine and optional private `-pro` Store wrapper.
+ * the public OSS engine and optional private `-app` Store companion.
  */
 export function scaffoldCharacterApp(input) {
   const checked = validateBlueprint(input);
@@ -26,11 +27,14 @@ export function scaffoldCharacterApp(input) {
   }
   const bp = checked.blueprint;
   const engineFiles = generateEngineFiles(bp);
-  const storeProFiles = bp.distribution.storePro ? generateStoreProFiles(bp) : {};
+  const storeAppFiles = (bp.distribution.storeApp ?? bp.distribution.storePro)
+    ? generateStoreAppFiles(bp)
+    : {};
   return {
     ok: true,
     blueprint: bp,
     engineFiles,
-    storeProFiles,
+    storeAppFiles,
+    storeProFiles: storeAppFiles,
   };
 }

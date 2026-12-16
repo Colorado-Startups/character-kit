@@ -222,7 +222,7 @@ node tools/family-report.mjs --root <folder that holds the clones>
 |---|---|---|
 | `--root DIR` | The folder that holds one clone per repo | required |
 | `--ref REF` | The ref to read in each clone | `origin/main` |
-| `--suffix TEXT` | A store app's repo name is its engine's name plus this | `-pro` |
+| `--suffix TEXT` | A store app's repo name is its engine's name plus this | `["-app", "-pro"]` (`-app` first, legacy `-pro` fallback) |
 | `--json` | Print the numbers and their detail as JSON | off |
 
 | Measure | How it is counted |

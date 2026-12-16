@@ -2,7 +2,9 @@
 /**
  * family-report.mjs: the counts the kit is meant to move, read from a folder of clones.
  *
- *   node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]
+ *   node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -app] [--json]
+ *
+ * Without --suffix, apps ending in -app pair first, falling back to legacy -pro.
  *
  * It reads each clone at one ref with git, never the working tree, so an uncommitted change does not count.
  * A store app is a repo that holds app/src-tauri/tauri.conf.json. Its engine is the repo whose name is the
@@ -94,15 +96,26 @@ export function repoNameFromRemote(url) {
   return m ? m[1] : "";
 }
 
+/** Default store repo suffixes ordered newest-first so mixed families pair completely. */
+export const DEFAULT_SUFFIXES = ["-app", "-pro"];
+
 /** Each store app with its engine: the repo named like the app minus the suffix, or null. */
 export function pairEngines(repos, suffix) {
   const byName = new Map(repos.map((r) => [r.name, r]));
+  const suffixes = Array.isArray(suffix) ? suffix : [suffix].filter(Boolean);
   return repos
     .filter((r) => r.isApp)
     .map((app) => {
-      const base = suffix && app.name.endsWith(suffix) ? app.name.slice(0, -suffix.length) : "";
-      const engine = base ? byName.get(base) ?? null : null;
-      return { app, engine: engine && !engine.isApp ? engine : null };
+      let engine = null;
+      for (const sfx of suffixes) {
+        if (!app.name.endsWith(sfx)) continue;
+        const candidate = byName.get(app.name.slice(0, -sfx.length)) ?? null;
+        if (candidate && !candidate.isApp) {
+          engine = candidate;
+          break;
+        }
+      }
+      return { app, engine };
     });
 }
 
@@ -1233,7 +1246,7 @@ function grepText(repo, ref, pattern, paths, flags = []) {
 export function measure(repos, { ref, suffix }) {
   const pairs = pairEngines(repos, suffix);
   const apps = pairs.map((p) => p.app);
-  const engines = pairs.map((p) => p.engine).filter(Boolean);
+  const engines = [...new Set(pairs.map((p) => p.engine).filter(Boolean))];
   const products = [...apps, ...engines];
   const names = (list) => list.map((r) => r.name).sort();
 
@@ -1369,7 +1382,7 @@ export function measure(repos, { ref, suffix }) {
 // ---------- command line ----------
 
 export function parseArgs(argv) {
-  const opts = { root: "", ref: "origin/main", suffix: "-pro", json: false };
+  const opts = { root: "", ref: "origin/main", suffix: DEFAULT_SUFFIXES, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") opts.json = true;
@@ -1384,7 +1397,7 @@ export function parseArgs(argv) {
 export function main(argv, { discoverFn = discover, measureFn = measure } = {}) {
   const opts = parseArgs(argv);
   if (!opts) {
-    console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]");
+    console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -app] [--json]");
     return 2;
   }
   const skipped = [];

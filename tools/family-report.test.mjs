@@ -46,6 +46,13 @@ test("pairEngines pairs a store app with the repo named without the suffix", () 
   ];
   const pairs = pairEngines(repos, "-pro");
   assert.deepEqual(pairs.map((p) => [p.app.name, p.engine?.name ?? null]), [["widget-pro", "widget"], ["lonely-pro", null]]);
+  const mixed = pairEngines([
+    { name: "alpha-app", isApp: true },
+    { name: "alpha", isApp: false },
+    { name: "beta-pro", isApp: true },
+    { name: "beta", isApp: false },
+  ], ["-app", "-pro"]);
+  assert.deepEqual(mixed.map((p) => [p.app.name, p.engine?.name ?? null]), [["alpha-app", "alpha"], ["beta-pro", "beta"]]);
 });
 
 test("stripRef and sumCounts parse git grep output", () => {
@@ -177,7 +184,9 @@ test("importsKitSubpath matches real imports/requires and ignores comments, rege
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
-  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: "-pro", json: false });
+  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: ["-app", "-pro"], json: false });
+  assert.deepEqual(parseArgs(["--root", "x", "--suffix", "-pro"]), { root: "x", ref: "origin/main", suffix: "-pro", json: false });
+  assert.deepEqual(parseArgs(["--root", "x", "--suffix", "-app"]), { root: "x", ref: "origin/main", suffix: "-app", json: false });
   assert.equal(parseArgs(["--ref", "main"]), null);
   assert.equal(parseArgs(["--root"]), null);
   assert.equal(parseArgs(["--root", "x", "--nope"]), null);
@@ -215,9 +224,9 @@ const PIN_A = "a".repeat(40);
 const PIN_B = "b".repeat(40);
 
 function seed(root) {
-  makeRepo(root, "Widget App", "https://github.com/example/widget-pro.git", {
+  makeRepo(root, "Widget App", "https://github.com/example/widget-app.git", {
     "app/src-tauri/tauri.conf.json": "{}\n",
-    "app/src-tauri/Cargo.toml": "[package]\nname = \"widget-pro\"\n\n[dependencies.character-kit-core]\ngit = \"https://github.com/example/character-kit\"\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"widget-app\"\n\n[dependencies.character-kit-core]\ngit = \"https://github.com/example/character-kit\"\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(&[\"a\"]))); }\n",
     "app/src-tauri/src/lib.rs": [
       "use std::net::TcpListener;",
@@ -240,9 +249,9 @@ function seed(root) {
     "src/hosts.ts": CLIENT_FILE,
     "package.json": '{ "dependencies": { "@example/character-kit": "1.0.0" } }\n',
   });
-  makeRepo(root, "Gadget App", "https://github.com/example/gadget-pro", {
+  makeRepo(root, "Gadget App", "https://github.com/example/gadget-app", {
     "app/src-tauri/tauri.conf.json": "{}\n",
-    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-pro\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n\n[package.metadata.dependencies.character-kit-core]\nignore = true\n\n[w].dependencies.character-kit-core]\nignore = true\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-app\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n\n[package.metadata.dependencies.character-kit-core]\nignore = true\n\n[w].dependencies.character-kit-core]\nignore = true\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::build() }\n",
     "app/src-tauri/src/lib.rs": "#[tauri::command]\nfn cf_deploy() {}\n",
   });
@@ -263,9 +272,9 @@ test("the report counts a seeded family", () => {
   try {
     seed(root);
     const repos = discover(root, "origin/main");
-    assert.deepEqual(repos.map((r) => r.name).sort(), ["gadget", "gadget-pro", "site", "widget", "widget-pro"]);
+    assert.deepEqual(repos.map((r) => r.name).sort(), ["gadget", "gadget-app", "site", "widget", "widget-app"]);
 
-    const { rows, detail } = measure(repos, { ref: "origin/main", suffix: "-pro" });
+    const { rows, detail } = measure(repos, { ref: "origin/main", suffix: "-app" });
     const today = Object.fromEntries(rows.map((r) => [r.id, r.today]));
 
     assert.equal(today.apps, "2, 2");
@@ -342,8 +351,8 @@ test("the report counts a seeded family", () => {
     }
 
     assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
-    assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });
-    assert.deepEqual(detail.on_kit, ["widget", "widget-pro"]);
+    assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-app": ["app/src/hosts.ts"] });
+    assert.deepEqual(detail.on_kit, ["widget", "widget-app"]);
     assert.deepEqual(detail.bare_metadata, ["widget"]);
     assert.deepEqual(detail.unpaired_apps, []);
 
@@ -369,6 +378,35 @@ test("the report counts a seeded family", () => {
       assert.deepEqual(extraReport.detail.on_kit, ["build-pro", "dev-pro", "target-pro", "ws-pro"]);
     } finally {
       rmSync(extra, { recursive: true, force: true });
+    }
+
+    const mixedRoot = mkdtempSync(join(tmpdir(), "family-report-mixed-"));
+    try {
+      makeRepo(mixedRoot, "Shared App", "https://github.com/example/shared-app.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "package.json": '{ "dependencies": { "@colorado-startups/character-kit": "^1.2.0" } }\n',
+      });
+      makeRepo(mixedRoot, "Shared Legacy", "https://github.com/example/shared-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "package.json": '{ "dependencies": { "@colorado-startups/character-kit": "^1.2.0" } }\n',
+      });
+      makeRepo(mixedRoot, "Shared", "https://github.com/example/shared.git", {
+        "package.json": '{ "dependencies": { "@colorado-startups/character-kit": "^1.2.0" } }\n',
+      });
+      makeRepo(mixedRoot, "Legacy App", "https://github.com/example/legacy-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+      });
+      makeRepo(mixedRoot, "Legacy", "https://github.com/example/legacy.git", {
+        "desktop/src-tauri/tauri.conf.json": "{}\n",
+      });
+      const mixedOpts = parseArgs(["--root", mixedRoot]);
+      const mixedReport = measure(discover(mixedRoot, mixedOpts.ref), mixedOpts);
+      const mixedToday = Object.fromEntries(mixedReport.rows.map((r) => [r.id, r.today]));
+      assert.equal(mixedToday.apps, "3, 2");
+      assert.equal(mixedToday.on_kit, "3 of 5");
+      assert.deepEqual(mixedReport.detail.engines, ["legacy", "shared"]);
+    } finally {
+      rmSync(mixedRoot, { recursive: true, force: true });
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

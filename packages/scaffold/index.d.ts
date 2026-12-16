@@ -38,6 +38,7 @@ export interface CharacterAppBlueprintInput {
   aiClients?: string[];
   distribution?: {
     linuxFree?: boolean;
+    storeApp?: boolean;
     storePro?: boolean;
     storePriceUsd?: number;
   };
@@ -69,6 +70,7 @@ export interface CharacterAppBlueprint {
   aiClients: readonly string[];
   distribution: {
     linuxFree: boolean;
+    storeApp: boolean;
     storePro: boolean;
     storePriceUsd: number;
   };
@@ -96,11 +98,15 @@ export function validateBlueprint(input: unknown): {
 
 export function generateBlueprintYaml(blueprint: CharacterAppBlueprint): string;
 export function generateEngineFiles(blueprint: CharacterAppBlueprint): Record<string, string>;
+export function generateStoreAppFiles(blueprint: CharacterAppBlueprint): Record<string, string>;
+/** @deprecated Use `generateStoreAppFiles` (`-app` Store companion naming). */
 export function generateStoreProFiles(blueprint: CharacterAppBlueprint): Record<string, string>;
 
 export function scaffoldCharacterApp(input: CharacterAppBlueprintInput): {
   ok: true;
   blueprint: CharacterAppBlueprint;
   engineFiles: Record<string, string>;
+  storeAppFiles: Record<string, string>;
+  /** @deprecated Alias for `storeAppFiles`. */
   storeProFiles: Record<string, string>;
 };
