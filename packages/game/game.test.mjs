@@ -10,6 +10,7 @@ import {
   createGameMcpTools,
   createQuestEngine,
   createStageController,
+  DEFAULT_STAGE_CSP,
   validateGlbBuffer,
 } from './index.mjs';
 
@@ -77,6 +78,75 @@ test('validateGlbBuffer accepts valid minimal GLB and rejects corrupt or over-bu
   assert.equal(validateGlbBuffer(swapped).ok, false);
 });
 
+function buildCustomGlb(mutateDoc) {
+  const base = buildMinimalGlb({ name: 'TestBeacon' });
+  const baseView = new DataView(base.buffer, base.byteOffset, base.byteLength);
+  const jsonLen = baseView.getUint32(12, true);
+  const jsonText = new TextDecoder().decode(base.subarray(20, 20 + jsonLen));
+  const doc = JSON.parse(jsonText);
+  mutateDoc(doc);
+  const binHeaderAt = 20 + jsonLen;
+  const binLen = baseView.getUint32(binHeaderAt, true);
+  const binBytes = base.subarray(binHeaderAt + 8, binHeaderAt + 8 + binLen);
+
+  const rawJson = new TextEncoder().encode(JSON.stringify(doc));
+  const jsonPad = (4 - (rawJson.byteLength % 4)) % 4;
+  const newJsonLen = rawJson.byteLength + jsonPad;
+  const totalLen = 12 + 8 + newJsonLen + 8 + binLen;
+  const out = new Uint8Array(totalLen);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, 0x46546c67, true);
+  outView.setUint32(4, 2, true);
+  outView.setUint32(8, totalLen, true);
+  outView.setUint32(12, newJsonLen, true);
+  outView.setUint32(16, 0x4e4f534a, true);
+  out.set(rawJson, 20);
+  for (let i = 0; i < jsonPad; i += 1) {
+    out[20 + rawJson.byteLength + i] = 0x20;
+  }
+  const newBinAt = 20 + newJsonLen;
+  outView.setUint32(newBinAt, binLen, true);
+  outView.setUint32(newBinAt + 4, 0x004e4942, true);
+  out.set(binBytes, newBinAt + 8);
+  return out;
+}
+
+test('validateGlbBuffer rejects multiple buffers, external buffer.uri, and invalid/external images', () => {
+  const multiBufGlb = buildCustomGlb((doc) => {
+    doc.buffers.push({ byteLength: 4 });
+  });
+  const multiBufRes = validateGlbBuffer(multiBufGlb);
+  assert.equal(multiBufRes.ok, false);
+  assert.match(multiBufRes.errors.join(' '), /at most 1 buffer/);
+
+  const extBufGlb = buildCustomGlb((doc) => {
+    doc.buffers[0].uri = 'https://evil.example/mesh.bin';
+  });
+  const extBufRes = validateGlbBuffer(extBufGlb);
+  assert.equal(extBufRes.ok, false);
+  assert.match(extBufRes.errors.join(' '), /buffer 0.*uri/);
+
+  const extImgGlb = buildCustomGlb((doc) => {
+    doc.images = [{ uri: 'https://evil.example/tex.png' }];
+  });
+  const extImgRes = validateGlbBuffer(extImgGlb);
+  assert.equal(extImgRes.ok, false);
+  assert.match(extImgRes.errors.join(' '), /image 0.*uri/);
+
+  const oobImgGlb = buildCustomGlb((doc) => {
+    doc.images = [{ bufferView: 99, mimeType: 'image/png' }];
+  });
+  const oobImgRes = validateGlbBuffer(oobImgGlb);
+  assert.equal(oobImgRes.ok, false);
+  assert.match(oobImgRes.errors.join(' '), /image 0.*out-of-bounds bufferView/);
+
+  const validImgGlb = buildCustomGlb((doc) => {
+    doc.images = [{ bufferView: 0, mimeType: 'image/png' }];
+  });
+  const validImgRes = validateGlbBuffer(validImgGlb);
+  assert.equal(validImgRes.ok, true, validImgRes.errors.join('; '));
+});
+
 test('stage controller and strict CSP HTML checker enforce controls and no inline scripts', () => {
   const stage = createStageController({ cameraAngleDeg: -45 });
   assert.equal(stage.snapshot().cameraAngleDeg, 315);
@@ -109,6 +179,87 @@ test('stage controller and strict CSP HTML checker enforce controls and no inlin
 
   const inlineHandlerHtml = '<!doctype html><html><body><button onclick="go()">Go</button></body></html>';
   assert.equal(assertStrictCspHtml(inlineHandlerHtml).ok, false);
+});
+
+test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and parser edge cases', () => {
+  assert.equal(DEFAULT_STAGE_CSP.includes("'unsafe-inline'"), false);
+  assert.equal(DEFAULT_STAGE_CSP.includes("'unsafe-eval'"), false);
+  assert.match(DEFAULT_STAGE_CSP, /default-src 'self'/);
+  assert.match(DEFAULT_STAGE_CSP, /style-src 'self'/);
+  assert.match(DEFAULT_STAGE_CSP, /base-uri 'none'/);
+  assert.match(DEFAULT_STAGE_CSP, /form-action 'none'/);
+
+  // Quote-aware > scanning
+  assert.equal(assertStrictCspHtml('<div title="a>b" onclick="alert(1)"></div>').ok, false);
+  assert.equal(assertStrictCspHtml('<script src="/a.js" data-label=">" onload="alert(1)"></script>').ok, false);
+  assert.equal(assertStrictCspHtml('<div title="a>b onclick=alert(1)">ok</div>').ok, true);
+
+  // <svg> vs <foreignObject> context tracking
+  assert.equal(
+    assertStrictCspHtml('<svg><foreignObject><textarea><script>alert(1)</script></textarea></foreignObject></svg>').ok,
+    true,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><foreignObject><svg><title/></svg><textarea><script>alert(1)</script></textarea></foreignObject></svg>').ok,
+    true,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><foreignObject/><textarea><script>alert(1)</script></textarea></svg>').ok,
+    false,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><foreignObject><button onclick="go()">Go</button></foreignObject></svg>').ok,
+    false,
+  );
+
+  // Trailing '/' ignored on HTML textarea/title/style/script
+  assert.equal(assertStrictCspHtml('<textarea/><script>alert(1)</script></textarea>').ok, true);
+  assert.equal(assertStrictCspHtml('<title/><script>alert(1)</script></title>').ok, true);
+  assert.equal(assertStrictCspHtml('<style/><script>alert(1)</script></style>').ok, true);
+  assert.equal(assertStrictCspHtml('<script src="/app.js"/>').ok, false);
+
+  // Closing tag boundary checks
+  assert.equal(assertStrictCspHtml('<textarea>hi</textareax><script>alert(1)</script></textarea>').ok, true);
+  assert.equal(assertStrictCspHtml('<script src="/app.js"></scriptx>').ok, false);
+
+  // SVG <![CDATA[...]]> scanning
+  assert.equal(
+    assertStrictCspHtml('<svg><![CDATA[ <script>alert(1)</script> <img onclick="go()"> ]]></svg>').ok,
+    true,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><![CDATA[ safe ]]></svg><script>alert(1)</script>').ok,
+    false,
+  );
+  assert.equal(
+    assertStrictCspHtml('<div><![CDATA[><script>alert(1)</script>]]></div>').ok,
+    false,
+  );
+
+  // External <script src> and unsafe URI schemes
+  for (const src of [
+    'https://evil.example/a.js',
+    'http://evil.example/a.js',
+    '//evil.example/a.js',
+    'data:text/javascript,alert(1)',
+    'javascript:alert(1)',
+    'vbscript:msgbox(1)',
+  ]) {
+    assert.equal(
+      assertStrictCspHtml(`<script src="${src}"></script>`).ok,
+      false,
+      `expected rejection for script src=${src}`,
+    );
+  }
+  assert.equal(assertStrictCspHtml('<svg><script href="https://evil.example/a.js"/></svg>').ok, false);
+
+  // javascript: and vbscript: URIs (including entity/whitespace obfuscation)
+  assert.equal(assertStrictCspHtml('<a href="javascript:alert(1)">x</a>').ok, false);
+  assert.equal(assertStrictCspHtml('<a href="vbscript:msgbox(1)">x</a>').ok, false);
+  assert.equal(assertStrictCspHtml('<a href="  &#106;ava&#x09;script:alert(1)">x</a>').ok, false);
+  assert.equal(assertStrictCspHtml('<form action="javascript:alert(1)"></form>').ok, false);
+  assert.equal(assertStrictCspHtml('<svg><a xlink:href="javascript:alert(1)">x</a></svg>').ok, false);
+  assert.equal(assertStrictCspHtml('<img src="data:image/png;base64,AAAA" alt="ok">').ok, true);
 });
 
 test('createGameMcpTools integrates directly with createMcpWorkerHandler', async () => {
@@ -165,10 +316,34 @@ test('createGameMcpTools integrates directly with createMcpWorkerHandler', async
   }));
   assert.equal(dryRes.status, 200);
   const dryJson = await dryRes.json();
+  assert.equal(dryJson.result.isError, true);
   assert.equal(dryJson.result.structuredContent.dryRun, true);
   assert.equal(dryJson.result.structuredContent.ok, false);
   assert.equal(dryJson.result.structuredContent.previewUnavailable, true);
   assert.equal(quests.isCompleted('q1'), false, 'dryRun must not mutate quest state');
+
+  const actTool = listJson.result.tools.find((t) => t.name === 'game_act');
+  assert.deepEqual(actTool.inputSchema.properties.passed, { type: 'boolean' });
+
+  const failActRes = await handler(new Request('https://example.workers.dev/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'game_act',
+        arguments: { action: 'record_audit', targetId: 'b1', evidence: 'failed check', passed: false },
+      },
+    }),
+  }));
+  assert.equal(failActRes.status, 200);
+  const failActJson = await failActRes.json();
+  assert.equal(failActJson.result.isError, true);
+  assert.equal(failActJson.result.structuredContent.ok, false);
+  assert.equal(failActJson.result.structuredContent.error, 'unsupported action');
+  assert.equal(failActJson.result.content[0].type, 'text');
 
   const previewTools = createGameMcpTools({
     getState: () => ({ mode: 'sample', xp: 0, level: 1 }),
@@ -208,4 +383,31 @@ test('createGameMcpTools integrates directly with createMcpWorkerHandler', async
   const actJson = await actRes.json();
   assert.equal(actJson.result.structuredContent.ok, true);
   assert.equal(actJson.result.structuredContent.result.xp, 120);
+
+  // Pre-formatted MCP content object is preserved without double-wrapping
+  const customContentTools = createGameMcpTools({
+    getState: () => ({ mode: 'sample', xp: 0, level: 1 }),
+    performAction: () => ({
+      content: [{ type: 'text', text: 'already formatted' }],
+      isError: false,
+      ok: false,
+    }),
+  });
+  const customHandler = createMcpWorkerHandler({
+    server: { name: 'game-kit-custom', version: '1.0.0' },
+    tools: customContentTools,
+  });
+  const customRes = await customHandler(new Request('https://example.workers.dev/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'game_act', arguments: { action: 'custom' } },
+    }),
+  }));
+  const customJson = await customRes.json();
+  assert.equal(customJson.result.content[0].text, 'already formatted');
+  assert.equal(customJson.result.isError, false);
 });

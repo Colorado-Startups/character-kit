@@ -144,6 +144,9 @@ export function createGameMcpTools(options = {}) {
             minLength: 1,
             maxLength: 512,
           },
+          passed: {
+            type: 'boolean',
+          },
           dryRun: {
             type: 'boolean',
           },
@@ -158,27 +161,38 @@ export function createGameMcpTools(options = {}) {
         openWorldHint: false,
       },
       handler: async (args, ctx) => {
+        const formatResult = (res) => {
+          if (isPlainObject(res) && res.ok === false && !Array.isArray(res.content)) {
+            return {
+              content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+              structuredContent: res,
+              isError: true,
+            };
+          }
+          return res;
+        };
+
         if (args?.dryRun === true) {
           if (typeof options.previewAction === 'function') {
-            return options.previewAction(args, ctx);
+            return formatResult(await options.previewAction(args, ctx));
           }
-          return {
+          return formatResult({
             ok: false,
             dryRun: true,
             previewUnavailable: true,
             error: 'previewAction is not configured for dryRun',
             action: args.action,
             targetId: args.targetId ?? null,
-          };
+          });
         }
         if (typeof options.performAction !== 'function') {
-          return {
+          return formatResult({
             ok: false,
             error: 'game_act handler is not configured in read-only mode',
             action: args.action,
-          };
+          });
         }
-        return options.performAction(args, ctx);
+        return formatResult(await options.performAction(args, ctx));
       },
     },
   ];
