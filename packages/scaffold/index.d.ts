@@ -39,10 +39,12 @@ export interface CharacterAppBlueprintInput {
   distribution?: {
     linuxFree?: boolean;
     storeApp?: boolean;
+    /** @deprecated Use `storeApp`. */
     storePro?: boolean;
     storePriceUsd?: number;
   };
   assetPipelines?: {
+    ossFirst?: boolean;
     models?: string[];
     optionalPaidAdapters?: {
       meshy3d?: boolean;
@@ -71,6 +73,7 @@ export interface CharacterAppBlueprint {
   distribution: {
     linuxFree: boolean;
     storeApp: boolean;
+    /** @deprecated Use `storeApp`. */
     storePro: boolean;
     storePriceUsd: number;
   };

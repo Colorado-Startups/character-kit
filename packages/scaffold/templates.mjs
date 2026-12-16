@@ -12,6 +12,10 @@ function toSnake(slug) {
   return slug.replace(/-/g, '_');
 }
 
+function truncateCodePoints(text, maxLen) {
+  return Array.from(String(text).toWellFormed()).slice(0, maxLen).join('');
+}
+
 /**
  * Generates a declarative `blueprints/<id>.yaml` configuration file.
  */
@@ -128,12 +132,17 @@ function buildWorkerModule(bp) {
     .join(',\n');
 
   return `// SPDX-License-Identifier: Apache-2.0
-import { createMcpWorkerHandler } from '@colorado-startups/character-kit/worker';
+import {
+  createMcpWorkerHandler,
+  createServerCardHandler,
+  jsonResponse,
+} from '@colorado-startups/character-kit/worker';
 import {
   createBossAuditEngine,
   createGameMcpTools,
   createQuestEngine,
   createStageController,
+  levelFromXp,
 } from '@colorado-startups/character-kit/game';
 
 export const QUEST_DEFINITIONS = ${JSON.stringify(bp.quests, null, 2)};
@@ -154,7 +163,7 @@ export function createAppState() {
       return {
         mode: stage.snapshot().mode,
         xp: q.xp + b.xp,
-        level: q.level,
+        level: levelFromXp(q.xp + b.xp),
         questDefinitions: QUEST_DEFINITIONS,
         quests: q,
         bosses: b,
@@ -184,6 +193,15 @@ export function createWorkerHandler(opts = {}) {
       if (args.action === 'complete_quest' && args.targetId && args.evidence) {
         return { ok: true, result: state.quests.completeQuest(String(args.targetId), String(args.evidence)) };
       }
+      if (args.action === 'record_boss_audit' && args.targetId && args.evidence) {
+        return {
+          ok: true,
+          result: state.bosses.recordAudit(String(args.targetId), {
+            passed: typeof args.passed === 'boolean' ? args.passed : true,
+            evidence: String(args.evidence),
+          }),
+        };
+      }
       if (args.action === 'toggle_sample_mode') {
         const nextMode = state.stage.snapshot().mode === 'sample' ? 'live' : 'sample';
         state.stage.setMode(nextMode);
@@ -197,6 +215,47 @@ export function createWorkerHandler(opts = {}) {
 ${customToolBlock}
   ];
 
+  const cardHandlers = new Map();
+  const maxCardHandlers = 32;
+  const defaultRemoteUrl = ${JSON.stringify(`https://${bp.id}-mcp.workers.dev/mcp`)};
+
+  function resolveRemoteUrl(url, runtimeCtx) {
+    if (opts.remoteUrl) return opts.remoteUrl;
+    let envUrl = typeof runtimeCtx?.env?.MCP_REMOTE_URL === 'string'
+      ? runtimeCtx.env.MCP_REMOTE_URL.trim()
+      : '';
+    while (envUrl.endsWith('/')) {
+      envUrl = envUrl.slice(0, -1);
+    }
+    if (envUrl) return envUrl;
+    if (url.protocol === 'https:') return \`\${url.origin}/mcp\`;
+    return defaultRemoteUrl;
+  }
+
+  function getServerCardHandler(remoteUrl) {
+    let handler = cardHandlers.get(remoteUrl);
+    if (handler) {
+      cardHandlers.delete(remoteUrl);
+      cardHandlers.set(remoteUrl, handler);
+      return handler;
+    }
+    if (cardHandlers.size >= maxCardHandlers) {
+      const oldestKey = cardHandlers.keys().next().value;
+      cardHandlers.delete(oldestKey);
+    }
+    handler = createServerCardHandler({
+      default: {
+        name: ${JSON.stringify(`io.github.${bp.repoOwner}/${bp.id}`)},
+        title: ${JSON.stringify(truncateCodePoints(bp.name, 100))},
+        description: ${JSON.stringify(truncateCodePoints(bp.tagline, 100))},
+        version: '0.1.0',
+        remoteUrl,
+      },
+    });
+    cardHandlers.set(remoteUrl, handler);
+    return handler;
+  }
+
   return createMcpWorkerHandler({
     server: {
       name: ${JSON.stringify(`${bp.repoOwner}/${bp.id}`)},
@@ -204,14 +263,25 @@ ${customToolBlock}
     },
     tools: [...gameTools, ...domainTools],
     auth: opts.auth ?? { mode: 'none' },
+    fallback: async (request, runtimeCtx) => {
+      const url = new URL(request.url);
+      if (request.method === 'GET' && (url.pathname === '/api/health' || url.pathname === '/health')) {
+        return jsonResponse({ ok: true, character: ${JSON.stringify(bp.id)}, version: '0.1.0' });
+      }
+      if (url.pathname === '/mcp/server-card' || url.pathname.startsWith('/mcp/')) {
+        const cardRes = await getServerCardHandler(resolveRemoteUrl(url, runtimeCtx))(request, runtimeCtx);
+        if (cardRes) return cardRes;
+      }
+      return null;
+    },
   });
 }
 
 const defaultHandler = createWorkerHandler();
 
 export default {
-  fetch(request) {
-    return defaultHandler(request);
+  fetch(request, env, ctx) {
+    return defaultHandler(request, { env, ctx });
   },
 };
 `;
@@ -377,6 +447,123 @@ if (typeof globalThis.document !== 'undefined') {
 `;
 }
 
+function buildMainCapabilityJson() {
+  return JSON.stringify(
+    {
+      identifier: 'main',
+      description: 'Main setup window capabilities (zero approval commands)',
+      windows: ['main'],
+      permissions: ['core:default', 'character-kit:default'],
+    },
+    null,
+    2,
+  ) + '\n';
+}
+
+function buildApproveCapabilityJson() {
+  return JSON.stringify(
+    {
+      identifier: 'approve',
+      description: 'Isolated native approval window capability',
+      windows: ['approve-*'],
+      permissions: [
+        'core:event:allow-listen',
+        'core:event:allow-unlisten',
+        'character-kit:approve',
+      ],
+    },
+    null,
+    2,
+  ) + '\n';
+}
+
+function buildApproveHtml(bp) {
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '  <meta charset="utf-8">',
+    '  <meta name="viewport" content="width=device-width, initial-scale=1">',
+    `  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ipc: http://ipc.localhost; connect-src ipc: http://ipc.localhost; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">`,
+    `  <title>${escapeHtml(bp.name)} Approval</title>`,
+    '  <link rel="stylesheet" href="styles.css">',
+    '</head>',
+    '<body>',
+    '  <main class="shell">',
+    `    <h1>${escapeHtml(bp.name)} Native Approval</h1>`,
+    '    <p id="seal-status">Verifying approval digest...</p>',
+    '    <pre id="seal-payload">Waiting for approval payload...</pre>',
+    '    <div class="controls">',
+    '      <button id="btn-approve" type="button" disabled>Approve</button>',
+    '      <button id="btn-cancel" type="button">Cancel</button>',
+    '    </div>',
+    '  </main>',
+    '  <script type="module" src="approve.js"></script>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+}
+
+function buildApproveJs() {
+  return [
+    '// SPDX-License-Identifier: Apache-2.0',
+    "const statusEl = document.getElementById('seal-status');",
+    "const payloadEl = document.getElementById('seal-payload');",
+    "const approveBtn = document.getElementById('btn-approve');",
+    "const cancelBtn = document.getElementById('btn-cancel');",
+    'let currentDigest = "";',
+    '',
+    'async function computeSha256Hex(payload) {',
+    "  const bytes = new TextEncoder().encode(String(payload ?? ''));",
+    "  const buffer = await globalThis.crypto.subtle.digest('SHA-256', bytes);",
+    "  return Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');",
+    '}',
+    '',
+    'function getCoreInvoke() {',
+    '  const core = globalThis.__TAURI__?.core;',
+    "  return core && typeof core.invoke === 'function' ? core.invoke.bind(core) : null;",
+    '}',
+    '',
+    'const invoke = getCoreInvoke();',
+    'if (invoke) {',
+    "  invoke('plugin:character-kit|approve_ready').then(async (view) => {",
+    "    const payload = typeof view?.payload === 'string' ? view.payload : '';",
+    "    const expected = typeof view?.digest === 'string' ? view.digest.trim().toLowerCase() : '';",
+    '    const computed = await computeSha256Hex(payload);',
+    '    if (payloadEl) payloadEl.textContent = payload;',
+    '    if (/^[0-9a-f]{64}$/.test(expected) && computed === expected) {',
+    '      currentDigest = computed;',
+    '      if (approveBtn) approveBtn.disabled = false;',
+    '      if (statusEl) statusEl.textContent = "Mirror Seal digest verified.";',
+    '    } else if (statusEl) {',
+    '      statusEl.textContent = "Mirror Seal digest verification failed.";',
+    '    }',
+    '  }).catch((err) => {',
+    '    if (payloadEl) payloadEl.textContent = "Unable to load Mirror Seal payload.";',
+    '    if (statusEl) statusEl.textContent = "Mirror Seal unavailable: " + String(err);',
+    '  });',
+    '} else if (statusEl) {',
+    '  statusEl.textContent = "Mirror Seal unavailable: tauri_unavailable";',
+    '}',
+    '',
+    'approveBtn?.addEventListener("click", () => {',
+    '  if (!invoke || !currentDigest) return;',
+    '  approveBtn.disabled = true;',
+    "  invoke('plugin:character-kit|approve_answer', { approved: true, digest: currentDigest }).catch((err) => {",
+    '    approveBtn.disabled = false;',
+    '    if (statusEl) statusEl.textContent = "Approval failed: " + String(err);',
+    '  });',
+    '});',
+    '',
+    'cancelBtn?.addEventListener("click", () => {',
+    '  if (!invoke) { window.close(); return; }',
+    "  invoke('plugin:character-kit|approve_answer', { approved: false, digest: currentDigest }).catch(() => window.close());",
+    '});',
+    '',
+  ].join('\n');
+}
+
 function buildEngineConformanceTest(bp) {
   return `// SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
@@ -422,7 +609,7 @@ export function generateEngineFiles(bp) {
         compatibility_date: '2026-12-01',
         assets: {
           directory: '../game/public',
-          run_worker_first: ['/mcp', '/api/*'],
+          run_worker_first: ['/mcp', '/mcp/server-card', '/api/*', '/health'],
         },
       },
       null,
@@ -431,14 +618,16 @@ export function generateEngineFiles(bp) {
     'game/public/index.html': buildStageHtml(bp),
     'game/public/styles.css': buildStageCss(),
     'game/public/app.mjs': buildStageAppJs(bp),
+    'game/public/approve.html': buildApproveHtml(bp),
+    'game/public/approve.js': buildApproveJs(),
     'pack/pack.config.json': JSON.stringify(
       {
         slug: bp.id,
         clientIds: [...bp.aiClients],
         serverJson: {
           name: `io.github.${bp.repoOwner}/${bp.id}`,
-          title: bp.name.slice(0, 100),
-          description: bp.tagline.slice(0, 100),
+          title: truncateCodePoints(bp.name, 100),
+          description: truncateCodePoints(bp.tagline, 100),
           version: '0.1.0',
           websiteUrl: `https://github.com/${bp.repoOwner}/${bp.id}`,
           repository: {
@@ -552,18 +741,21 @@ export function generateEngineFiles(bp) {
             },
           ],
           security: {
-            csp: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+            csp: "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
           },
         },
         bundle: {
           active: true,
           targets: ['deb', 'appimage'],
           shortDescription: bp.tagline,
+          icon: ['icons/icon.png'],
         },
       },
       null,
       2,
     ) + '\n',
+    'desktop-linux/src-tauri/capabilities/main.json': buildMainCapabilityJson(),
+    'desktop-linux/src-tauri/capabilities/approve.json': buildApproveCapabilityJson(),
     'tests/conformance.test.mjs': buildEngineConformanceTest(bp),
     '.github/workflows/ci.yml': [
       'name: ci',
@@ -723,30 +915,8 @@ export function generateStoreAppFiles(bp) {
       null,
       2,
     ) + '\n',
-    'app/src-tauri/capabilities/main.json': JSON.stringify(
-      {
-        identifier: 'main',
-        description: 'Main setup window capabilities (zero approval commands)',
-        windows: ['main'],
-        permissions: ['core:default', 'character-kit:default'],
-      },
-      null,
-      2,
-    ) + '\n',
-    'app/src-tauri/capabilities/approve.json': JSON.stringify(
-      {
-        identifier: 'approve',
-        description: 'Isolated native approval window capability',
-        windows: ['approve-*'],
-        permissions: [
-          'core:event:allow-listen',
-          'core:event:allow-unlisten',
-          'character-kit:approve',
-        ],
-      },
-      null,
-      2,
-    ) + '\n',
+    'app/src-tauri/capabilities/main.json': buildMainCapabilityJson(),
+    'app/src-tauri/capabilities/approve.json': buildApproveCapabilityJson(),
     'app/src-tauri/Entitlements.plist': [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -829,87 +999,8 @@ export function generateStoreAppFiles(bp) {
     'app/src/index.html': buildStageHtml(bp),
     'app/src/styles.css': buildStageCss(),
     'app/src/app.mjs': buildStageAppJs(bp),
-    'app/src/approve.html': [
-      '<!doctype html>',
-      '<html lang="en">',
-      '<head>',
-      '  <meta charset="utf-8">',
-      '  <meta name="viewport" content="width=device-width, initial-scale=1">',
-      `  <meta http-equiv="Content-Security-Policy" content="default-src 'self' ipc: http://ipc.localhost; connect-src ipc: http://ipc.localhost; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">`,
-      `  <title>${escapeHtml(bp.name)} Approval</title>`,
-      '  <link rel="stylesheet" href="styles.css">',
-      '</head>',
-      '<body>',
-      '  <main class="shell">',
-      `    <h1>${escapeHtml(bp.name)} Native Approval</h1>`,
-      '    <p id="seal-status">Verifying approval digest...</p>',
-      '    <pre id="seal-payload">Waiting for approval payload...</pre>',
-      '    <div class="controls">',
-      '      <button id="btn-approve" type="button" disabled>Approve</button>',
-      '      <button id="btn-cancel" type="button">Cancel</button>',
-      '    </div>',
-      '  </main>',
-      '  <script type="module" src="approve.js"></script>',
-      '</body>',
-      '</html>',
-      '',
-    ].join('\n'),
-    'app/src/approve.js': [
-      '// SPDX-License-Identifier: Apache-2.0',
-      "const statusEl = document.getElementById('seal-status');",
-      "const payloadEl = document.getElementById('seal-payload');",
-      "const approveBtn = document.getElementById('btn-approve');",
-      "const cancelBtn = document.getElementById('btn-cancel');",
-      'let currentDigest = "";',
-      '',
-      'async function computeSha256Hex(payload) {',
-      "  const bytes = new TextEncoder().encode(String(payload ?? ''));",
-      "  const buffer = await globalThis.crypto.subtle.digest('SHA-256', bytes);",
-      "  return Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');",
-      '}',
-      '',
-      'function getCoreInvoke() {',
-      '  const core = globalThis.__TAURI__?.core;',
-      "  return core && typeof core.invoke === 'function' ? core.invoke.bind(core) : null;",
-      '}',
-      '',
-      'const invoke = getCoreInvoke();',
-      'if (invoke) {',
-      "  invoke('plugin:character-kit|approve_ready').then(async (view) => {",
-      "    const payload = typeof view?.payload === 'string' ? view.payload : '';",
-      "    const expected = typeof view?.digest === 'string' ? view.digest.trim().toLowerCase() : '';",
-      '    const computed = await computeSha256Hex(payload);',
-      '    if (payloadEl) payloadEl.textContent = payload;',
-      '    if (/^[0-9a-f]{64}$/.test(expected) && computed === expected) {',
-      '      currentDigest = computed;',
-      '      if (approveBtn) approveBtn.disabled = false;',
-      '      if (statusEl) statusEl.textContent = "Mirror Seal digest verified.";',
-      '    } else if (statusEl) {',
-      '      statusEl.textContent = "Mirror Seal digest verification failed.";',
-      '    }',
-      '  }).catch((err) => {',
-      '    if (payloadEl) payloadEl.textContent = "Unable to load Mirror Seal payload.";',
-      '    if (statusEl) statusEl.textContent = "Mirror Seal unavailable: " + String(err);',
-      '  });',
-      '} else if (statusEl) {',
-      '  statusEl.textContent = "Mirror Seal unavailable: tauri_unavailable";',
-      '}',
-      '',
-      'approveBtn?.addEventListener("click", () => {',
-      '  if (!invoke || !currentDigest) return;',
-      '  approveBtn.disabled = true;',
-      "  invoke('plugin:character-kit|approve_answer', { approved: true, digest: currentDigest }).catch((err) => {",
-      '    approveBtn.disabled = false;',
-      '    if (statusEl) statusEl.textContent = "Approval failed: " + String(err);',
-      '  });',
-      '});',
-      '',
-      'cancelBtn?.addEventListener("click", () => {',
-      '  if (!invoke) { window.close(); return; }',
-      "  invoke('plugin:character-kit|approve_answer', { approved: false, digest: currentDigest }).catch(() => window.close());",
-      '});',
-      '',
-    ].join('\n'),
+    'app/src/approve.html': buildApproveHtml(bp),
+    'app/src/approve.js': buildApproveJs(),
     'scripts/prepare-bundle.mjs': [
       '// SPDX-License-Identifier: Apache-2.0',
       "import { createHash } from 'node:crypto';",
@@ -985,5 +1076,5 @@ export function generateStoreAppFiles(bp) {
   };
 }
 
-/** Backwards-compatible alias for `generateStoreAppFiles`. */
+/** @deprecated Backwards-compatible alias for `generateStoreAppFiles`. */
 export const generateStoreProFiles = generateStoreAppFiles;
