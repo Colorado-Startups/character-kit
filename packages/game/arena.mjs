@@ -40,7 +40,7 @@ const DEFAULT_TRIAGE_ACTIONS = Object.freeze([
 
 /**
  * Creates a headless keyboard-first Triage Deck review queue with clarity streak,
- * combo multiplier, undo/skip history, prototype-key rejection, and optional GameSession XP hook.
+ * combo multiplier, undo/skip history, prototype-key rejection, and deferred GameSession XP finalization.
  */
 export function createTriageDeck(options = {}) {
   if (options !== undefined && !isPlainObject(options)) {
@@ -147,9 +147,11 @@ export function createTriageDeck(options = {}) {
 
   let clarityStreak = 0;
   let score = 0;
+  let finalized = false;
   const decisions = [];
   const skipped = [];
   const history = [];
+  const committedQuests = [];
 
   const comboFromStreak = (streak) => {
     if (streak <= 1) return 1;
@@ -170,6 +172,7 @@ export function createTriageDeck(options = {}) {
     comboMultiplier: comboFromStreak(clarityStreak),
     score,
     done: pending.length === 0,
+    finalized,
     current: current(),
     decisions: decisions.map((d) => ({ ...d, details: { ...d.details } })),
     actions: normalizedActions.map((a) => ({ ...a })),
@@ -188,10 +191,27 @@ export function createTriageDeck(options = {}) {
       assertNoUnsafeKeys(details, 'act details');
     }
 
+    if (finalized) {
+      return {
+        ok: false,
+        finalized: true,
+        done: pending.length === 0,
+        itemId: null,
+        actionId: cleanActionId,
+        clarityStreak,
+        comboMultiplier: comboFromStreak(clarityStreak),
+        points: 0,
+        score,
+        remaining: pending.length,
+        questResult: null,
+      };
+    }
+
     const item = pending.shift();
     if (!item) {
       return {
         ok: false,
+        finalized: false,
         done: true,
         itemId: null,
         actionId: cleanActionId,
@@ -212,15 +232,8 @@ export function createTriageDeck(options = {}) {
     const points = Math.round(baseXp * comboMultiplier);
     score += points;
 
-    let questResult = null;
-    if (
-      session
-      && typeof session.completeQuest === 'function'
-      && item.questId
-      && action.completeQuest
-    ) {
-      questResult = session.completeQuest(item.questId, `triage:${item.id}:${cleanActionId}`);
-    }
+    const questId = item.questId && action.completeQuest ? item.questId : null;
+    const questEvidence = questId ? `triage:${item.id}:${cleanActionId}` : null;
 
     decisions.push({
       itemId: item.id,
@@ -228,12 +241,15 @@ export function createTriageDeck(options = {}) {
       clarityStreak,
       comboMultiplier,
       points,
+      questId,
+      questEvidence,
       details: details ? { ...details } : {},
     });
     history.push({ kind: 'act', item, prevStreak, prevScore });
 
     return {
       ok: true,
+      finalized: false,
       done: pending.length === 0,
       itemId: item.id,
       actionId: cleanActionId,
@@ -242,15 +258,30 @@ export function createTriageDeck(options = {}) {
       points,
       score,
       remaining: pending.length,
-      questResult,
+      questResult: null,
     };
   };
 
   const skip = () => {
+    if (finalized) {
+      return {
+        ok: false,
+        finalized: true,
+        done: pending.length === 0,
+        itemId: null,
+        skipped: false,
+        clarityStreak,
+        comboMultiplier: comboFromStreak(clarityStreak),
+        score,
+        remaining: pending.length,
+      };
+    }
+
     const item = pending.shift();
     if (!item) {
       return {
         ok: false,
+        finalized: false,
         done: true,
         itemId: null,
         skipped: false,
@@ -274,6 +305,7 @@ export function createTriageDeck(options = {}) {
 
     return {
       ok: true,
+      finalized: false,
       done: pending.length === 0,
       itemId: item.id,
       skipped: true,
@@ -285,10 +317,23 @@ export function createTriageDeck(options = {}) {
   };
 
   const undo = () => {
+    if (finalized) {
+      return {
+        ok: false,
+        finalized: true,
+        restoredItemId: null,
+        clarityStreak,
+        comboMultiplier: comboFromStreak(clarityStreak),
+        score,
+        current: current(),
+      };
+    }
+
     const frame = history.pop();
     if (!frame) {
       return {
         ok: false,
+        finalized: false,
         restoredItemId: null,
         clarityStreak,
         comboMultiplier: comboFromStreak(clarityStreak),
@@ -315,6 +360,7 @@ export function createTriageDeck(options = {}) {
 
     return {
       ok: true,
+      finalized: false,
       restoredItemId: frame.item.id,
       clarityStreak,
       comboMultiplier: comboFromStreak(clarityStreak),
@@ -323,11 +369,50 @@ export function createTriageDeck(options = {}) {
     };
   };
 
+  const finalize = () => {
+    if (finalized) {
+      return {
+        ok: true,
+        alreadyFinalized: true,
+        finalized: true,
+        reviewedCount: decisions.length,
+        skippedCount: skipped.length,
+        score,
+        committedQuests: committedQuests.map((q) => ({ ...q })),
+      };
+    }
+
+    finalized = true;
+    history.length = 0;
+
+    if (session && typeof session.completeQuest === 'function') {
+      for (const decision of decisions) {
+        if (decision.questId && decision.questEvidence) {
+          const res = session.completeQuest(decision.questId, decision.questEvidence);
+          committedQuests.push({ ...res });
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      alreadyFinalized: false,
+      finalized: true,
+      reviewedCount: decisions.length,
+      skippedCount: skipped.length,
+      score,
+      committedQuests: committedQuests.map((q) => ({ ...q })),
+    };
+  };
+
   const handleKey = (rawKey) => {
-    if (typeof rawKey !== 'string' || !rawKey.trim()) {
+    if (typeof rawKey !== 'string' || rawKey.length === 0) {
       throw new TypeError('handleKey expects a non-empty key string');
     }
-    const normalized = rawKey.trim().toLowerCase();
+    const normalized = rawKey === ' ' ? 'space' : rawKey.trim().toLowerCase();
+    if (!normalized) {
+      throw new TypeError('handleKey expects a non-empty key string');
+    }
     const action = actionsByKey.get(normalized);
     if (action) {
       return act(action.id);
@@ -354,6 +439,7 @@ export function createTriageDeck(options = {}) {
     act,
     skip,
     undo,
+    finalize,
     handleKey,
     snapshot,
   };
@@ -388,6 +474,13 @@ function serializeEnvelopePayload(envelope) {
   return { payload, explicitId, providedDigest };
 }
 
+function queueOptsForDuration(deferMs) {
+  if (deferMs >= 1000 && deferMs % 1000 === 0) {
+    return { intervalMs: 1000, countdownSeconds: deferMs / 1000 };
+  }
+  return { intervalMs: deferMs, countdownSeconds: 1 };
+}
+
 /**
  * Creates a Wax Seal Approval Gate (Sign-Off Gate) backed by ../app/approve.mjs
  * SHA-256 envelope verification and a configurable 10s recall window.
@@ -398,47 +491,86 @@ export function createApprovalSeal(options = {}) {
   }
   assertNoUnsafeKeys(options, 'createApprovalSeal options');
 
+  const hasCustomTiming = options.intervalMs !== undefined || options.countdownSeconds !== undefined;
+  let customIntervalMs = null;
+  let customCountdownSeconds = null;
+
+  if (hasCustomTiming) {
+    customIntervalMs = options.intervalMs === undefined ? 1000 : Number(options.intervalMs);
+    customCountdownSeconds = options.countdownSeconds === undefined ? 10 : Number(options.countdownSeconds);
+    if (!Number.isFinite(customIntervalMs) || customIntervalMs <= 0) {
+      throw new TypeError('intervalMs must be a positive number');
+    }
+    if (!Number.isInteger(customCountdownSeconds) || customCountdownSeconds < 1) {
+      throw new TypeError('countdownSeconds must be a positive integer');
+    }
+  }
+
   const defaultDeferMs = options.deferMs === undefined
-    ? 10_000
+    ? (hasCustomTiming ? customIntervalMs * customCountdownSeconds : 10_000)
     : (options.deferMs === false ? 0 : Number(options.deferMs));
   if (!Number.isFinite(defaultDeferMs) || defaultDeferMs < 0) {
     throw new TypeError('deferMs must be a non-negative finite number or false');
   }
 
-  let recallOpts;
-  if (options.intervalMs !== undefined || options.countdownSeconds !== undefined) {
-    recallOpts = {
-      intervalMs: options.intervalMs,
-      countdownSeconds: options.countdownSeconds,
-    };
-  } else if (defaultDeferMs > 0) {
-    if (defaultDeferMs >= 1000 && defaultDeferMs % 1000 === 0) {
-      recallOpts = { intervalMs: 1000, countdownSeconds: defaultDeferMs / 1000 };
-    } else {
-      recallOpts = { intervalMs: defaultDeferMs, countdownSeconds: 1 };
-    }
-  } else {
-    recallOpts = { intervalMs: 1000, countdownSeconds: 10 };
-  }
-
-  const recallQueue = createRecallQueue(recallOpts);
-  const preparedByDigest = new Map();
+  const usedIds = new Set();
+  const preparedById = new Map();
+  const preparedIdsByDigest = new Map();
   const pendingById = new Map();
+  const pendingOrder = [];
   const committed = [];
   const recalled = [];
   let seq = 0;
   let disposed = false;
 
-  const cloneRecord = (record) => ({ ...record });
+  const nextGeneratedId = () => {
+    let candidate;
+    do {
+      seq += 1;
+      candidate = `seal-${seq}`;
+    } while (usedIds.has(candidate));
+    return candidate;
+  };
+
+  const cloneRecord = (record) => {
+    const out = { ...record };
+    delete out.recallQueue;
+    return out;
+  };
+
+  const removeFromPendingOrder = (id) => {
+    const idx = pendingOrder.indexOf(id);
+    if (idx !== -1) pendingOrder.splice(idx, 1);
+  };
+
+  const popPreparedIdForDigest = (digest) => {
+    const list = preparedIdsByDigest.get(digest);
+    if (!list || list.length === 0) return null;
+    while (list.length > 0) {
+      const candidateId = list.shift();
+      if (preparedById.has(candidateId) && !pendingById.has(candidateId)) {
+        return candidateId;
+      }
+    }
+    return null;
+  };
+
+  const removePreparedDigestRef = (digest, id) => {
+    const list = preparedIdsByDigest.get(digest);
+    if (!list) return;
+    const idx = list.indexOf(id);
+    if (idx !== -1) list.splice(idx, 1);
+    if (list.length === 0) preparedIdsByDigest.delete(digest);
+  };
 
   const snapshot = () => ({
     deferMs: defaultDeferMs,
-    preparedCount: preparedByDigest.size,
-    pendingCount: recallQueue.count(),
+    preparedCount: preparedById.size,
+    pendingCount: pendingById.size,
     committedCount: committed.length,
     recalledCount: recalled.length,
-    activeIds: recallQueue.activeIds(),
-    pending: [...pendingById.values()].map(cloneRecord),
+    activeIds: [...pendingOrder],
+    pending: pendingOrder.map((id) => cloneRecord(pendingById.get(id))),
     committed: committed.map(cloneRecord),
     recalled: recalled.map(cloneRecord),
     disposed,
@@ -456,22 +588,28 @@ export function createApprovalSeal(options = {}) {
 
   const finalizeCommit = (record) => {
     pendingById.delete(record.id);
+    removeFromPendingOrder(record.id);
     const committedRecord = {
-      ...record,
+      ...cloneRecord(record),
       status: 'committed',
       committedAt: new Date().toISOString(),
     };
     committed.push(committedRecord);
     if (typeof options.onCommit === 'function') {
-      Promise.resolve(options.onCommit(cloneRecord(committedRecord))).catch(() => {});
+      try {
+        Promise.resolve(options.onCommit(cloneRecord(committedRecord))).catch(() => {});
+      } catch {
+        // Keep commit/flush resilient to synchronous listener throws.
+      }
     }
     return committedRecord;
   };
 
   const finalizeRecall = (record) => {
     pendingById.delete(record.id);
+    removeFromPendingOrder(record.id);
     const recalledRecord = {
-      ...record,
+      ...cloneRecord(record),
       status: 'recalled',
       recalledAt: new Date().toISOString(),
     };
@@ -492,6 +630,9 @@ export function createApprovalSeal(options = {}) {
         throw new TypeError('Approval Seal gate has been disposed');
       }
       const { payload, explicitId, providedDigest } = serializeEnvelopePayload(envelope);
+      if (explicitId && (preparedById.has(explicitId) || pendingById.has(explicitId) || usedIds.has(explicitId))) {
+        throw new TypeError(`Approval Seal id "${explicitId}" is already in use`);
+      }
       const digest = await computeSha256Hex(payload);
       if (providedDigest !== null) {
         const verification = await verifyApprovalEnvelope({ payload, digest: providedDigest });
@@ -499,7 +640,16 @@ export function createApprovalSeal(options = {}) {
           throw new TypeError('Approval Seal envelope digest does not match payload');
         }
       }
-      const id = explicitId || `seal-${++seq}`;
+      if (disposed) {
+        throw new TypeError('Approval Seal gate has been disposed');
+      }
+      if (explicitId && (preparedById.has(explicitId) || pendingById.has(explicitId) || usedIds.has(explicitId))) {
+        throw new TypeError(`Approval Seal id "${explicitId}" is already in use`);
+      }
+
+      const id = explicitId || nextGeneratedId();
+      usedIds.add(id);
+
       const cleanSummary = typeof summary === 'string' ? summary.trim() : String(summary ?? '');
       const record = {
         id,
@@ -509,7 +659,13 @@ export function createApprovalSeal(options = {}) {
         preparedAt: new Date().toISOString(),
         status: 'prepared',
       };
-      preparedByDigest.set(digest, record);
+      preparedById.set(id, record);
+      const list = preparedIdsByDigest.get(digest);
+      if (list) {
+        list.push(id);
+      } else {
+        preparedIdsByDigest.set(digest, [id]);
+      }
       emitChange();
       return cloneRecord(record);
     },
@@ -523,6 +679,20 @@ export function createApprovalSeal(options = {}) {
       }
       assertNoUnsafeKeys(input, 'confirm input');
 
+      const explicitId = input.id !== undefined && input.id !== null
+        ? assertSafeId(input.id, 'confirm.id')
+        : null;
+      if (explicitId && pendingById.has(explicitId)) {
+        throw new TypeError(`Approval Seal id "${explicitId}" is already pending`);
+      }
+
+      const effectiveDeferMs = input.deferMs === undefined
+        ? defaultDeferMs
+        : (input.deferMs === false ? 0 : Number(input.deferMs));
+      if (!Number.isFinite(effectiveDeferMs) || effectiveDeferMs < 0) {
+        throw new TypeError('deferMs must be a non-negative finite number or false');
+      }
+
       const payload = typeof input.payload === 'string'
         ? input.payload
         : (input.payload !== undefined ? JSON.stringify(input.payload) : '');
@@ -533,21 +703,39 @@ export function createApprovalSeal(options = {}) {
       if (!verification.verified) {
         throw new TypeError('Approval Seal digest verification failed');
       }
+      if (disposed) {
+        throw new TypeError('Approval Seal gate has been disposed');
+      }
+      if (explicitId && pendingById.has(explicitId)) {
+        throw new TypeError(`Approval Seal id "${explicitId}" is already pending`);
+      }
 
-      const preparedEntry = preparedByDigest.get(verification.computedHex) ?? null;
-      const id = input.id !== undefined && input.id !== null
-        ? assertSafeId(input.id, 'confirm.id')
-        : (preparedEntry?.id ?? `seal-${++seq}`);
+      let id = explicitId;
+      let preparedEntry = null;
+      if (id) {
+        const candidatePrepared = preparedById.get(id);
+        if (candidatePrepared && candidatePrepared.digest === verification.computedHex) {
+          preparedEntry = candidatePrepared;
+          removePreparedDigestRef(verification.computedHex, id);
+        }
+      } else {
+        const preparedId = popPreparedIdForDigest(verification.computedHex);
+        if (preparedId) {
+          id = preparedId;
+          preparedEntry = preparedById.get(preparedId) ?? null;
+        } else {
+          id = nextGeneratedId();
+        }
+      }
+
+      if (pendingById.has(id)) {
+        throw new TypeError(`Approval Seal id "${id}" is already pending`);
+      }
+      usedIds.add(id);
+
       const summary = typeof input.summary === 'string' && input.summary.trim()
         ? input.summary.trim()
         : (preparedEntry?.summary ?? id);
-
-      const effectiveDeferMs = input.deferMs === undefined
-        ? defaultDeferMs
-        : (input.deferMs === false ? 0 : Number(input.deferMs));
-      if (!Number.isFinite(effectiveDeferMs) || effectiveDeferMs < 0) {
-        throw new TypeError('deferMs must be a non-negative finite number or false');
-      }
 
       const baseRecord = {
         id,
@@ -570,14 +758,22 @@ export function createApprovalSeal(options = {}) {
         };
       }
 
+      const useCustomGateTiming = input.deferMs === undefined && hasCustomTiming;
+      const queueOpts = useCustomGateTiming
+        ? { intervalMs: customIntervalMs, countdownSeconds: customCountdownSeconds }
+        : queueOptsForDuration(effectiveDeferMs);
+      const entryQueue = createRecallQueue(queueOpts);
+
       const pendingRecord = {
         ...baseRecord,
         status: 'pending',
         deferMs: effectiveDeferMs,
+        recallQueue: entryQueue,
       };
       pendingById.set(id, pendingRecord);
+      pendingOrder.unshift(id);
 
-      recallQueue.arm({
+      entryQueue.arm({
         id,
         label: summary,
         originMode: options.originMode === 'live' ? 'live' : 'sample',
@@ -611,35 +807,28 @@ export function createApprovalSeal(options = {}) {
       if (disposed) {
         return { ok: false, id: id ?? null, status: 'not_found' };
       }
-      if (id === undefined) {
-        const top = recallQueue.current();
-        if (!top) {
-          return { ok: false, id: null, status: 'not_found' };
-        }
-        recallQueue.undoLatest();
-        return { ok: true, id: top.id, status: 'recalled' };
+      const targetId = id === undefined ? pendingOrder[0] : assertSafeId(id, 'recall id');
+      if (!targetId) {
+        return { ok: false, id: null, status: 'not_found' };
       }
-      const cleanId = assertSafeId(id, 'recall id');
-      const record = pendingById.get(cleanId);
+      const record = pendingById.get(targetId);
       if (!record) {
-        return { ok: false, id: cleanId, status: 'not_found' };
+        return { ok: false, id: targetId, status: 'not_found' };
       }
-      const cancelled = recallQueue.cancelWhere((entry) => entry.id === cleanId);
-      if (cancelled.length === 0) {
-        return { ok: false, id: cleanId, status: 'not_found' };
-      }
-      finalizeRecall(record);
-      emitChange();
-      return { ok: true, id: cleanId, status: 'recalled' };
+      record.recallQueue.undoLatest();
+      return { ok: true, id: targetId, status: 'recalled' };
     },
 
     flush() {
       if (disposed) {
         return { ok: false, committedIds: [] };
       }
-      const pendingIds = recallQueue.activeIds();
-      recallQueue.flushAll();
-      return { ok: true, committedIds: pendingIds };
+      const pendingEntries = pendingOrder.map((id) => pendingById.get(id)).filter(Boolean);
+      const committedIds = pendingEntries.map((entry) => entry.id);
+      for (const entry of pendingEntries) {
+        entry.recallQueue.flushAll();
+      }
+      return { ok: true, committedIds };
     },
 
     snapshot,
@@ -647,9 +836,13 @@ export function createApprovalSeal(options = {}) {
     dispose() {
       if (disposed) return snapshot();
       disposed = true;
-      recallQueue.cancelAll();
+      for (const entry of pendingById.values()) {
+        entry.recallQueue.cancelAll();
+      }
       pendingById.clear();
-      preparedByDigest.clear();
+      pendingOrder.length = 0;
+      preparedById.clear();
+      preparedIdsByDigest.clear();
       emitChange();
       return snapshot();
     },

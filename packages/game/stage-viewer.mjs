@@ -170,6 +170,15 @@ export function createStageViewerAdapter(options = {}) {
     defaultRenderFallback2d(options.canvas, { theme, animation, reason: fallbackReason });
   };
 
+  const disposeRenderer = async (target) => {
+    if (!target || typeof target.dispose !== 'function') return;
+    try {
+      await Promise.resolve(target.dispose());
+    } catch {
+      // Ensure renderer disposal errors never break adapter cleanup or fallback transitions.
+    }
+  };
+
   const enterFallback = (reason) => {
     state = 'fallback';
     renderMode = 'canvas2d';
@@ -196,6 +205,13 @@ export function createStageViewerAdapter(options = {}) {
   const performLoad = async () => {
     if (disposed) {
       return snapshot();
+    }
+
+    const previousRenderer = renderer;
+    renderer = null;
+    if (previousRenderer) {
+      await disposeRenderer(previousRenderer);
+      if (disposed) return snapshot();
     }
 
     if (resolveReducedMotion(options.prefersReducedMotion)) {
@@ -256,8 +272,9 @@ export function createStageViewerAdapter(options = {}) {
       return enterFallback('WebGL/WebGPU renderer loader is unavailable');
     }
 
+    let handle = null;
     try {
-      const handle = await options.loadRenderer({
+      handle = await options.loadRenderer({
         bytes,
         summary,
         stage,
@@ -267,14 +284,20 @@ export function createStageViewerAdapter(options = {}) {
       });
 
       if (disposed) {
-        if (handle && typeof handle.dispose === 'function') {
-          Promise.resolve(handle.dispose()).catch(() => {});
-        }
+        await disposeRenderer(handle);
         return snapshot();
       }
 
       if (!handle || typeof handle !== 'object' || handle.ok === false) {
+        await disposeRenderer(handle);
         return enterFallback(handle?.error || 'WebGL/WebGPU renderer initialization failed');
+      }
+
+      if (typeof handle.setTheme === 'function') {
+        handle.setTheme(theme);
+      }
+      if (typeof handle.triggerAnimation === 'function') {
+        handle.triggerAnimation(animation);
       }
 
       renderer = handle;
@@ -282,16 +305,10 @@ export function createStageViewerAdapter(options = {}) {
       renderMode = '3d';
       fallbackReason = null;
 
-      if (typeof renderer.setTheme === 'function') {
-        renderer.setTheme(theme);
-      }
-      if (typeof renderer.triggerAnimation === 'function') {
-        renderer.triggerAnimation(animation);
-      }
-
       emitChange();
       return snapshot();
     } catch (err) {
+      await disposeRenderer(handle);
       if (disposed) return snapshot();
       return enterFallback(err instanceof Error ? err.message : String(err));
     }
@@ -358,9 +375,7 @@ export function createStageViewerAdapter(options = {}) {
       disposed = true;
       const activeRenderer = renderer;
       renderer = null;
-      if (activeRenderer && typeof activeRenderer.dispose === 'function') {
-        await Promise.resolve(activeRenderer.dispose());
-      }
+      await disposeRenderer(activeRenderer);
       emitChange();
       return snapshot();
     },

@@ -4,18 +4,18 @@
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UNSAFE_CLIP_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
-const PROCEDURAL_ALIASES = Object.freeze({
-  click: 'click',
-  quest: 'questComplete',
-  questComplete: 'questComplete',
-  boss: 'bossCleared',
-  bossCleared: 'bossCleared',
-  shield: 'shieldBlocked',
-  shieldHit: 'shieldBlocked',
-  shieldBlocked: 'shieldBlocked',
-  levelUp: 'levelUp',
-  victory: 'levelUp',
-});
+const PROCEDURAL_ALIASES = new Map([
+  ['click', 'click'],
+  ['quest', 'questComplete'],
+  ['questComplete', 'questComplete'],
+  ['boss', 'bossCleared'],
+  ['bossCleared', 'bossCleared'],
+  ['shield', 'shieldBlocked'],
+  ['shieldHit', 'shieldBlocked'],
+  ['shieldBlocked', 'shieldBlocked'],
+  ['levelUp', 'levelUp'],
+  ['victory', 'levelUp'],
+]);
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -131,6 +131,11 @@ export function createProceduralSfx(options = {}) {
   let ctx = null;
 
   const factory = options.audioContextFactory ?? defaultAudioContextFactory;
+  const destinationNode = options.destinationNode ?? null;
+  const destinationResolver = typeof options.destinationResolver === 'function'
+    ? options.destinationResolver
+    : null;
+  const ownsAudioContext = options.ownsAudioContext !== false;
 
   const resolveContext = () => {
     if (muted || closed) return null;
@@ -152,14 +157,30 @@ export function createProceduralSfx(options = {}) {
     return ctx;
   };
 
-  const playPreset = (name) => {
+  const playPreset = (name, playOpts = {}) => {
     const audioCtx = resolveContext();
     if (!audioCtx) return false;
 
     const steps = PRESETS[name];
     const baseTime = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+    const resolvedDest = playOpts.destinationNode
+      ?? (destinationResolver ? destinationResolver(playOpts) : null)
+      ?? destinationNode
+      ?? audioCtx.destination;
+    const cueGain = playOpts.gain === undefined ? 1 : clampGain(Number(playOpts.gain));
+    let outputNode = resolvedDest;
 
-    for (const step of steps) {
+    if (cueGain < 1 && resolvedDest) {
+      const cueGainNode = audioCtx.createGain();
+      setAudioParam(cueGainNode.gain, cueGain, baseTime);
+      if (typeof cueGainNode.connect === 'function') {
+        cueGainNode.connect(resolvedDest);
+      }
+      outputNode = cueGainNode;
+    }
+
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i];
       const osc = audioCtx.createOscillator();
       const gainNode = audioCtx.createGain();
       const startTime = baseTime + step.delay;
@@ -181,8 +202,11 @@ export function createProceduralSfx(options = {}) {
       }
 
       osc.connect(gainNode);
-      if (audioCtx.destination) {
-        gainNode.connect(audioCtx.destination);
+      if (outputNode) {
+        gainNode.connect(outputNode);
+      }
+      if (i === steps.length - 1 && typeof playOpts.onEnded === 'function') {
+        osc.onended = playOpts.onEnded;
       }
       osc.start(startTime);
       osc.stop(endTime + 0.01);
@@ -191,20 +215,20 @@ export function createProceduralSfx(options = {}) {
   };
 
   return {
-    questComplete() {
-      return playPreset('questComplete');
+    questComplete(playOpts) {
+      return playPreset('questComplete', playOpts);
     },
-    bossCleared() {
-      return playPreset('bossCleared');
+    bossCleared(playOpts) {
+      return playPreset('bossCleared', playOpts);
     },
-    shieldBlocked() {
-      return playPreset('shieldBlocked');
+    shieldBlocked(playOpts) {
+      return playPreset('shieldBlocked', playOpts);
     },
-    levelUp() {
-      return playPreset('levelUp');
+    levelUp(playOpts) {
+      return playPreset('levelUp', playOpts);
     },
-    click() {
-      return playPreset('click');
+    click(playOpts) {
+      return playPreset('click', playOpts);
     },
     setMuted(next) {
       muted = Boolean(next);
@@ -217,7 +241,7 @@ export function createProceduralSfx(options = {}) {
       closed = true;
       const active = ctx;
       ctx = null;
-      if (active && typeof active.close === 'function') {
+      if (ownsAudioContext && active && typeof active.close === 'function') {
         await active.close();
       }
     },
@@ -324,7 +348,6 @@ export function createGameAudioBus(options = {}) {
   let activeVoiceCount = 0;
   let lastCue = null;
   let lastMode = null;
-  let proceduralResolved = false;
 
   const decodedBuffers = new Map();
   const inFlightLoads = new Map();
@@ -389,12 +412,13 @@ export function createGameAudioBus(options = {}) {
 
   const procedural = createProceduralSfx({
     muted,
-    audioContextFactory: () => {
-      const resolved = resolveContext();
-      if (resolved) {
-        proceduralResolved = true;
-      }
-      return resolved;
+    ownsAudioContext: false,
+    audioContextFactory: () => resolveContext(),
+    destinationResolver: (playOpts) => {
+      if (!ctx) return null;
+      return playOpts?.channel === 'voice'
+        ? (voiceGainNode ?? masterGainNode ?? ctx.destination)
+        : (sfxGainNode ?? masterGainNode ?? ctx.destination);
     },
   });
 
@@ -427,6 +451,7 @@ export function createGameAudioBus(options = {}) {
         const rawBytes = typeof res.arrayBuffer === 'function' ? await res.arrayBuffer() : res;
         if (closed) return null;
         const decoded = await audioCtx.decodeAudioData(rawBytes);
+        if (closed) return null;
         if (!decoded) {
           failedLoads.add(cueId);
           return null;
@@ -457,9 +482,22 @@ export function createGameAudioBus(options = {}) {
     };
   };
 
-  const playProceduralFallback = (cueId, opts = {}) => {
-    const presetName = PROCEDURAL_ALIASES[cueId] ?? PROCEDURAL_ALIASES[opts.fallbackPreset] ?? 'click';
-    const played = procedural[presetName]();
+  const playProceduralFallback = (cueId, opts = {}, channel = 'sfx', cueGainValue = 1) => {
+    const presetName = PROCEDURAL_ALIASES.get(cueId)
+      ?? (typeof opts.fallbackPreset === 'string' ? PROCEDURAL_ALIASES.get(opts.fallbackPreset) : undefined)
+      ?? 'click';
+    let endVoiceDuck = null;
+    if (channel === 'voice') {
+      endVoiceDuck = beginVoiceDuck();
+    }
+    const played = procedural[presetName]({
+      channel,
+      gain: cueGainValue,
+      ...(endVoiceDuck ? { onEnded: endVoiceDuck } : {}),
+    });
+    if (!played && endVoiceDuck) {
+      endVoiceDuck();
+    }
     lastCue = cueId;
     lastMode = played ? 'procedural' : 'headless';
     return played;
@@ -510,8 +548,11 @@ export function createGameAudioBus(options = {}) {
       if (typeof name !== 'string' || !name.trim()) {
         throw new TypeError('playCue requires a non-empty cue name');
       }
-      if (opts !== undefined && !isPlainObject(opts)) {
-        throw new TypeError('playCue options must be a plain object');
+      if (opts !== undefined) {
+        if (!isPlainObject(opts)) {
+          throw new TypeError('playCue options must be a plain object');
+        }
+        assertNoUnsafeKeys(opts, 'playCue options');
       }
       const cueId = name.trim();
       if (closed || muted) {
@@ -529,17 +570,22 @@ export function createGameAudioBus(options = {}) {
       if (opts.gain !== undefined && (!Number.isFinite(opts.gain) || opts.gain < 0)) {
         throw new TypeError('gain must be a non-negative finite number');
       }
+      const cueGainValue = opts.gain === undefined ? (clip?.gain ?? 1) : clampGain(Number(opts.gain));
 
       if (clip) {
         const audioCtx = resolveContext();
         const buffer = await loadClip(cueId);
-        if (!closed && !muted && audioCtx && buffer && typeof audioCtx.createBufferSource === 'function') {
+        if (closed || muted) {
+          lastCue = cueId;
+          lastMode = 'muted';
+          return false;
+        }
+        if (audioCtx && buffer && typeof audioCtx.createBufferSource === 'function') {
           const source = audioCtx.createBufferSource();
           source.buffer = buffer;
           const targetBus = channel === 'voice'
             ? (voiceGainNode ?? masterGainNode ?? audioCtx.destination)
             : (sfxGainNode ?? masterGainNode ?? audioCtx.destination);
-          const cueGainValue = opts.gain === undefined ? clip.gain : clampGain(Number(opts.gain));
 
           if (cueGainValue < 1 && typeof audioCtx.createGain === 'function') {
             const cueGainNode = audioCtx.createGain();
@@ -567,7 +613,12 @@ export function createGameAudioBus(options = {}) {
         }
       }
 
-      return playProceduralFallback(cueId, opts);
+      if (closed || muted) {
+        lastCue = cueId;
+        lastMode = 'muted';
+        return false;
+      }
+      return playProceduralFallback(cueId, opts, channel, cueGainValue);
     },
 
     setMuted(next) {
@@ -615,7 +666,6 @@ export function createGameAudioBus(options = {}) {
       closed = true;
       activeVoiceCount = 0;
       const activeCtx = ctx;
-      const procHadCtx = proceduralResolved;
       ctx = null;
       masterGainNode = null;
       sfxGainNode = null;
@@ -623,7 +673,7 @@ export function createGameAudioBus(options = {}) {
       decodedBuffers.clear();
       inFlightLoads.clear();
       await procedural.close();
-      if (!procHadCtx && activeCtx && typeof activeCtx.close === 'function') {
+      if (activeCtx && typeof activeCtx.close === 'function') {
         await activeCtx.close();
       }
     },

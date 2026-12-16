@@ -126,12 +126,19 @@ export interface StageController {
 
 export function createStageController(initialState?: Partial<StageSnapshot>): StageController;
 
+export interface ProceduralSfxPlayOptions {
+  channel?: 'sfx' | 'voice';
+  gain?: number;
+  destinationNode?: unknown;
+  onEnded?: () => void;
+}
+
 export interface ProceduralSfx {
-  questComplete(): boolean;
-  bossCleared(): boolean;
-  shieldBlocked(): boolean;
-  levelUp(): boolean;
-  click(): boolean;
+  questComplete(options?: ProceduralSfxPlayOptions): boolean;
+  bossCleared(options?: ProceduralSfxPlayOptions): boolean;
+  shieldBlocked(options?: ProceduralSfxPlayOptions): boolean;
+  levelUp(options?: ProceduralSfxPlayOptions): boolean;
+  click(options?: ProceduralSfxPlayOptions): boolean;
   setMuted(next: boolean): boolean;
   isMuted(): boolean;
   close(): Promise<void>;
@@ -140,6 +147,9 @@ export interface ProceduralSfx {
 export function createProceduralSfx(options?: {
   muted?: boolean;
   audioContextFactory?: (() => unknown) | null;
+  destinationNode?: unknown;
+  destinationResolver?: ((playOptions: ProceduralSfxPlayOptions) => unknown) | null;
+  ownsAudioContext?: boolean;
 }): ProceduralSfx;
 
 export interface AudioClipConfig {
@@ -273,6 +283,8 @@ export interface TriageDeckDecision {
   clarityStreak: number;
   comboMultiplier: number;
   points: number;
+  questId: string | null;
+  questEvidence: string | null;
   details: Record<string, unknown>;
 }
 
@@ -285,6 +297,7 @@ export interface TriageDeckSnapshot {
   comboMultiplier: number;
   score: number;
   done: boolean;
+  finalized: boolean;
   current: (TriageDeckItem & { title: string; summary: string; category: string; priority: number; questId: string | null; xp: number; meta: Record<string, unknown> }) | null;
   decisions: TriageDeckDecision[];
   actions: Array<Required<Pick<TriageDeckAction, 'id' | 'label' | 'clarity' | 'completeQuest'>> & { key: string | null; xp: number | undefined }>;
@@ -294,6 +307,7 @@ export interface TriageDeck {
   current(): TriageDeckSnapshot['current'];
   act(actionId: string, details?: Record<string, unknown>): {
     ok: boolean;
+    finalized: boolean;
     done: boolean;
     itemId: string | null;
     actionId: string;
@@ -306,6 +320,7 @@ export interface TriageDeck {
   };
   skip(): {
     ok: boolean;
+    finalized: boolean;
     done: boolean;
     itemId: string | null;
     skipped: boolean;
@@ -316,11 +331,21 @@ export interface TriageDeck {
   };
   undo(): {
     ok: boolean;
+    finalized: boolean;
     restoredItemId: string | null;
     clarityStreak: number;
     comboMultiplier: number;
     score: number;
     current: TriageDeckSnapshot['current'];
+  };
+  finalize(): {
+    ok: boolean;
+    alreadyFinalized: boolean;
+    finalized: boolean;
+    reviewedCount: number;
+    skippedCount: number;
+    score: number;
+    committedQuests: Array<{ questId: string; newlyCompleted: boolean; xp: number; level: number }>;
   };
   handleKey(key: string): Record<string, unknown>;
   snapshot(): TriageDeckSnapshot;

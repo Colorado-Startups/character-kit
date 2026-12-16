@@ -753,6 +753,35 @@ test('createStageViewerAdapter enforces click-to-load, GLB limits, reduced-motio
   assert.equal(disposedRenderer, 1);
   assert.equal(adapter.snapshot().disposed, true);
 
+  // Forced reload disposes old renderer before replacing or falling back, and cleans up failed init handles.
+  const forceEvents = [];
+  let forceCount = 0;
+  const forceAdapter = createStageViewerAdapter({
+    fetchGlb: () => buildMinimalGlb({ name: 'ForceStage' }),
+    loadRenderer: () => {
+      forceCount += 1;
+      const id = forceCount;
+      forceEvents.push(`create:${id}`);
+      if (id === 2) {
+        return {
+          setTheme: () => {
+            throw new Error('theme init boom');
+          },
+          dispose: () => forceEvents.push(`dispose:${id}`),
+        };
+      }
+      return {
+        dispose: () => forceEvents.push(`dispose:${id}`),
+      };
+    },
+  });
+  await forceAdapter.load();
+  assert.equal(forceAdapter.snapshot().state, 'ready');
+  const reloadFallbackSnap = await forceAdapter.load({ force: true });
+  assert.equal(reloadFallbackSnap.state, 'fallback');
+  assert.deepEqual(forceEvents, ['create:1', 'dispose:1', 'create:2', 'dispose:2']);
+  await forceAdapter.dispose();
+
   // Reduced motion enters fallback (Canvas 2D mode) without fetching GLB or initializing 3D.
   let rmFetched = 0;
   let rmRendered = 0;
@@ -970,7 +999,42 @@ test('createGameAudioBus enforces same-origin clips, ducking, master gain, and p
   assert.equal(bus.snapshot().ducked, false);
   assert.equal(gainNodes[1].lastSet, 1);
 
-  // Failed fetch and unconfigured cues automatically fall back to createProceduralSfx.
+  // Failed fetch and unconfigured cues automatically fall back to createProceduralSfx routed through bus gain nodes.
+  const sfxBusConnections = [];
+  const origCreateGain = mockCtx.createGain;
+  let routedCtxClosed = 0;
+  const routedBus = createGameAudioBus({
+    masterGain: 0.4,
+    duckGain: 0.15,
+    audioContextFactory: () => ({
+      ...mockCtx,
+      close: async () => {
+        routedCtxClosed += 1;
+      },
+      createGain: () => {
+        const g = origCreateGain();
+        g.connectedTargets = [];
+        g.connect = (t) => g.connectedTargets.push(t);
+        sfxBusConnections.push(g);
+        return g;
+      },
+    }),
+  });
+  assert.equal(await routedBus.playCue('levelUp', { gain: 0.5 }), true);
+  assert.equal(routedBus.snapshot().lastMode, 'procedural');
+  // Master, SFX, Voice, plus cue gain node + oscillator gain nodes: cueGain connects to sfxGainNode (index 1).
+  assert.equal(sfxBusConnections[0].lastSet, 0.4);
+  assert.ok(sfxBusConnections.some((n) => n.connectedTargets.includes(sfxBusConnections[1])));
+  // Prototype keys on cue name / fallbackPreset safely resolve via Map without hitting Object.prototype.
+  assert.equal(await routedBus.playCue('toString', { fallbackPreset: 'constructor' }), true);
+  assert.equal(routedBus.snapshot().lastMode, 'procedural');
+  await assert.rejects(
+    () => routedBus.playCue('click', JSON.parse('{"__proto__":{"polluted":true}}')),
+    /forbidden property/,
+  );
+  await routedBus.close();
+  assert.equal(routedCtxClosed, 1);
+
   assert.equal(await bus.playCue('brokenClip'), true);
   assert.equal(bus.snapshot().lastMode, 'procedural');
   assert.equal(await bus.playCue('levelUp'), true);
@@ -987,7 +1051,7 @@ test('createGameAudioBus enforces same-origin clips, ducking, master gain, and p
   assert.equal(await bus.playCue('questComplete'), false);
 });
 
-test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety, SHA-256 binding, and 10s recall', async () => {
+test('createTriageDeck and createApprovalSeal enforce streaks, deferred quest commit, prototype safety, SHA-256 binding, and 10s recall', async () => {
   assert.throws(
     () => createTriageDeck({ items: [{ id: '__proto__', title: 'bad' }] }),
     /reserved/,
@@ -1022,14 +1086,15 @@ test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety,
   assert.equal(act1.ok, true);
   assert.equal(act1.clarityStreak, 1);
   assert.equal(act1.comboMultiplier, 1);
-  assert.equal(session.snapshot().xp, 40);
+  // Quest XP is deferred until finalize() so undo() never leaves stale quest completion.
+  assert.equal(session.snapshot().xp, 0);
 
   const act2 = deck.handleKey('a');
   assert.equal(act2.ok, true);
   assert.equal(act2.itemId, 'item-2');
   assert.equal(act2.clarityStreak, 2);
   assert.equal(act2.comboMultiplier, 1.25);
-  assert.equal(session.snapshot().xp, 100);
+  assert.equal(session.snapshot().xp, 0);
 
   const undone = deck.undo();
   assert.equal(undone.ok, true);
@@ -1037,8 +1102,10 @@ test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety,
   assert.equal(undone.clarityStreak, 1);
   assert.equal(deck.current()?.id, 'item-2');
 
-  const skipped = deck.skip();
+  // Spacebar DOM key (' ') maps to skip cleanly and resets streak.
+  const skipped = deck.handleKey(' ');
   assert.equal(skipped.ok, true);
+  assert.equal(skipped.skipped, true);
   assert.equal(skipped.clarityStreak, 0);
   assert.equal(skipped.comboMultiplier, 1);
   assert.equal(deck.current()?.id, 'item-3');
@@ -1046,6 +1113,16 @@ test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety,
   const act3 = deck.act('reject');
   assert.equal(act3.done, true);
   assert.equal(deck.current(), null);
+
+  // Finalize commits only non-undone decisions (q-triage-1, NOT undone q-triage-2) and locks undo().
+  const fin = deck.finalize();
+  assert.equal(fin.ok, true);
+  assert.equal(fin.finalized, true);
+  assert.equal(session.snapshot().xp, 40);
+  assert.equal(session.quests.isCompleted('q-triage-1'), true);
+  assert.equal(session.quests.isCompleted('q-triage-2'), false);
+  assert.equal(deck.undo().ok, false);
+  assert.equal(deck.undo().finalized, true);
 
   // Wax Seal Approval Gate wrapping ../app/approve.mjs.
   const committedSeals = [];
@@ -1069,6 +1146,13 @@ test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety,
   const c1 = await gate.confirm({ digest: env1.digest, payload: env1.payload });
   assert.equal(c1.status, 'pending');
   assert.equal(c1.deferMs, 10_000);
+  assert.equal(gate.snapshot().pendingCount, 1);
+
+  // Duplicate active pending id is rejected before mutating pending state.
+  await assert.rejects(
+    () => gate.confirm({ id: 'op-1', digest: env1.digest, payload: env1.payload }),
+    /already pending/,
+  );
   assert.equal(gate.snapshot().pendingCount, 1);
 
   const rec1 = gate.recall('op-1');
@@ -1096,4 +1180,54 @@ test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety,
 
   gate.dispose();
   assert.equal(gate.snapshot().disposed, true);
+
+  // Regression: per-call deferMs, custom intervalMs/countdownSeconds snapshot, ID reservation,
+  // throwing onCommit during flush, and dispose() race across async verification.
+  const customGate = createApprovalSeal({ intervalMs: 25, countdownSeconds: 2 });
+  assert.equal(customGate.snapshot().deferMs, 50);
+  const pA = await customGate.prepare({ id: 'seal-1', payload: 'same-payload' }, 'Explicit seal-1');
+  const pB = await customGate.prepare({ payload: 'same-payload' }, 'Auto seal-2');
+  assert.equal(pA.id, 'seal-1');
+  assert.equal(pB.id, 'seal-2');
+  const cA = await customGate.confirm({ digest: pA.digest, payload: pA.payload, id: 'seal-1', deferMs: 120 });
+  const cB = await customGate.confirm({ digest: pB.digest, payload: pB.payload, deferMs: 20 });
+  assert.equal(cA.id, 'seal-1');
+  assert.equal(cB.id, 'seal-2');
+  await new Promise((r) => setTimeout(r, 55));
+  assert.equal(customGate.snapshot().committedCount, 1);
+  assert.equal(customGate.snapshot().pendingCount, 1);
+  assert.equal(customGate.snapshot().activeIds[0], 'seal-1');
+  customGate.dispose();
+
+  const throwingCommits = [];
+  const flushGate = createApprovalSeal({
+    deferMs: 10_000,
+    onCommit: (rec) => {
+      throwingCommits.push(rec.id);
+      if (rec.id === 'b') {
+        throw new Error('sync commit failure');
+      }
+    },
+  });
+  const fa = await flushGate.prepare({ id: 'a', payload: 'op-a' });
+  const fb = await flushGate.prepare({ id: 'b', payload: 'op-b' });
+  await flushGate.confirm({ digest: fa.digest, payload: fa.payload });
+  await flushGate.confirm({ digest: fb.digest, payload: fb.payload });
+  flushGate.flush();
+  assert.equal(flushGate.snapshot().pendingCount, 0);
+  assert.equal(flushGate.snapshot().committedCount, 2);
+  assert.deepEqual(throwingCommits.sort(), ['a', 'b']);
+  flushGate.dispose();
+
+  const raceCommits = [];
+  const raceGate = createApprovalSeal({
+    deferMs: 10,
+    onCommit: (rec) => raceCommits.push(rec.id),
+  });
+  const racePrep = await raceGate.prepare({ id: 'race-1', payload: 'race-op' });
+  const confirmPromise = raceGate.confirm({ digest: racePrep.digest, payload: racePrep.payload });
+  raceGate.dispose();
+  await assert.rejects(() => confirmPromise, /disposed/);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(raceCommits, []);
 });
