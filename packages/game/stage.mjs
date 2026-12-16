@@ -841,6 +841,50 @@ export function assertStrictCspHtml(html) {
   return { ok: errors.length === 0, errors };
 }
 
+const CAMERA_ZOOM_MIN = 0.5;
+const CAMERA_ZOOM_MAX = 3;
+const DEFAULT_CAMERA_ZOOM = 1;
+const CAMERA_PITCH_MIN = -45;
+const CAMERA_PITCH_MAX = 60;
+const DEFAULT_CAMERA_PITCH_DEG = 12;
+
+const CAMERA_PRESETS = Object.freeze({
+  hero: Object.freeze({ cameraAngleDeg: 0, cameraZoom: 1, cameraPitchDeg: 12 }),
+  orbit: Object.freeze({ cameraAngleDeg: 45, cameraZoom: 1.2, cameraPitchDeg: 20 }),
+  inspect: Object.freeze({ cameraAngleDeg: 15, cameraZoom: 2, cameraPitchDeg: 6 }),
+});
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizeAngleDeg(deg) {
+  return ((deg % 360) + 360) % 360;
+}
+
+/**
+ * Validates a glTF 2.0 binary (.glb) buffer and computes byte and triangle budget percentages.
+ */
+export function inspectGlbSummary(input, customLimits = {}) {
+  const limits = {
+    maxBytes: customLimits.maxBytes ?? DEFAULT_GLB_LIMITS.maxBytes,
+    maxTriangles: customLimits.maxTriangles ?? DEFAULT_GLB_LIMITS.maxTriangles,
+  };
+  const report = validateGlbBuffer(input, limits);
+  const byteBudgetPct = limits.maxBytes > 0
+    ? Math.round((report.bytes / limits.maxBytes) * 10000) / 100
+    : (report.bytes > 0 ? 100 : 0);
+  const triangleBudgetPct = limits.maxTriangles > 0
+    ? Math.round((report.triangles / limits.maxTriangles) * 10000) / 100
+    : (report.triangles > 0 ? 100 : 0);
+  return {
+    ...report,
+    limits,
+    byteBudgetPct,
+    triangleBudgetPct,
+  };
+}
+
 /**
  * Creates a headless 3D stage state controller for character games (motion pause, audio mute, sample/live mode).
  */
@@ -849,9 +893,25 @@ export function createStageController(initialState = {}) {
   let muted = Boolean(initialState.muted);
   let mode = initialState.mode === 'live' ? 'live' : 'sample';
   let cameraAngleDeg = Number.isFinite(initialState.cameraAngleDeg)
-    ? ((Number(initialState.cameraAngleDeg) % 360) + 360) % 360
+    ? normalizeAngleDeg(Number(initialState.cameraAngleDeg))
     : 0;
+  let cameraZoom = Number.isFinite(initialState.cameraZoom)
+    ? clamp(Number(initialState.cameraZoom), CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX)
+    : DEFAULT_CAMERA_ZOOM;
+  let cameraPitchDeg = Number.isFinite(initialState.cameraPitchDeg)
+    ? clamp(Number(initialState.cameraPitchDeg), CAMERA_PITCH_MIN, CAMERA_PITCH_MAX)
+    : DEFAULT_CAMERA_PITCH_DEG;
   let glbReport = initialState.glbReport ? { ...initialState.glbReport } : null;
+
+  const snapshot = () => ({
+    motionPaused,
+    muted,
+    mode,
+    cameraAngleDeg,
+    cameraZoom,
+    cameraPitchDeg,
+    glbReport: glbReport ? { ...glbReport } : null,
+  });
 
   return {
     setMotionPaused(next) {
@@ -881,21 +941,39 @@ export function createStageController(initialState = {}) {
       if (!Number.isFinite(deg)) {
         throw new TypeError('cameraAngleDeg must be a finite number');
       }
-      cameraAngleDeg = ((deg % 360) + 360) % 360;
+      cameraAngleDeg = normalizeAngleDeg(deg);
       return cameraAngleDeg;
+    },
+    setCameraZoom(zoom) {
+      if (!Number.isFinite(zoom)) {
+        throw new TypeError('cameraZoom must be a finite number');
+      }
+      cameraZoom = clamp(zoom, CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX);
+      return cameraZoom;
+    },
+    setCameraPitch(deg) {
+      if (!Number.isFinite(deg)) {
+        throw new TypeError('cameraPitchDeg must be a finite number');
+      }
+      cameraPitchDeg = clamp(deg, CAMERA_PITCH_MIN, CAMERA_PITCH_MAX);
+      return cameraPitchDeg;
+    },
+    applyPreset(preset) {
+      const config = typeof preset === 'string' && Object.hasOwn(CAMERA_PRESETS, preset)
+        ? CAMERA_PRESETS[preset]
+        : null;
+      if (!config) {
+        throw new TypeError(`Invalid camera preset: ${preset}`);
+      }
+      cameraAngleDeg = config.cameraAngleDeg;
+      cameraZoom = config.cameraZoom;
+      cameraPitchDeg = config.cameraPitchDeg;
+      return snapshot();
     },
     attachGlbReport(report) {
       glbReport = report ? { ...report } : null;
       return glbReport;
     },
-    snapshot() {
-      return {
-        motionPaused,
-        muted,
-        mode,
-        cameraAngleDeg,
-        glbReport: glbReport ? { ...glbReport } : null,
-      };
-    },
+    snapshot,
   };
 }

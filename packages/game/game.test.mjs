@@ -8,9 +8,13 @@ import {
   buildMinimalGlb,
   createBossAuditEngine,
   createGameMcpTools,
+  createGameSession,
+  createProceduralSfx,
   createQuestEngine,
   createStageController,
+  DEFAULT_GLB_LIMITS,
   DEFAULT_STAGE_CSP,
+  inspectGlbSummary,
   validateGlbBuffer,
 } from './index.mjs';
 
@@ -456,4 +460,207 @@ test('createGameMcpTools integrates directly with createMcpWorkerHandler', async
   const customJson = await customRes.json();
   assert.equal(customJson.result.content[0].text, 'already formatted');
   assert.equal(customJson.result.isError, false);
+});
+
+
+test('stage controller clamps cameraZoom, cameraPitchDeg, applies presets, and inspectGlbSummary computes budget percentages', () => {
+  const stage = createStageController();
+  assert.equal(stage.snapshot().cameraZoom, 1);
+  assert.equal(stage.snapshot().cameraPitchDeg, 12);
+
+  assert.equal(stage.setCameraZoom(0.1), 0.5);
+  assert.equal(stage.setCameraZoom(9), 3);
+  assert.equal(stage.setCameraZoom(1.75), 1.75);
+  assert.throws(() => stage.setCameraZoom(Number.NaN), /finite number/);
+
+  assert.equal(stage.setCameraPitch(-90), -45);
+  assert.equal(stage.setCameraPitch(120), 60);
+  assert.equal(stage.setCameraPitch(25), 25);
+  assert.throws(() => stage.setCameraPitch(Infinity), /finite number/);
+
+  const orbit = stage.applyPreset('orbit');
+  assert.equal(orbit.cameraAngleDeg, 45);
+  assert.equal(orbit.cameraZoom, 1.2);
+  assert.equal(orbit.cameraPitchDeg, 20);
+
+  const inspect = stage.applyPreset('inspect');
+  assert.equal(inspect.cameraZoom, 2);
+  assert.equal(inspect.cameraPitchDeg, 6);
+
+  const hero = stage.applyPreset('hero');
+  assert.equal(hero.cameraAngleDeg, 0);
+  assert.equal(hero.cameraZoom, 1);
+  assert.equal(hero.cameraPitchDeg, 12);
+
+  assert.throws(() => stage.applyPreset('unknown'), /Invalid camera preset/);
+
+  const clampedInit = createStageController({ cameraZoom: 10, cameraPitchDeg: -100 });
+  assert.equal(clampedInit.snapshot().cameraZoom, 3);
+  assert.equal(clampedInit.snapshot().cameraPitchDeg, -45);
+
+  const glb = buildMinimalGlb({ name: 'SummaryBeacon' });
+  const summary = inspectGlbSummary(glb);
+  assert.equal(summary.ok, true);
+  assert.equal(summary.limits.maxBytes, DEFAULT_GLB_LIMITS.maxBytes);
+  assert.equal(summary.limits.maxTriangles, DEFAULT_GLB_LIMITS.maxTriangles);
+  assert.equal(summary.byteBudgetPct, Math.round((glb.byteLength / DEFAULT_GLB_LIMITS.maxBytes) * 10000) / 100);
+  assert.equal(summary.triangleBudgetPct, Math.round((8 / DEFAULT_GLB_LIMITS.maxTriangles) * 10000) / 100);
+
+  const tightSummary = inspectGlbSummary(glb, { maxBytes: glb.byteLength, maxTriangles: 16 });
+  assert.equal(tightSummary.ok, true);
+  assert.equal(tightSummary.byteBudgetPct, 100);
+  assert.equal(tightSummary.triangleBudgetPct, 50);
+});
+
+test('createGameSession unifies quests, bosses, stage, combined XP/level, and safe JSON hydration', () => {
+  const quests = [
+    { id: 'q1', title: 'Connect AI', xp: 60 },
+    { id: 'q2', title: 'Pair Worker', xp: 90 },
+  ];
+  const bosses = [
+    { id: 'b1', title: 'CSP Guard', shield: 'Clean Hull', xp: 150 },
+  ];
+
+  const session = createGameSession({ quests, bosses, xpPerLevel: 100 });
+  assert.equal(session.snapshot().xp, 0);
+  assert.equal(session.snapshot().level, 1);
+  assert.equal(session.snapshot().mode, 'sample');
+
+  const qRes = session.completeQuest('q1', 'connected');
+  assert.equal(qRes.xp, 60);
+  assert.equal(qRes.level, 1);
+
+  const bRes = session.recordBossAudit('b1', { passed: true, evidence: 'strict csp verified' });
+  assert.equal(bRes.xp, 210);
+  assert.equal(bRes.level, 3);
+
+  assert.equal(session.toggleSampleMode(), 'live');
+  assert.equal(session.snapshot().mode, 'live');
+  assert.equal(session.snapshot().quests.demoMode, false);
+  assert.equal(session.toggleSampleMode(true), 'sample');
+  assert.equal(session.setMuted(true), true);
+  assert.equal(session.snapshot().muted, true);
+  assert.equal(session.snapshot().quests.muted, true);
+  session.setCameraZoom(2.2);
+  session.setCameraPitch(30);
+
+  const saved = session.toJSON();
+  const roundTripped = createGameSession({ quests, bosses }).fromJSON(JSON.stringify(saved));
+  assert.equal(roundTripped.snapshot().xp, 210);
+  assert.equal(roundTripped.snapshot().level, 3);
+  assert.equal(roundTripped.snapshot().muted, true);
+  assert.equal(roundTripped.snapshot().stage.cameraZoom, 2.2);
+  assert.equal(roundTripped.snapshot().stage.cameraPitchDeg, 30);
+
+  const staticHydrated = createGameSession.fromJSON(saved, { quests, bosses });
+  assert.equal(staticHydrated.snapshot().xp, 210);
+
+  // Malformed JSON / hydration inputs are rejected cleanly without mutating existing session state.
+  for (const badInput of [
+    null,
+    42,
+    [],
+    '{not-json',
+    { version: 99 },
+    { xpPerLevel: 0 },
+    { quests: 'bad' },
+    { quests: { completed: { q1: { evidence: '   ' } } } },
+    { bosses: { shields: { b1: { status: 'hacked', evidence: 'ok' } } } },
+    { bosses: { shields: { b1: { status: 'defeated', evidence: '' } } } },
+    { stage: { mode: 'admin' } },
+    { stage: { cameraZoom: 'far' } },
+    JSON.parse('{"__proto__":{"polluted":true}}'),
+  ]) {
+    assert.throws(() => roundTripped.fromJSON(badInput), TypeError);
+  }
+  assert.equal(roundTripped.snapshot().xp, 210, 'failed fromJSON must not corrupt existing session');
+});
+
+test('createProceduralSfx synthesizes WebAudio oscillator envelopes and is mute/headless safe', async () => {
+  // Headless no-op when AudioContext is unavailable.
+  const headless = createProceduralSfx({ audioContextFactory: () => null });
+  assert.equal(headless.questComplete(), false);
+  assert.equal(headless.bossCleared(), false);
+  assert.equal(headless.shieldBlocked(), false);
+  assert.equal(headless.levelUp(), false);
+  assert.equal(headless.click(), false);
+  await headless.close();
+
+  // Mock W3C AudioContext tracking oscillators, gains, mute, and close.
+  const oscillators = [];
+  let closedCount = 0;
+  let resumeCount = 0;
+  const mockCtx = {
+    currentTime: 1.5,
+    state: 'suspended',
+    destination: { id: 'dest' },
+    resume: async () => {
+      resumeCount += 1;
+      mockCtx.state = 'running';
+    },
+    close: async () => {
+      closedCount += 1;
+    },
+    createOscillator: () => {
+      const osc = {
+        type: 'sine',
+        startedAt: null,
+        stoppedAt: null,
+        connectedTo: null,
+        frequency: {
+          setValueAtTime: () => {},
+          exponentialRampToValueAtTime: () => {},
+        },
+        connect: (target) => {
+          osc.connectedTo = target;
+        },
+        start: (t) => {
+          osc.startedAt = t;
+        },
+        stop: (t) => {
+          osc.stoppedAt = t;
+        },
+      };
+      oscillators.push(osc);
+      return osc;
+    },
+    createGain: () => ({
+      gain: {
+        setValueAtTime: () => {},
+        exponentialRampToValueAtTime: () => {},
+      },
+      connect: () => {},
+    }),
+  };
+
+  let createdCount = 0;
+  const sfx = createProceduralSfx({
+    muted: true,
+    audioContextFactory: () => {
+      createdCount += 1;
+      return mockCtx;
+    },
+  });
+  assert.equal(sfx.isMuted(), true);
+  assert.equal(sfx.click(), false);
+  assert.equal(createdCount, 0, 'muted SFX must not instantiate AudioContext');
+
+  assert.equal(sfx.setMuted(false), false);
+  assert.equal(sfx.click(), true);
+  assert.equal(sfx.questComplete(), true);
+  assert.equal(sfx.bossCleared(), true);
+  assert.equal(sfx.shieldBlocked(), true);
+  assert.equal(sfx.levelUp(), true);
+  assert.equal(createdCount, 1);
+  assert.ok(resumeCount >= 1);
+  assert.equal(oscillators.length, 1 + 2 + 3 + 1 + 4);
+  for (const osc of oscillators) {
+    assert.ok(osc.connectedTo !== null);
+    assert.ok(osc.startedAt >= 1.5);
+    assert.ok(osc.stoppedAt > osc.startedAt);
+  }
+
+  await sfx.close();
+  assert.equal(closedCount, 1);
+  assert.equal(sfx.click(), false, 'closed SFX must no-op cleanly');
 });

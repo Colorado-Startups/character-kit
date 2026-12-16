@@ -35,6 +35,22 @@ export interface McpConformanceResult {
   };
 }
 
+export interface GameConformanceOptions {
+  handler: (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>;
+  baseUrl?: string;
+  mcpPath?: string;
+  serverCardPath?: string;
+  expectServerCard?: boolean;
+  html?: string;
+  glbBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
+  xpPerLevel?: number;
+}
+
+export interface GameConformanceResult {
+  passed: boolean;
+  checks: string[];
+}
+
 export interface SkeletonConformanceSpec {
   appId?: string;
   steps?: readonly string[];
@@ -56,5 +72,7 @@ export function runMcpConformance(
   handler: (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>,
   options?: McpConformanceOptions,
 ): Promise<McpConformanceResult>;
+
+export function runGameConformance(options: GameConformanceOptions): Promise<GameConformanceResult>;
 
 export function runSkeletonConformance(spec?: SkeletonConformanceSpec): Promise<SkeletonConformanceResult>;
