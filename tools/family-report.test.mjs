@@ -46,6 +46,13 @@ test("pairEngines pairs a store app with the repo named without the suffix", () 
   ];
   const pairs = pairEngines(repos, "-pro");
   assert.deepEqual(pairs.map((p) => [p.app.name, p.engine?.name ?? null]), [["widget-pro", "widget"], ["lonely-pro", null]]);
+  const mixed = pairEngines([
+    { name: "alpha-app", isApp: true },
+    { name: "alpha", isApp: false },
+    { name: "beta-pro", isApp: true },
+    { name: "beta", isApp: false },
+  ], ["-app", "-pro"]);
+  assert.deepEqual(mixed.map((p) => [p.app.name, p.engine?.name ?? null]), [["alpha-app", "alpha"], ["beta-pro", "beta"]]);
 });
 
 test("stripRef and sumCounts parse git grep output", () => {
@@ -177,8 +184,9 @@ test("importsKitSubpath matches real imports/requires and ignores comments, rege
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
-  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: "-app", json: false });
+  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: ["-app", "-pro"], json: false });
   assert.deepEqual(parseArgs(["--root", "x", "--suffix", "-pro"]), { root: "x", ref: "origin/main", suffix: "-pro", json: false });
+  assert.deepEqual(parseArgs(["--root", "x", "--suffix", "-app"]), { root: "x", ref: "origin/main", suffix: "-app", json: false });
   assert.equal(parseArgs(["--ref", "main"]), null);
   assert.equal(parseArgs(["--root"]), null);
   assert.equal(parseArgs(["--root", "x", "--nope"]), null);
