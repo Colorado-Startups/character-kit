@@ -56,9 +56,9 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  D6["✅ Track 6A-6F + Waves E-H Done<br/>9/9 Store Apps · 9/9 Engines · v1.1.8"] --> T6D["#15 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
-  D6 --> T6E["#16 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
-  D6 --> T7["#17 Track 7 (Future): Win ARM64 MSIX<br/>& Generated Client-List Slimming"]
+  D6["✅ Track 6A-6F + Waves E-H + #15 v1.2.0 Done<br/>9/9 Store Apps · 9/9 Engines · 10/10 Avatars"] --> T6D["#16 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
+  D6 --> T6E["#17 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
+  D6 --> T7["#18 Track 7 (Future): Win ARM64 MSIX<br/>& Generated Client-List Slimming"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
@@ -71,9 +71,9 @@ flowchart LR
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#15` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
-| `#16` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
-| `#17` | **7. Future Polish** | Non-blocking | Windows ARM64 MSIX bundles & slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
+| `#16` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
+| `#17` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+| `#18` | **7. Future Polish** | Non-blocking | Windows ARM64 MSIX bundles & slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
 
 ## Character Profile Pictures (`10/10` Canonical Avatars)
 
