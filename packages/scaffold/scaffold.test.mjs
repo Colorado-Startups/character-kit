@@ -1330,6 +1330,8 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
   assert.deepEqual([...parsed.prims[2].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 3, 2, 3, 1]);
 
   const drawnMatrices = [];
+  const uniform3fCalls = [];
+  const uniform1fCalls = [];
   let drawElementsCalls = 0;
   let drawArraysCalls = 0;
   const mockGl = {
@@ -1359,7 +1361,8 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
     enableVertexAttribArray() {},
     vertexAttribPointer() {},
     getUniformLocation(_p, name) { return name; },
-    uniform1f() {},
+    uniform1f(loc, val) { uniform1fCalls.push([loc, val]); },
+    uniform3f(loc, x, y, z) { uniform3fCalls.push([loc, x, y, z]); },
     uniformMatrix4fv(_loc, _trans, mat) { drawnMatrices.push([...mat]); },
     drawArrays() { drawArraysCalls += 1; },
     drawElements() { drawElementsCalls += 1; },
@@ -1369,6 +1372,29 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
   assert.equal(drawnMatrices.length, 3);
   assert.equal(drawElementsCalls, 2);
   assert.equal(drawArraysCalls, 1);
+
+  // Verify off-origin GLB centering and fitScale uniform upload + hidden CSS specificity.
+  assert.match(res.engineFiles['game/public/styles.css'], /#stageCanvas\[hidden\],\s*#stageFallbackCanvas\[hidden\]\s*\{[\s\S]*display:\s*none/);
+  const offsetGlb = buildCustomGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ translation: [0, 20, 0], mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: pos.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: pos.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+  }, Buffer.from(pos.buffer));
+  const parsedOffset = parseGlb(offsetGlb);
+  assert.ok(parsedOffset);
+  assert.deepEqual(parsedOffset.bounds.center, [0.5, 20.5, 0]);
+  assert.equal(parsedOffset.bounds.extent, 1);
+  assert.equal(parsedOffset.bounds.fitScale, 1.35);
+  uniform3fCalls.length = 0;
+  uniform1fCalls.length = 0;
+  drawStageGl(setupStageGl(mockGl, parsedOffset), { theme: 'light', cameraAngleDeg: 0, cameraPitchDeg: 12, cameraZoom: 1 });
+  assert.deepEqual(uniform3fCalls.find(([loc]) => loc === 'c'), ['c', 0.5, 20.5, 0]);
+  assert.deepEqual(uniform1fCalls.find(([loc]) => loc === 's'), ['s', 1.35]);
 
   // Verify WebGL1 OES_element_index_uint check via bootCharacterApp with separate fallback canvas.
   const tmpDir = mkdtempSync(join(tmpdir(), 'character-kit-gl1-'));
@@ -1401,6 +1427,7 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
         return null;
       },
     };
+    let fbStrokes = 0;
     const fbCanvas = {
       width: 480,
       height: 240,
@@ -1408,7 +1435,7 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
       getContext(kind) {
         fbReqs.push(kind);
         return kind === '2d'
-          ? { clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {} }
+          ? { clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { fbStrokes += 1; }, arc() {}, fill() {} }
           : null;
       },
     };
@@ -1424,6 +1451,24 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
     assert.equal(fbReqs.includes('2d'), true);
     assert.equal(gl1Canvas.hidden, true);
     assert.equal(fbCanvas.hidden, false);
+    assert.ok(fbStrokes > 0);
+
+    // Offline / blocked stage-gl.mjs import on a fresh boot must still fall back to Canvas 2D cleanly.
+    const uiOffline = appMod.bootCharacterApp({
+      getElementById: (id) => (id === 'stageCanvas' ? gl1Canvas : id === 'stageFallbackCanvas' ? fbCanvas : null),
+      querySelectorAll: () => [],
+    });
+    const strokesBeforeOffline = fbStrokes;
+    await uiOffline.loadStage({
+      glbBytes: glb,
+      importGl: () => Promise.reject(new Error('offline 3D bundle')),
+    });
+    assert.equal(uiOffline.stageStatus, 'fallback');
+    assert.equal(uiOffline.renderMode, 'canvas2d');
+    assert.equal(uiOffline.fallbackReason, '3D module unavailable');
+    assert.equal(gl1Canvas.hidden, true);
+    assert.equal(fbCanvas.hidden, false);
+    assert.ok(fbStrokes > strokesBeforeOffline);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -620,7 +620,8 @@ button[aria-pressed="true"] {
   height: auto;
   display: block;
 }
-.stage-viewport canvas[hidden] {
+#stageCanvas[hidden],
+#stageFallbackCanvas[hidden] {
   display: none;
 }
 .camera-sliders label {
@@ -749,6 +750,8 @@ export function parseGlb(raw) {
 
   const prims = [];
   let has32Bit = false;
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
   const pushMesh = (meshIdx, worldMat) => {
     const mesh = doc.meshes?.[meshIdx];
     for (const pm of mesh?.primitives || []) {
@@ -757,6 +760,18 @@ export function parseGlb(raw) {
       const pBytes = sliceAccessor(pAcc, pBv, 12);
       if (!pBytes) continue;
       const pos = new Float32Array(pBytes.buffer, pBytes.byteOffset, pAcc.count * 3);
+      for (let i = 0; i < pos.length; i += 3) {
+        const x = pos[i], y = pos[i + 1], z = pos[i + 2];
+        const wx = worldMat[0] * x + worldMat[4] * y + worldMat[8] * z + worldMat[12];
+        const wy = worldMat[1] * x + worldMat[5] * y + worldMat[9] * z + worldMat[13];
+        const wz = worldMat[2] * x + worldMat[6] * y + worldMat[10] * z + worldMat[14];
+        if (wx < min[0]) min[0] = wx;
+        if (wy < min[1]) min[1] = wy;
+        if (wz < min[2]) min[2] = wz;
+        if (wx > max[0]) max[0] = wx;
+        if (wy > max[1]) max[1] = wy;
+        if (wz > max[2]) max[2] = wz;
+      }
       const iAcc = doc.accessors?.[pm?.indices];
       const iBv = iAcc && doc.bufferViews?.[iAcc.bufferView];
       const idxSize = iAcc?.componentType === 5125 ? 4 : iAcc?.componentType === 5123 ? 2 : 0;
@@ -792,7 +807,19 @@ export function parseGlb(raw) {
     }
   }
 
-  return { bytes: bytes.byteLength, prims, has32Bit };
+  const hasBounds = Number.isFinite(min[0]) && Number.isFinite(max[0]);
+  const center = hasBounds
+    ? [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+    : [0, 0, 0];
+  const extent = hasBounds
+    ? Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 1e-4)
+    : 1;
+  return {
+    bytes: bytes.byteLength,
+    prims,
+    has32Bit,
+    bounds: { center, extent, fitScale: 1.35 / extent },
+  };
 }
 
 export function clearStageGl(gl, theme = 'light') {
@@ -812,7 +839,7 @@ export function setupStageGl(gl, mesh) {
     gl.compileShader(shader);
     return shader;
   };
-  const vsSrc = 'attribute vec3 p;uniform mat4 m;uniform float y,x,z;void main(){vec4 w=m*vec4(p,1.);float cy=cos(y),sy=sin(y),cx=cos(x),sx=sin(x);vec3 r=vec3(w.x*cy-w.z*sy,w.y,w.x*sy+w.z*cy);gl_Position=vec4(r.x*z,(r.y*cx-r.z*sx)*z,0.,2.5);}';
+  const vsSrc = 'attribute vec3 p;uniform mat4 m;uniform vec3 c;uniform float s,y,x,z;void main(){vec3 w=(m*vec4(p,1.)).xyz-c;float cy=cos(y),sy=sin(y),cx=cos(x),sx=sin(x);vec3 r=vec3(w.x*cy-w.z*sy,w.y,w.x*sy+w.z*cy)*s;gl_Position=vec4(r.x*z,(r.y*cx-r.z*sx)*z,0.,1.);}';
   const fsSrc = 'precision mediump float;void main(){gl_FragColor=vec4(.98,.75,.14,1.);}';
   const program = gl.createProgram();
   gl.attachShader(program, compile(gl.VERTEX_SHADER, vsSrc));
@@ -840,7 +867,10 @@ export function setupStageGl(gl, mesh) {
     program,
     loc,
     prims,
+    bounds: mesh.bounds || { center: [0, 0, 0], extent: 1, fitScale: 1 },
     uM: gl.getUniformLocation(program, 'm'),
+    uC: gl.getUniformLocation(program, 'c'),
+    uS: gl.getUniformLocation(program, 's'),
     uY: gl.getUniformLocation(program, 'y'),
     uX: gl.getUniformLocation(program, 'x'),
     uZ: gl.getUniformLocation(program, 'z'),
@@ -853,6 +883,9 @@ export function drawStageGl(sg, state) {
   clearStageGl(gl, state.theme);
   if (!sg.program || !sg.prims?.length) return;
   gl.useProgram(sg.program);
+  const c = sg.bounds?.center || [0, 0, 0];
+  gl.uniform3f?.(sg.uC, c[0], c[1], c[2]);
+  gl.uniform1f?.(sg.uS, sg.bounds?.fitScale ?? 1);
   gl.uniform1f(sg.uY, (state.cameraAngleDeg * Math.PI) / 180);
   gl.uniform1f(sg.uX, (state.cameraPitchDeg * Math.PI) / 180);
   gl.uniform1f(sg.uZ, state.cameraZoom);
@@ -873,40 +906,6 @@ export function drawStageGl(sg, state) {
     }
   }
 }
-export function drawStage2d(canvas, state) {
-  const ctx = canvas?.getContext?.('2d');
-  if (!ctx) return;
-  const { width: w, height: h } = canvas;
-  ctx.clearRect(0, 0, w, h);
-  if (!state.stageLoaded || state.renderMode !== 'canvas2d') return;
-  const verts = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1], [0, -1, 0]];
-  const edges = [[0, 1], [0, 2], [0, 3], [0, 4], [5, 1], [5, 2], [5, 3], [5, 4], [1, 2], [2, 3], [3, 4], [4, 1]];
-  const yaw = (state.cameraAngleDeg * Math.PI) / 180;
-  const pitch = (state.cameraPitchDeg * Math.PI) / 180;
-  const [cY, sY, cP, sP] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
-  const scale = 64 * state.cameraZoom;
-  const pts = verts.map(([vx, vy, vz]) => {
-    const rx = vx * cY - vz * sY;
-    const rz = vx * sY + vz * cY;
-    const ry = vy * cP - rz * sP;
-    const factor = scale / Math.max(1.2, (vy * sP + rz * cP + 4) * 0.35);
-    return [w / 2 + rx * factor, h / 2 - ry * factor];
-  });
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (const [a, b] of edges) {
-    ctx.moveTo(pts[a][0], pts[a][1]);
-    ctx.lineTo(pts[b][0], pts[b][1]);
-  }
-  ctx.stroke();
-  ctx.fillStyle = '#93c5fd';
-  for (const [px, py] of pts) {
-    ctx.beginPath();
-    ctx.arc(px, py, 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
 `;
 }
 
@@ -916,19 +915,8 @@ function buildStageAppJs(bp) {
 const APP_ID = ${JSON.stringify(bp.id)};
 const GLB_URL = ${JSON.stringify(`./${bp.id}.glb`)};
 const DEFAULT_STEPS = ['1 Connect AI', '2 GitHub', '3 Cloudflare', '4 Pairing Check', '5 Play'];
-const CAMERA_PRESETS = {
-  hero: { cameraAngleDeg: 0, cameraZoom: 1, cameraPitchDeg: 12 },
-  orbit: { cameraAngleDeg: 45, cameraZoom: 1.2, cameraPitchDeg: 20 },
-  inspect: { cameraAngleDeg: 15, cameraZoom: 2, cameraPitchDeg: 6 },
-};
-const CUE_PRESETS = {
-  click: [['triangle', 880, 440, 0, 0.04, 0.06]],
-  chime: [['triangle', 523.25, 0, 0, 0.08, 0.08], ['sine', 783.99, 0, 0.07, 0.14, 0.09]],
-  questComplete: [['triangle', 523.25, 0, 0, 0.09, 0.08], ['triangle', 659.25, 0, 0.08, 0.14, 0.09]],
-  bossCleared: [['triangle', 523.25, 0, 0, 0.09, 0.09], ['triangle', 783.99, 0, 0.08, 0.11, 0.1], ['sine', 1046.5, 0, 0.17, 0.2, 0.11]],
-  shieldBlocked: [['sawtooth', 210, 130, 0, 0.12, 0.07]],
-  levelUp: [['sine', 523.25, 0, 0, 0.08, 0.08], ['sine', 783.99, 0, 0.08, 0.09, 0.09], ['triangle', 1046.5, 0, 0.17, 0.2, 0.1]],
-};
+const CAMERA_PRESETS={hero:{cameraAngleDeg:0,cameraZoom:1,cameraPitchDeg:12},orbit:{cameraAngleDeg:45,cameraZoom:1.2,cameraPitchDeg:20},inspect:{cameraAngleDeg:15,cameraZoom:2,cameraPitchDeg:6}};
+const CUE_PRESETS={click:[['triangle',880,440,0,.04,.06]],chime:[['triangle',523.25,0,0,.08,.08],['sine',783.99,0,.07,.14,.09]],questComplete:[['triangle',523.25,0,0,.09,.08],['triangle',659.25,0,.08,.14,.09]],bossCleared:[['triangle',523.25,0,0,.09,.09],['triangle',783.99,0,.08,.11,.1],['sine',1046.5,0,.17,.2,.11]],shieldBlocked:[['sawtooth',210,130,0,.12,.07]],levelUp:[['sine',523.25,0,0,.08,.08],['sine',783.99,0,.08,.09,.09],['triangle',1046.5,0,.17,.2,.1]]};
 const QUEST_DEFS = ${JSON.stringify(bp.quests)};
 const BOSS_DEFS = ${JSON.stringify(bp.bossAudits)};
 const OSS_MODELS = ${JSON.stringify(bp.assetPipelines.models)};
@@ -967,6 +955,19 @@ function createWebAudioPlayer(isMuted) {
   };
 }
 
+function drawStage2d(c,s){
+  const x=c?.getContext?.('2d');if(!x)return;
+  const{width:w,height:h}=c;x.clearRect(0,0,w,h);
+  if(!s.stageLoaded||s.renderMode!=='canvas2d')return;
+  const V=[[0,1,0],[1,0,0],[0,0,1],[-1,0,0],[0,0,-1],[0,-1,0]],E=[[0,1],[0,2],[0,3],[0,4],[5,1],[5,2],[5,3],[5,4],[1,2],[2,3],[3,4],[4,1]];
+  const y=(s.cameraAngleDeg*Math.PI)/180,p=(s.cameraPitchDeg*Math.PI)/180,[cY,sY,cP,sP]=[Math.cos(y),Math.sin(y),Math.cos(p),Math.sin(p)],sc=64*s.cameraZoom;
+  const P=V.map(([vx,vy,vz])=>{const rx=vx*cY-vz*sY,rz=vx*sY+vz*cY,ry=vy*cP-rz*sP,f=sc/Math.max(1.2,(vy*sP+rz*cP+4)*.35);return[w/2+rx*f,h/2-ry*f];});
+  x.strokeStyle='#fbbf24';x.lineWidth=2;x.beginPath();
+  for(const[a,b]of E){x.moveTo(P[a][0],P[a][1]);x.lineTo(P[b][0],P[b][1]);}
+  x.stroke();x.fillStyle='#93c5fd';
+  for(const[px,py]of P){x.beginPath();x.arc(px,py,3,0,Math.PI*2);x.fill();}
+}
+
 export function bootCharacterApp(doc = globalThis.document) {
   const s = {
     mode: 'sample', theme: 'light', motionPaused: false, muted: false, activeCue: 'chime',
@@ -999,12 +1000,11 @@ export function bootCharacterApp(doc = globalThis.document) {
     s.stageLoaded = false; s.stageStatus = 'idle'; s.renderMode = 'none';
     s.glbBytes = 0; s.meshCount = 0; s.fallbackReason = null;
     if (prev === 'webgl' && glState?.gl && glMod) glMod.clearStageGl(glState.gl, s.theme);
-    else if (prev === 'canvas2d' && glMod) glMod.drawStage2d(fbCanvas || canvas, s);
+    else if (prev === 'canvas2d') drawStage2d(fbCanvas || canvas, s);
     glState = null; sync(); return s.stageStatus;
   };
 
   s.loadStage = async (opts = {}) => {
-    glMod ||= await import('./stage-gl.mjs');
     if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return enterFallback('reduced-motion');
     let raw = opts.glbBytes ?? null;
     if (!raw) {
@@ -1017,6 +1017,9 @@ export function bootCharacterApp(doc = globalThis.document) {
         else return enterFallback(\`GLB unavailable (\${res?.status ?? 'error'})\`);
       } catch { return enterFallback('GLB fetch failed'); }
     }
+    try {
+      glMod ||= await (opts.importGl ?? (() => import('./stage-gl.mjs')))();
+    } catch { return enterFallback('3D module unavailable'); }
     const mesh = glMod.parseGlb(raw);
     if (!mesh || !mesh.prims.length) return enterFallback('invalid GLB');
     let gl = canvas?.getContext?.('webgl2');
@@ -1063,7 +1066,7 @@ export function bootCharacterApp(doc = globalThis.document) {
     if (canvas) canvas.hidden = s.renderMode !== 'webgl' && Boolean(fbCanvas || !s.stageLoaded);
     if (fbCanvas) fbCanvas.hidden = s.renderMode !== 'canvas2d';
     if (s.renderMode === 'webgl' && glMod) glMod.drawStageGl(glState, s);
-    else if (s.renderMode === 'canvas2d' && glMod) glMod.drawStage2d(fbCanvas || canvas, s);
+    else if (s.renderMode === 'canvas2d') drawStage2d(fbCanvas || canvas, s);
   };
 
   loadBtn?.addEventListener('click', () => {
@@ -1167,7 +1170,7 @@ export function bootCharacterApp(doc = globalThis.document) {
       if (s.stageLoaded && !s.motionPaused) {
         s.cameraAngleDeg = (s.cameraAngleDeg + 0.5) % 360;
         if (s.renderMode === 'webgl' && glMod) glMod.drawStageGl(glState, s);
-        else if (s.renderMode === 'canvas2d' && glMod) glMod.drawStage2d(fbCanvas || canvas, s);
+        else if (s.renderMode === 'canvas2d') drawStage2d(fbCanvas || canvas, s);
       }
       globalThis.requestAnimationFrame(tick);
     };
