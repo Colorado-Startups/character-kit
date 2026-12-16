@@ -1246,7 +1246,7 @@ function grepText(repo, ref, pattern, paths, flags = []) {
 export function measure(repos, { ref, suffix }) {
   const pairs = pairEngines(repos, suffix);
   const apps = pairs.map((p) => p.app);
-  const engines = pairs.map((p) => p.engine).filter(Boolean);
+  const engines = [...new Set(pairs.map((p) => p.engine).filter(Boolean))];
   const products = [...apps, ...engines];
   const names = (list) => list.map((r) => r.name).sort();
 

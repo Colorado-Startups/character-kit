@@ -53,6 +53,13 @@ test("pairEngines pairs a store app with the repo named without the suffix", () 
     { name: "beta", isApp: false },
   ], ["-app", "-pro"]);
   assert.deepEqual(mixed.map((p) => [p.app.name, p.engine?.name ?? null]), [["alpha-app", "alpha"], ["beta-pro", "beta"]]);
+
+  const shared = measure([
+    { name: "shared-app", isApp: true, dir: join(tmpdir(), "x1") },
+    { name: "shared-pro", isApp: true, dir: join(tmpdir(), "x2") },
+    { name: "shared", isApp: false, dir: join(tmpdir(), "x3") },
+  ].map((r) => ({ ...r, files: [] })), { ref: "origin/main", suffix: ["-app", "-pro"] });
+  assert.deepEqual(shared.detail.engines, ["shared"]);
 });
 
 test("stripRef and sumCounts parse git grep output", () => {
