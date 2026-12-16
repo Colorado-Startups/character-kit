@@ -62,12 +62,32 @@ function hasForbiddenPunctuation(text) {
   return text.includes('\u2014') || text.includes(' \u2013 ');
 }
 
+function hasControlOrBidi(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      code <= 0x1f
+      || (code >= 0x7f && code <= 0x9f)
+      || code === 0x2028
+      || code === 0x2029
+      || (code >= 0x202a && code <= 0x202e)
+      || (code >= 0x2066 && code <= 0x2069)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function checkCleanText(value, label, errors) {
   if (typeof value !== 'string' || !value.trim()) {
     errors.push(`${label} must be a non-empty string`);
     return '';
   }
   const trimmed = value.trim();
+  if (hasControlOrBidi(trimmed)) {
+    errors.push(`${label} must not contain control, newline, or bidi characters`);
+  }
   if (hasForbiddenPunctuation(trimmed)) {
     errors.push(`${label} must not contain em dashes or spaced en dashes`);
   }
@@ -234,6 +254,9 @@ export function validateBlueprint(input) {
   }
 
   const rawPipelines = isPlainObject(input.assetPipelines) ? input.assetPipelines : {};
+  if (rawPipelines.ossFirst === false) {
+    errors.push('assetPipelines.ossFirst must remain true');
+  }
   const paidRaw = isPlainObject(rawPipelines.optionalPaidAdapters) ? rawPipelines.optionalPaidAdapters : {};
   const assetPipelines = Object.freeze({
     ossFirst: true,
@@ -249,6 +272,15 @@ export function validateBlueprint(input) {
       suno: Boolean(paidRaw.suno),
     }),
   });
+
+  let bundleIdPrefix = 'org.example';
+  if (input.bundleIdPrefix !== undefined) {
+    if (typeof input.bundleIdPrefix !== 'string' || !/^[a-z][a-z0-9.]+$/.test(input.bundleIdPrefix)) {
+      errors.push('bundleIdPrefix must match ^[a-z][a-z0-9.]+$');
+    } else {
+      bundleIdPrefix = input.bundleIdPrefix;
+    }
+  }
 
   const quests = normalizeQuests(input.quests, errors);
   const bossAudits = normalizeBossAudits(input.bossAudits, errors);
@@ -302,9 +334,7 @@ export function validateBlueprint(input) {
       quests,
       bossAudits,
       domainTools,
-      bundleIdPrefix: typeof input.bundleIdPrefix === 'string' && /^[a-z][a-z0-9.]+$/.test(input.bundleIdPrefix)
-        ? input.bundleIdPrefix
-        : 'org.example',
+      bundleIdPrefix,
     }),
   };
 }

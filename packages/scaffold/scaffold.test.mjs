@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { validateProductLock } from '../../pin/index.mjs';
+import { buildServerJson } from '../pack/index.mjs';
 import { assertStrictCspHtml } from '../game/stage.mjs';
 import {
   scaffoldCharacterApp,
@@ -26,14 +27,19 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
 
   const badTools = validateBlueprint({
     id: 'forgemint',
-    name: 'Forgemint',
+    name: 'Forgemint\nInject',
     tagline: 'Builds verified startup playbooks.',
     disclosure: 'Forgemint is an open-source AI agent helper.',
     domainTools: ['game_state', 'bad-tool-name'],
+    bundleIdPrefix: 'BadPrefix',
+    assetPipelines: { ossFirst: false },
   });
   assert.equal(badTools.ok, false);
+  assert.ok(badTools.errors.some((e) => e.includes('control, newline')));
   assert.ok(badTools.errors.some((e) => e.includes('collides')));
   assert.ok(badTools.errors.some((e) => e.includes('domainTool')));
+  assert.ok(badTools.errors.some((e) => e.includes('bundleIdPrefix')));
+  assert.ok(badTools.errors.some((e) => e.includes('ossFirst')));
 
   const good = validateBlueprint({
     id: 'forgemint',
@@ -71,10 +77,27 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     const csp = assertStrictCspHtml(res.engineFiles['game/public/index.html']);
     assert.equal(csp.ok, true, csp.errors.join('; '));
 
-    // Generated product.lock passes pin validator
+    // Generated product.lock passes pin validator with deterministic updated_at
     const parsedLock = JSON.parse(res.storeProFiles['product.lock']);
+    assert.equal(parsedLock.updated_at, '2026-12-15T00:00:00Z');
     const lockCheck = validateProductLock(parsedLock, { expectedRepo: `example-org/sample-${archetype}` });
     assert.equal(lockCheck.ok, true, lockCheck.errors.join('; '));
+
+    // Generated pack config passes buildServerJson and AppxManifest keeps only the 4 Store placeholders
+    const packCfg = JSON.parse(res.engineFiles['pack/pack.config.json']);
+    const serverJson = buildServerJson(packCfg.serverJson);
+    assert.equal(serverJson.title, `Sample ${archetype}`);
+
+    const appx = res.storeProFiles['app/src-tauri/windows/AppxManifest.xml'];
+    assert.ok(appx.includes(`Executable="sample-${archetype}-pro.exe"`));
+    const substitutedAppx = appx
+      .replaceAll('{{IDENTITY_NAME}}', 'Placeholder.App')
+      .replaceAll('{{VERSION}}', '1.0.0.0')
+      .replaceAll('{{PUBLISHER}}', 'CN=Placeholder')
+      .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder');
+    assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(substitutedAppx), false);
+    assert.ok(res.storeProFiles['app/src-tauri/src/main.rs']);
+    assert.ok(res.desktopLinux !== false && res.engineFiles['desktop-linux/src-tauri/src/main.rs']);
 
     // Zero em dashes anywhere in generated files
     for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeProFiles })) {

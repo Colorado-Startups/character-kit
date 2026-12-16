@@ -61,7 +61,7 @@ function buildEnginePackageJson(bp) {
       type: 'module',
       scripts: {
         test: 'node --test "tests/*.test.mjs"',
-        pack: 'npx character-kit-pack --config pack/pack.config.json --out dist --server-json --mcpb --openai-zip',
+        pack: 'node scripts/package-packs.mjs',
       },
       dependencies: {
         '@colorado-startups/character-kit': `^${bp.kitVersion}`,
@@ -365,14 +365,63 @@ export function generateEngineFiles(bp) {
     'pack/pack.config.json': JSON.stringify(
       {
         slug: bp.id,
-        name: bp.name,
-        description: bp.tagline,
-        repositoryUrl: `https://github.com/${bp.repoOwner}/${bp.id}`,
         clientIds: [...bp.aiClients],
+        serverJson: {
+          name: `io.github.${bp.repoOwner}/${bp.id}`,
+          title: bp.name,
+          description: bp.tagline,
+          version: '0.1.0',
+          websiteUrl: `https://github.com/${bp.repoOwner}/${bp.id}`,
+          repository: {
+            url: `https://github.com/${bp.repoOwner}/${bp.id}`,
+            source: 'github',
+          },
+          remotes: [
+            {
+              type: 'streamable-http',
+              url: `https://${bp.id}-mcp.{subdomain}.workers.dev/mcp`,
+              variables: {
+                subdomain: {
+                  description: 'Your Cloudflare Workers subdomain',
+                  isRequired: true,
+                },
+              },
+            },
+          ],
+        },
       },
       null,
       2,
     ) + '\n',
+    'scripts/package-packs.mjs': [
+      '// SPDX-License-Identifier: Apache-2.0',
+      "import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';",
+      "import { buildServerJson } from '@colorado-startups/character-kit/pack';",
+      '',
+      "const cfg = JSON.parse(readFileSync(new URL('../pack/pack.config.json', import.meta.url), 'utf8'));",
+      "mkdirSync(new URL('../dist', import.meta.url), { recursive: true });",
+      "const serverJson = buildServerJson(cfg.serverJson);",
+      "writeFileSync(new URL('../dist/server.json', import.meta.url), `${JSON.stringify(serverJson, null, 2)}\\n`, 'utf8');",
+      '',
+    ].join('\n'),
+    'desktop-linux/src-tauri/src/main.rs': [
+      '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]',
+      '',
+      'fn main() {',
+      `    ${snake}_lib::run();`,
+      '}',
+      '',
+    ].join('\n'),
+    'desktop-linux/src-tauri/src/lib.rs': [
+      '#[cfg_attr(mobile, tauri::mobile_entry_point)]',
+      'pub fn run() {',
+      '    tauri::Builder::default()',
+      '        .plugin(tauri_plugin_character_kit::init())',
+      '        .run(tauri::generate_context!())',
+      '        .expect("error while running tauri application");',
+      '}',
+      '',
+    ].join('\n'),
     'desktop-linux/src-tauri/Cargo.toml': [
       '[package]',
       `name = "${bp.id}"`,
@@ -473,11 +522,14 @@ export function generateEngineFiles(bp) {
  */
 export function generateStoreProFiles(bp) {
   const snake = toSnake(bp.id);
+  const safeDisplayName = escapeHtml(`${bp.name} App`);
+  const safeDescription = escapeHtml(bp.tagline);
+  const safeExe = escapeHtml(`${bp.id}-pro.exe`);
   const lockJson = formatProductLock({
     repo: `${bp.repoOwner}/${bp.id}`,
     ref: 'main',
     commit: bp.engineCommitSha,
-    updated_at: '2026-12-15T00:00:00Z',
+    updatedAt: '2026-12-15T00:00:00Z',
   });
 
   return {
@@ -630,6 +682,24 @@ export function generateStoreProFiles(bp) {
       '</plist>',
       '',
     ].join('\n'),
+    'app/src-tauri/src/main.rs': [
+      '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]',
+      '',
+      'fn main() {',
+      `    ${snake}_pro_lib::run();`,
+      '}',
+      '',
+    ].join('\n'),
+    'app/src-tauri/src/lib.rs': [
+      '#[cfg_attr(mobile, tauri::mobile_entry_point)]',
+      'pub fn run() {',
+      '    tauri::Builder::default()',
+      '        .plugin(tauri_plugin_character_kit::init())',
+      '        .run(tauri::generate_context!())',
+      '        .expect("error while running tauri application");',
+      '}',
+      '',
+    ].join('\n'),
     'app/src-tauri/windows/AppxManifest.xml': [
       '<?xml version="1.0" encoding="utf-8"?>',
       '<Package',
@@ -640,17 +710,17 @@ export function generateStoreProFiles(bp) {
       '  IgnorableNamespaces="uap uap10 rescap">',
       '  <Identity Name="{{IDENTITY_NAME}}" Version="{{VERSION}}" Publisher="{{PUBLISHER}}" ProcessorArchitecture="x64" />',
       '  <Properties>',
-      '    <DisplayName>{{DISPLAY_NAME}}</DisplayName>',
+      `    <DisplayName>${safeDisplayName}</DisplayName>`,
       '    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>',
-      '    <Description>{{DESCRIPTION}}</Description>',
+      `    <Description>${safeDescription}</Description>`,
       '    <Logo>Assets\\StoreLogo.png</Logo>',
       '  </Properties>',
       '  <Resources><Resource Language="en-us" /></Resources>',
       '  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>',
       '  <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>',
       '  <Applications>',
-      '    <Application Id="{{APP_ID}}" Executable="{{EXECUTABLE}}" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">',
-      '      <uap:VisualElements DisplayName="{{DISPLAY_NAME}}" Description="{{DESCRIPTION}}" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" />',
+      `    <Application Id="App" Executable="${safeExe}" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">`,
+      `      <uap:VisualElements DisplayName="${safeDisplayName}" Description="${safeDescription}" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png" />`,
       '    </Application>',
       '  </Applications>',
       '</Package>',
