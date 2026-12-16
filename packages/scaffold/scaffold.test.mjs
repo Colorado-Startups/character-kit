@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { runGameConformance } from '../../conformance/index.mjs';
 import { validateProductLock } from '../../pin/index.mjs';
+import { DEFAULT_OSS_MODEL_IDS } from '../../registry/index.mjs';
+import { validateStoreApp } from '../../store/policy-check.mjs';
+import { assertStrictCspHtml, buildMinimalGlb } from '../game/index.mjs';
 import { buildServerJson } from '../pack/index.mjs';
-import { assertStrictCspHtml } from '../game/stage.mjs';
 import {
   generateStoreAppFiles,
   generateStoreProFiles,
@@ -52,17 +67,44 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     archetype: 'workflow',
   });
   assert.equal(good.ok, true, good.errors.join('; '));
+  assert.equal(good.blueprint.kitCommitSha, null);
   assert.equal(good.blueprint.assetPipelines.ossFirst, true);
-  assert.deepEqual(good.blueprint.assetPipelines.models, [
-    'blender-3d',
-    'blender-rigify',
-    'comfyui-flux-schnell',
-    'shap-e-mit',
-    'threejs-webgl',
-    'kokoro-webaudio',
-  ]);
+  assert.deepEqual([...good.blueprint.assetPipelines.models], [...DEFAULT_OSS_MODEL_IDS]);
   assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.meshy3d, false);
   assert.equal(good.blueprint.distribution.storePriceUsd, 99);
+
+  const validSha = 'a'.repeat(40);
+  const withSha = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    kitCommitSha: validSha,
+  });
+  assert.equal(withSha.ok, true, withSha.errors.join('; '));
+  assert.equal(withSha.blueprint.kitCommitSha, validSha);
+
+  const emptySha = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    kitCommitSha: '   ',
+  });
+  assert.equal(emptySha.ok, true, emptySha.errors.join('; '));
+  assert.equal(emptySha.blueprint.kitCommitSha, null);
+
+  for (const badSha of ['not-a-sha', 'A'.repeat(40), 123]) {
+    const res = validateBlueprint({
+      id: 'forgemint',
+      name: 'Forgemint',
+      tagline: 'Builds verified startup playbooks.',
+      disclosure: 'Forgemint is an open-source AI agent helper.',
+      kitCommitSha: badSha,
+    });
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('kitCommitSha')));
+  }
 
   const badModel = validateBlueprint({
     id: 'forgemint',
@@ -72,7 +114,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     assetPipelines: { models: ['comfyui-trellis-mit'] },
   });
   assert.equal(badModel.ok, false);
-  assert.ok(badModel.errors.some((e) => e.includes('excluded non-commercial or PRC-origin')));
+  assert.ok(badModel.errors.some((e) => e.includes('Excluded PRC or non-commercial model ID')));
 
   const badBracketModel = validateBlueprint({
     id: 'forgemint',
@@ -82,7 +124,17 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     assetPipelines: { models: ['FLUX.1 [dev]'] },
   });
   assert.equal(badBracketModel.ok, false);
-  assert.ok(badBracketModel.errors.some((e) => e.includes('flux-1-dev')));
+  assert.ok(badBracketModel.errors.some((e) => e.includes('FLUX.1 [dev]')));
+
+  const unknownModel = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    assetPipelines: { models: ['unknown-oss-tool'] },
+  });
+  assert.equal(unknownModel.ok, false);
+  assert.ok(unknownModel.errors.some((e) => e.includes('Unknown OSS creative stack tool ID')));
 });
 
 test('scaffoldCharacterApp emits deterministic files across all 5 starter archetypes', () => {
@@ -100,10 +152,13 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles['worker/src/index.mjs']);
     assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createMcpWorkerHandler'));
     assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createServerCardHandler'));
-    assert.ok(res.engineFiles['worker/src/index.mjs'].includes('levelFromXp(q.xp + b.xp)'));
+    assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createGameSession'));
     assert.ok(res.engineFiles['worker/src/index.mjs'].includes('record_boss_audit'));
     assert.ok(res.engineFiles['worker/src/index.mjs'].includes("ctx?.auth?.via === 'none'"));
     assert.equal(res.engineFiles['worker/src/index.mjs'].includes('protocolVersions'), false);
+    assert.ok(res.engineFiles['tests/conformance.test.mjs'].includes('runGameConformance'));
+    assert.ok(res.engineFiles['tests/conformance.test.mjs'].includes('runMcpConformance'));
+    assert.ok(res.engineFiles['tests/conformance.test.mjs'].includes('runSkeletonConformance'));
     const wranglerCfg = JSON.parse(res.engineFiles['worker/wrangler.jsonc']);
     assert.deepEqual(wranglerCfg.assets.run_worker_first, [
       '/mcp',
@@ -112,10 +167,19 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
       '/health',
     ]);
     assert.ok(res.engineFiles['game/public/index.html']);
+    assert.ok(res.engineFiles['game/public/index.html'].includes('data-camera-preset="hero"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('data-camera-preset="orbit"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('data-camera-preset="inspect"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="cameraZoom"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="cameraPitch"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="ossStack"'));
     assert.equal(res.engineFiles['game/public/approve.html'], res.storeAppFiles['app/src/approve.html']);
     assert.equal(res.engineFiles['game/public/approve.js'], res.storeAppFiles['app/src/approve.js']);
     assert.equal(res.engineFiles['game/public/app.mjs'].includes('@colorado-startups/'), false);
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('bootCharacterApp'));
+    assert.ok(res.engineFiles['game/public/app.mjs'].includes('AudioContext'));
+    assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.2.0'));
+    assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.2.0'));
     const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
     assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(linuxConf.app.security.csp.includes("connect-src 'self' ipc: http://ipc.localhost"));
@@ -380,4 +444,220 @@ test('scaffolded Worker serves health, server-card, combined boss/quest level, a
   const stateJson = await stateRes.json();
   assert.equal(stateJson.result.structuredContent.xp, 180);
   assert.equal(stateJson.result.structuredContent.level, 2);
+});
+
+test('workflow templates pin kitCommitSha with version comment when provided', () => {
+  const kitCommitSha = 'b'.repeat(40);
+  const res = scaffoldCharacterApp({
+    id: 'sha-pinned-app',
+    name: 'SHA Pinned App',
+    tagline: 'Pins reusable workflows to a commit SHA.',
+    disclosure: 'SHA Pinned App is an open-source AI agent app.',
+    kitVersion: '1.2.0',
+    kitCommitSha,
+  });
+  assert.ok(
+    res.engineFiles['.github/workflows/linux-build.yml'].includes(`@${kitCommitSha} # v1.2.0`),
+  );
+  assert.ok(
+    res.storeAppFiles['.github/workflows/store-build.yml'].includes(`@${kitCommitSha} # v1.2.0`),
+  );
+});
+
+test('offline temp-dir E2E: scaffolded engine passes conformance, CSP, stage boot, and Linux Store policy', async () => {
+  const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'character-kit-e2e-'));
+  try {
+    const engineDir = join(tmpRoot, 'engine');
+    const res = scaffoldCharacterApp({
+      id: 'e2e-beacon',
+      name: 'E2E Beacon',
+      tagline: 'Offline E2E verification character app.',
+      disclosure: 'E2E Beacon is an open-source AI agent character app.',
+      archetype: 'directory',
+    });
+
+    for (const [relPath, content] of Object.entries(res.engineFiles)) {
+      const dest = join(engineDir, relPath);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, 'utf8');
+    }
+
+    const scopeDir = join(engineDir, 'node_modules', '@colorado-startups');
+    mkdirSync(scopeDir, { recursive: true });
+    symlinkSync(repoRoot, join(scopeDir, 'character-kit'), 'junction');
+
+    const iconDest = join(engineDir, 'desktop-linux', 'src-tauri', 'icons', 'icon.png');
+    mkdirSync(dirname(iconDest), { recursive: true });
+    copyFileSync(join(repoRoot, 'sample-app', 'src-tauri', 'icons', '32x32.png'), iconDest);
+
+    const workerUrl = pathToFileURL(join(engineDir, 'worker', 'src', 'index.mjs')).href;
+    const mod = await import(workerUrl);
+
+    const stageHtml = readFileSync(join(engineDir, 'game', 'public', 'index.html'), 'utf8');
+    const glbBytes = buildMinimalGlb({ name: res.blueprint.name });
+    const conformance = await runGameConformance({
+      handler: mod.default.fetch,
+      mcpPath: '/mcp',
+      serverCardPath: '/mcp/server-card',
+      expectServerCard: true,
+      authMode: 'none',
+      html: stageHtml,
+      glbBytes,
+    });
+    assert.equal(conformance.passed, true);
+    assert.ok(conformance.checks.includes('game:server-card'));
+    assert.ok(conformance.checks.includes('game:strict-csp-html'));
+    assert.ok(conformance.checks.includes('game:glb-buffer'));
+
+    const approveHtml = readFileSync(join(engineDir, 'game', 'public', 'approve.html'), 'utf8');
+    const approveCsp = assertStrictCspHtml(approveHtml);
+    assert.equal(approveCsp.ok, true, approveCsp.errors.join('; '));
+
+    const stageMod = await import(pathToFileURL(join(engineDir, 'game', 'public', 'app.mjs')).href);
+    const booted = stageMod.bootCharacterApp(null);
+    assert.equal(booted.cameraPreset, 'hero');
+    assert.deepEqual(booted.ossModels, [...DEFAULT_OSS_MODEL_IDS]);
+    assert.equal(booted.playCue('click'), false);
+
+    // Exercise stage presets, zoom/pitch sliders, OSS summary, and mute-respecting WebAudio cues.
+    const makeEl = (tag = 'div') => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        textContent: '',
+        value: '',
+        className: '',
+        dataset: {},
+        children: [],
+        appendChild(child) {
+          el.children.push(child);
+          return child;
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+        },
+        getAttribute(k) {
+          return attrs.get(k) ?? null;
+        },
+        addEventListener(type, fn) {
+          listeners.set(type, fn);
+        },
+        trigger(type) {
+          listeners.get(type)?.({ type, target: el });
+        },
+      };
+      return el;
+    };
+
+    const els = {
+      wizard: makeEl('section'),
+      bosses: makeEl('section'),
+      ossStack: makeEl('section'),
+      sampleToggle: makeEl('button'),
+      motionToggle: makeEl('button'),
+      muteToggle: makeEl('button'),
+      audioCueBtn: makeEl('button'),
+      cameraZoom: makeEl('input'),
+      cameraZoomValue: makeEl('output'),
+      cameraPitch: makeEl('input'),
+      cameraPitchValue: makeEl('output'),
+      cameraStatus: makeEl('p'),
+      presetHero: Object.assign(makeEl('button'), { dataset: { cameraPreset: 'hero' } }),
+      presetOrbit: Object.assign(makeEl('button'), { dataset: { cameraPreset: 'orbit' } }),
+      presetInspect: Object.assign(makeEl('button'), { dataset: { cameraPreset: 'inspect' } }),
+    };
+    const presetList = [els.presetHero, els.presetOrbit, els.presetInspect];
+    const mockDoc = {
+      getElementById(id) {
+        return els[id] ?? null;
+      },
+      querySelectorAll(sel) {
+        return sel === '[data-camera-preset]' ? presetList : [];
+      },
+      createElement(tag) {
+        return makeEl(tag);
+      },
+    };
+
+    let audioCreations = 0;
+    let oscCount = 0;
+    const prevAudioCtx = globalThis.AudioContext;
+    globalThis.AudioContext = class MockAudioContext {
+      constructor() {
+        audioCreations += 1;
+        this.currentTime = 0;
+        this.state = 'running';
+        this.destination = {};
+      }
+      createOscillator() {
+        oscCount += 1;
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+          connect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      createGain() {
+        return {
+          gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+          connect() {},
+        };
+      }
+    };
+    try {
+      const uiState = stageMod.bootCharacterApp(mockDoc);
+      assert.equal(els.ossStack.children[2].children.length, DEFAULT_OSS_MODEL_IDS.length);
+
+      els.presetOrbit.trigger('click');
+      assert.equal(uiState.cameraPreset, 'orbit');
+      assert.equal(uiState.cameraAngleDeg, 45);
+      assert.equal(uiState.cameraZoom, 1.2);
+      assert.equal(uiState.cameraPitchDeg, 20);
+      assert.equal(els.presetOrbit.getAttribute('aria-pressed'), 'true');
+      assert.equal(els.presetHero.getAttribute('aria-pressed'), 'false');
+      assert.equal(audioCreations, 1);
+      assert.equal(oscCount, 1);
+
+      els.presetInspect.trigger('click');
+      assert.equal(uiState.cameraPreset, 'inspect');
+      assert.equal(uiState.cameraZoom, 2);
+      assert.equal(uiState.cameraPitchDeg, 6);
+
+      els.cameraZoom.value = '9';
+      els.cameraZoom.trigger('input');
+      assert.equal(uiState.cameraZoom, 3);
+
+      els.cameraPitch.value = '-90';
+      els.cameraPitch.trigger('input');
+      assert.equal(uiState.cameraPitchDeg, -45);
+
+      const oscBeforeMute = oscCount;
+      els.muteToggle.trigger('click');
+      assert.equal(uiState.muted, true);
+      assert.equal(els.muteToggle.textContent, 'Unmute audio');
+      els.audioCueBtn.trigger('click');
+      els.presetHero.trigger('click');
+      assert.equal(oscCount, oscBeforeMute);
+
+      els.muteToggle.trigger('click');
+      assert.equal(uiState.muted, false);
+      els.audioCueBtn.trigger('click');
+      assert.ok(oscCount > oscBeforeMute);
+    } finally {
+      globalThis.AudioContext = prevAudioCtx;
+    }
+
+    const desktopCheck = validateStoreApp(join(engineDir, 'desktop-linux'), {
+      requireStoreTargets: false,
+      requireEntitlements: false,
+      requireMsix: false,
+    });
+    assert.equal(desktopCheck.ok, true, desktopCheck.errors.join('; '));
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
