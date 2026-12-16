@@ -11,9 +11,10 @@ flowchart LR
   T6 --> WE["#11-#14 Waves E-H (v1.1.6-v1.1.8): 9/9 Plugin · /app · /worker · /pack (Done)"]
   WE --> V12["#15 v1.2.0: /game · /scaffold · 10/10 Gameia Avatar (Done)"]
   V12 --> V13["#16 v1.3.0: OSS Stack · Game Conformance · Win ARM64 · E2E (Done)"]
-  V13 --> T6D["#17 Track 6D: Upstream Bastion >= feedd40"]
-  V13 --> Q6["#18 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
-  V13 --> T7B["#19 Track 7B: Downstream Bundle & Client-List Slimming"]
+  V13 --> V14["#17 v1.4.0: WebKit Fix · Blender + SoulCraft · Workers AI · Stage & Arena (Done)"]
+  V14 --> T6D["#18 Track 6D: Upstream Bastion >= feedd40"]
+  V14 --> Q6["#19 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
+  V14 --> T7B["#20 Track 7B: Downstream Bundle & Client-List Slimming"]
 ```
 
 ## Ordered Execution Queue
@@ -26,10 +27,11 @@ flowchart LR
 | `#9`-`#10` | **6A-6C, 6F & Wave D. Rollout, Avatars & OAuth Cleanup** | `character-kit` (`v1.1.4`-`v1.1.5`) + `avatars/` | ✅ `18/18` repos on kit, `51 -> 16` client-list hits, `0/9` custom listeners (`10765` Rust LOC), `9/9` avatars (`@colorado-startups/character-kit/avatars`), `v1.1.5` OIDC (`49484350527`), `webseidon#47`, `0` legacy character OAuth Apps |
 | `#11`-`#14` | **Waves E-H (`v1.1.6`-`v1.1.8`). Full Family Consolidation** | `9/9` Store apps + `9/9` engines | ✅ `49 GiB` freed (`guildalf#47`, `perkules#25`); `v1.1.6` `write_user_selected` (`PR #47`, `49494813747`); `9/9` Store plugin (`0/9` direct `keyring`, `104 -> 64` commands, `10545 -> 9374` Rust LOC, issue `#49` closed); [PR #52](https://github.com/Colorado-Startups/character-kit/pull/52) (`v1.1.7`); [PR #54](https://github.com/Colorado-Startups/character-kit/pull/54) (`v1.1.8`, `gh_device_start` lock, issue `#53` closed); `9/9` `/app`, `/worker`, `/pack`, [`assistwen#64`](https://github.com/Colorado-Startups/assistwen/pull/64) (`6 -> 5` crons, `6 -> 4 -> 1` MCP version set) |
 | `#15` | **Release `v1.2.0`. Game, Scaffold & Gameia Avatar** | `packages/game/`, `packages/scaffold/`, `10/10` avatars | ✅ [`PR #59`](https://github.com/Colorado-Startups/character-kit/pull/59) (`/game`), [`PR #60`](https://github.com/Colorado-Startups/character-kit/pull/60) (`/scaffold`), [`PR #61`](https://github.com/Colorado-Startups/character-kit/pull/61) (`avatars/gameia-{512,1024}.png`) |
-| `#16` | **Release `v1.3.0`. `-app` Naming, `8`-Domain OSS Stack, Game Conformance & Win ARM64** | `registry/oss-stack.json`, `conformance/game.mjs`, `store-build.yml`, `packages/{game,scaffold}/`, Rust core | ✅ PRs `#63`, `#69`-`#76`, Issues `#65`-`#68` closed; `23` PRC domains unified, `healthPath` validated, `85/85` Node tests + `87` Rust tests (`79` core + `8` plugin) + 3-OS `sample-app` green, Win `arm64` MSIX packaging, offline symlink scaffold E2E, `10/10` engines + `10/10` Store companions, `21/21` Boards & Wikis |
-| `#17` | **6D. Upstream CI Standard** | `1` engine, `1` Store app (+ `gameia` alignment) | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18` baseline callers) |
-| `#18` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center Tax/Payout & submissions paused per Owner |
-| `#19` | **7B. Downstream Bundle Slimming** | Product repos (`Issue #64` Wave 5 follow-up) | ⏳ Downstream bundle slimming and slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
+| `#16` | **Release `v1.3.0`. `-app` Naming, `8`-Domain OSS Stack, Game Conformance & Win ARM64** | `registry/oss-stack.json`, `conformance/game.mjs`, `store-build.yml`, `packages/{game,scaffold}/`, Rust core | ✅ PRs `#63`, `#69`-`#76`, Issues `#65`-`#68` closed; `23` PRC domains unified, `healthPath` validated, `85/85` Node + `87` Rust tests + 3-OS `sample-app` green, Win `arm64` MSIX packaging, offline symlink scaffold E2E |
+| `#17` | **Release `v1.4.0`. WebKit Fix `#78`, Blender + SoulCraft Pipeline, Cardless `$0` Workers AI & 3-Layer Stage/Arena** | `registry/{index,oss-stack,workers-ai}`, `packages/{worker,game,scaffold}/`, `conformance/game.mjs`, Rust `bundle.rs`/`commands.rs` | ✅ PRs `#79`-`#83`, Issue `#78` closed; `99/99` Node tests + `91` Rust tests (`81` core + `10` plugin) green; `scripts/blender-export-glb.py`, `briaFibo2` opt-in, `10,000` Neurons/day `env.AI` + zero-retry client, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, strict CSP |
+| `#18` | **6D. Upstream CI Standard** | `1` engine, `1` Store app (+ `gameia` alignment) | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18` baseline callers) |
+| `#19` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center Tax/Payout & submissions paused per Owner |
+| `#20` | **7B. Downstream Bundle Slimming** | Product repos (`Issue #64` Wave 5 follow-up) | ⏳ Downstream bundle slimming and slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 

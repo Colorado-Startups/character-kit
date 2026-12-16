@@ -73,17 +73,28 @@ sequenceDiagram
 
 ## Shared Game Base & 8-Domain Non-PRC OSS Creative Stack
 
-Every game app shares `packages/game/`, `registry/oss-stack.json`, and `conformance/game.mjs` (`$0` permissive OSS defaults; optional third-party BYO and `<$10M` community-capped adapters ship with `enabledByDefault: false`).
+Every game app shares `packages/game/`, `registry/oss-stack.json`, and `conformance/game.mjs` (`$0` permissive OSS defaults; optional third-party BYO and community-capped adapters ship with `enabledByDefault: false`).
 
 | Domain / Layer | `$0` OSS Defaults & Shared Modules | Optional Paid / Capped (`enabledByDefault: false`) | Gates & Conformance |
 |---|---|---|---|
-| **Game Runtime** (`packages/game/`) | `createGameSession`, `createQuestEngine`, `createBossAuditEngine`, `createProceduralSfx`, `createStageController` (`hero`, `orbit`, `inspect`), `createGameMcpTools` | None | `runGameConformance` (`conformance/game.mjs`) checks `/health`, SEP-2127 server card, XP/level, `dryRun`/auth isolation |
-| **Stage CSP & GLB** (`packages/game/`) | `DEFAULT_STAGE_CSP`, `assertStrictCspHtml`, `validateGlbBuffer`, `inspectGlbSummary` | None | Zero inline scripts, HTML5/SVG parser checks, single-buffer GLB budget (`no` external URIs or images) |
+| **Game Runtime & Arena** (`packages/game/`) | `createGameSession`, `createQuestEngine`, `createBossAuditEngine`, `createStageViewerAdapter` (click-to-load Three.js/WebGL `.glb` + Canvas 2D fallback), `createGameAudioBus` (procedural SFX + same-origin clips), `createTriageDeck`, `createApprovalSeal` (Wax Seal SHA-256 + 10s recall), Light/Dark toggle, `createGameMcpTools` | None | `runGameConformance` (`conformance/game.mjs`) checks `/health`, SEP-2127 server card, XP/level, `dryRun`/auth isolation, `stageViewer` fallback, and arena gates |
+| **Stage CSP & GLB** (`packages/game/`, `packages/scaffold/`) | `DEFAULT_STAGE_CSP` (`img-src 'self' data: blob:; media-src 'self';`), `assertStrictCspHtml`, `validateGlbBuffer`, `inspectGlbSummary`, headless `scripts/blender-export-glb.py` (`export_draco_mesh_compression_enable=False`) | None | Zero inline scripts, HTML5/SVG parser checks, single-buffer GLB budget (`no` external URIs or images) |
 | `1. game-design` | `godot-mcp` (MIT), `bevy` (MIT/Apache-2.0), `rapier-physics` (Apache-2.0) | None | Non-PRC `excludedModelTokens` + `23` `PRC_BLOCKED_DOMAINS` |
-| `2. character-3d` | `blender-3d` (GPL-3.0+), `shap-e-mit` (MIT), `gltf-transform` (MIT), `meshoptimizer` (MIT), `ktx2-basis` (Apache-2.0) | `meshy3d` (BYO key, disabled) | `validateOssStackRegistry`, HTTPS-only `docUrl` |
+| `2. character-3d` | `blender-3d` (GPL-3.0+), `blender-mcp` (GPL-3.0+), `gltf-transform` (MIT), `meshoptimizer` (MIT), `ktx2-basis` (Apache-2.0), `shap-e-mit` (MIT, deprecated) | `meshy3d` (BYO key, disabled) | `validateOssStackRegistry`, HTTPS-only `docUrl` |
 | `3. rigging-animation` | `blender-rigify` (GPL-3.0+) | None | `validateOssModelList` |
-| `4. images-pbr` | `comfyui-flux-schnell` (Apache-2.0), `material-maker` (MIT) | None | Excludes non-commercial `flux-1-dev` |
-| `5. videos-cutscenes` | `comfyui-mochi-1` (Apache-2.0), `ffmpeg-webcodecs` (LGPL-2.1+) | `ltx-video`, `ltx-2` (`<$10M` cap, disabled) | Opt-in `allowCommunityCapped` required |
-| `6. web-3d-interactivity` | `threejs-webgl` (MIT), `babylonjs-webgpu` (Apache-2.0), `playcanvas-engine` (MIT) | None | Strict CSP + WebGL/WebGPU fallback |
-| `7. vector-2d-ui` | `pixijs-2d` (MIT), `rive-oss-runtime` (MIT), `thorvg-lottie` (MIT) | `riveEditor` (BYO, disabled) | Pure ESM frozen catalog exports |
-| `8. audio-voice-sfx` | `kokoro-webaudio` (Apache-2.0), `chatterbox-tts` (MIT), Web Audio SFX | `elevenLabs`, `suno` (BYO, disabled) | Excludes `piper1-gpl` and PRC hosts |
+| `4. images-pbr` | `comfyui-flux2-klein-4b` (Apache-2.0), `material-maker` (MIT), `comfyui-flux-schnell` (Apache-2.0, deprecated) | `briaFibo2` (`<$2M` cap, `2,000` free calls/mo with card, `$0.04`/call overage, disabled) | Excludes non-commercial `flux-1-dev` |
+| `5. videos-cutscenes` | `comfyui-mochi-1` (Apache-2.0), `ffmpeg-webcodecs` (LGPL-2.1+) | `ltx-video`, `ltx-2.5` (`<$10M` cap, disabled; `ltx-2` deprecated) | Opt-in `allowCommunityCapped` required |
+| `6. web-3d-interactivity` | `threejs-webgl` (MIT), `babylonjs-webgpu` (Apache-2.0), `playcanvas-engine` (MIT) | None | Strict CSP + WebGL/Canvas 2D fallback |
+| `7. vector-2d-ui` | `pixijs-2d` (MIT), `rive-oss-runtime` (MIT), `thorvg-lottie` (MIT) | `riveEditor` (BYO, disabled) | Pure ESM frozen catalog exports; WebKit `< 15.4` safe (`Issue #78`) |
+| `8. audio-voice-sfx` | `kokoro-webaudio` (Apache-2.0), `chatterbox-tts` (MIT), Web Audio SFX | `fish-audio-drama-3` (`<$500K`), `stable-audio-open` (`<$1M`), `elevenLabs`, `suno` (all disabled) | Excludes `piper1-gpl` and PRC hosts |
+
+## Cardless `$0` Workers AI (`env.AI`) & PRC Policy
+
+| Policy / Control | Enforcement | Source |
+|---|---|---|
+| Daily free quota | `10,000` free Neurons/day (`00:00` UTC reset), cardless `$0` Workers AI `env.AI` | `registry/workers-ai.json` |
+| Zero-retry client | `createWorkersAiClient` enforces allowlist, bounds, and `0` retries on HTTP `429` quota exhaustion | `packages/worker/ai.mjs` |
+| Opt-in Worker scaffold | `workersAi.enabled` emits auth-gated `POST /api/ai` route + `ai_assist` MCP tool and strict comment-free JSON `wrangler.jsonc` | `packages/scaffold/` (`PR #83`) |
+| Native binding digest | `cf_deploy` validates `env.AI` binding names and surfaces billing warning in the SHA-256 approval payload | `bundle.rs`, `commands.rs` (`PR #79`) |
+| PRC API/cloud block | `23` PRC API/cloud domains permanently blocked (`PRC_BLOCKED_DOMAINS`, zero data egress) | `registry/index.mjs`, Rust `registry` |
+| PRC open-weight policy | PRC open-weight models (`@cf/qwen/`, `@cf/deepseek-ai/`, `@cf/baai/`, `excludedModelTokens`) held off and deferred by owner policy | `registry/workers-ai.json`, `registry/oss-stack.json` |
