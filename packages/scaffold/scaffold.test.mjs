@@ -135,6 +135,28 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
   });
   assert.equal(unknownModel.ok, false);
   assert.ok(unknownModel.errors.some((e) => e.includes('Unknown OSS creative stack tool ID')));
+
+  const emptyModels = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    assetPipelines: { models: [] },
+  });
+  assert.equal(emptyModels.ok, true, emptyModels.errors.join('; '));
+  assert.deepEqual([...emptyModels.blueprint.assetPipelines.models], [...DEFAULT_OSS_MODEL_IDS]);
+
+  const reservedIds = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    quests: [{ id: 'prototype', title: 'Build a prototype', xp: 50 }],
+    bossAudits: [{ id: 'constructor', title: 'Bad Boss', shield: 'Shield 1', xp: 50 }],
+  });
+  assert.equal(reservedIds.ok, false);
+  assert.ok(reservedIds.errors.some((e) => e.includes('quests[0].id') && e.includes('reserved')));
+  assert.ok(reservedIds.errors.some((e) => e.includes('bossAudits[0].id') && e.includes('reserved')));
 });
 
 test('scaffoldCharacterApp emits deterministic files across all 5 starter archetypes', () => {

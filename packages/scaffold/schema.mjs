@@ -14,6 +14,7 @@ const SHA40_RE = /^[0-9a-f]{40}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
 const RESERVED_GAME_TOOLS = new Set(['game_state', 'game_quests', 'game_guide', 'game_act']);
+const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const VALID_ARCHETYPE_IDS = new Set([
   'directory',
@@ -123,6 +124,9 @@ function normalizeQuests(rawQuests, errors) {
       continue;
     }
     const id = checkCleanText(q.id, `quests[${i}].id`, errors);
+    if (id && RESERVED_OBJECT_KEYS.has(id)) {
+      errors.push(`quests[${i}].id "${id}" is reserved`);
+    }
     const title = checkCleanText(q.title, `quests[${i}].title`, errors);
     const xp = Number(q.xp ?? 100);
     if (!Number.isFinite(xp) || xp < 0) {
@@ -156,6 +160,9 @@ function normalizeBossAudits(rawBosses, errors) {
       continue;
     }
     const id = checkCleanText(b.id, `bossAudits[${i}].id`, errors);
+    if (id && RESERVED_OBJECT_KEYS.has(id)) {
+      errors.push(`bossAudits[${i}].id "${id}" is reserved`);
+    }
     const title = checkCleanText(b.title, `bossAudits[${i}].title`, errors);
     const shield = checkCleanText(b.shield, `bossAudits[${i}].shield`, errors);
     const category = typeof b.category === 'string' && b.category.trim() ? b.category.trim() : 'general';
@@ -281,7 +288,7 @@ export function validateBlueprint(input) {
   }
   const paidRaw = isPlainObject(rawPipelines.optionalPaidAdapters) ? rawPipelines.optionalPaidAdapters : {};
   let requestedModels = DEFAULT_OSS_MODEL_IDS;
-  if (rawPipelines.models !== undefined) {
+  if (rawPipelines.models !== undefined && !(Array.isArray(rawPipelines.models) && rawPipelines.models.length === 0)) {
     try {
       requestedModels = Object.freeze(validateOssModelList(rawPipelines.models).map((tool) => tool.id));
     } catch (err) {
