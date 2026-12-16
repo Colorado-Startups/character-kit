@@ -18,6 +18,7 @@
       "default": "./registry/index.mjs"
     },
     "./registry/ai-clients.json": "./registry/ai-clients.json",
+    "./registry/oss-stack.json": "./registry/oss-stack.json",
     "./conformance": {
       "types": "./conformance/index.d.ts",
       "default": "./conformance/index.mjs"

@@ -1,0 +1,422 @@
+{
+  "schemaVersion": "1.0.0",
+  "checkedAt": "2026-12-16",
+  "defaultModelIds": [
+    "blender-3d",
+    "blender-rigify",
+    "comfyui-flux-schnell",
+    "shap-e-mit",
+    "comfyui-mochi-1",
+    "threejs-webgl",
+    "pixijs-2d",
+    "godot-mcp",
+    "kokoro-webaudio"
+  ],
+  "domains": [
+    {
+      "id": "game-design",
+      "name": "Game Design & Physics",
+      "description": "Open-source game engines, MCP authoring bridges, and rigid-body physics.",
+      "tools": [
+        {
+          "id": "godot-mcp",
+          "name": "Godot MCP",
+          "domain": "game-design",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://docs.godotengine.org",
+          "checkedAt": "2026-12-16",
+          "summary": "Godot Engine with MCP scene authoring bridge for 2D and 3D games."
+        },
+        {
+          "id": "bevy",
+          "name": "Bevy Engine",
+          "domain": "game-design",
+          "license": "MIT OR Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://bevyengine.org/learn/",
+          "checkedAt": "2026-12-16",
+          "summary": "Data-driven Rust ECS game engine with native and WebGPU rendering."
+        },
+        {
+          "id": "rapier-physics",
+          "name": "Rapier Physics",
+          "domain": "game-design",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://rapier.rs/docs/",
+          "checkedAt": "2026-12-16",
+          "summary": "Deterministic 2D and 3D physics engine for Rust and WebAssembly."
+        }
+      ]
+    },
+    {
+      "id": "character-3d",
+      "name": "3D Character & Geometry",
+      "description": "Open-source 3D modeling, generative mesh synthesis, and glTF optimization.",
+      "tools": [
+        {
+          "id": "blender-3d",
+          "name": "Blender 3D",
+          "domain": "character-3d",
+          "license": "GPL-3.0-or-later",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://docs.blender.org",
+          "checkedAt": "2026-12-16",
+          "summary": "Headless and GUI 3D character sculpting, modeling, and glTF export."
+        },
+        {
+          "id": "shap-e-mit",
+          "name": "Shap-E",
+          "domain": "character-3d",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://github.com/openai/shap-e",
+          "checkedAt": "2026-12-16",
+          "summary": "MIT-licensed implicit neural 3D asset generator for rapid base meshes."
+        },
+        {
+          "id": "gltf-transform",
+          "name": "glTF Transform",
+          "domain": "character-3d",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://gltf-transform.dev",
+          "checkedAt": "2026-12-16",
+          "summary": "CLI and SDK for glTF 2.0 inspection, pruning, quantization, and packing."
+        },
+        {
+          "id": "meshoptimizer",
+          "name": "meshoptimizer",
+          "domain": "character-3d",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://meshoptimizer.org",
+          "checkedAt": "2026-12-16",
+          "summary": "Vertex cache, overdraw, and meshlet compression for fast GPU uploads."
+        },
+        {
+          "id": "ktx2-basis",
+          "name": "Basis Universal KTX2",
+          "domain": "character-3d",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://github.com/BinomialLLC/basis_universal",
+          "checkedAt": "2026-12-16",
+          "summary": "GPU-compressed KTX2 supercompressed texture transcoder and encoder."
+        }
+      ]
+    },
+    {
+      "id": "rigging-animation",
+      "name": "Rigging & Animation",
+      "description": "Open-source skeletal rigging, IK/FK controls, and keyframe export.",
+      "tools": [
+        {
+          "id": "blender-rigify",
+          "name": "Blender Rigify",
+          "domain": "rigging-animation",
+          "license": "GPL-3.0-or-later",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://docs.blender.org/manual/en/latest/addons/rigging/rigify/index.html",
+          "checkedAt": "2026-12-16",
+          "summary": "Built-in Blender humanoid, quadruped, and facial armature generator."
+        }
+      ]
+    },
+    {
+      "id": "images-pbr",
+      "name": "Images & PBR Materials",
+      "description": "Permissive image generation and procedural PBR texture authoring.",
+      "tools": [
+        {
+          "id": "comfyui-flux-schnell",
+          "name": "ComfyUI FLUX.1 [schnell]",
+          "domain": "images-pbr",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://docs.comfy.org",
+          "checkedAt": "2026-12-16",
+          "summary": "Apache-2.0 fast image generation pipeline running inside ComfyUI."
+        },
+        {
+          "id": "material-maker",
+          "name": "Material Maker",
+          "domain": "images-pbr",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://www.materialmaker.org",
+          "checkedAt": "2026-12-16",
+          "summary": "Procedural node-based PBR albedo, normal, roughness, and metallic baker."
+        }
+      ]
+    },
+    {
+      "id": "videos-cutscenes",
+      "name": "Videos & Cutscenes",
+      "description": "Permissive video synthesis and hardware-accelerated transcoding.",
+      "tools": [
+        {
+          "id": "comfyui-mochi-1",
+          "name": "ComfyUI Mochi 1",
+          "domain": "videos-cutscenes",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://github.com/genmoai/mochi",
+          "checkedAt": "2026-12-16",
+          "summary": "Apache-2.0 open video generation workflow orchestrated via ComfyUI."
+        },
+        {
+          "id": "ffmpeg-webcodecs",
+          "name": "FFmpeg & WebCodecs",
+          "domain": "videos-cutscenes",
+          "license": "LGPL-2.1-or-later",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://ffmpeg.org/documentation.html",
+          "checkedAt": "2026-12-16",
+          "summary": "Cross-platform cutscene encoding, muxing, and browser WebCodecs playback."
+        }
+      ]
+    },
+    {
+      "id": "web-3d-interactivity",
+      "name": "Web 3D & Interactivity",
+      "description": "Browser WebGL and WebGPU 3D engines for interactive character scenes.",
+      "tools": [
+        {
+          "id": "threejs-webgl",
+          "name": "Three.js",
+          "domain": "web-3d-interactivity",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://threejs.org/docs/",
+          "checkedAt": "2026-12-16",
+          "summary": "Lightweight MIT WebGL and WebGPU 3D scene graph and glTF renderer."
+        },
+        {
+          "id": "babylonjs-webgpu",
+          "name": "Babylon.js",
+          "domain": "web-3d-interactivity",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://doc.babylonjs.com",
+          "checkedAt": "2026-12-16",
+          "summary": "Apache-2.0 WebGPU and WebGL2 real-time engine with PBR and physics."
+        },
+        {
+          "id": "playcanvas-engine",
+          "name": "PlayCanvas Engine",
+          "domain": "web-3d-interactivity",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://developer.playcanvas.com",
+          "checkedAt": "2026-12-16",
+          "summary": "MIT WebGL2 and WebGPU runtime with glTF animation and spatial audio."
+        }
+      ]
+    },
+    {
+      "id": "vector-2d-ui",
+      "name": "Vector, 2D & UI Motion",
+      "description": "GPU-accelerated 2D sprites, vector graphics, and interactive state machines.",
+      "tools": [
+        {
+          "id": "pixijs-2d",
+          "name": "PixiJS",
+          "domain": "vector-2d-ui",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://pixijs.com/guides",
+          "checkedAt": "2026-12-16",
+          "summary": "MIT 2D WebGL and WebGPU renderer for sprites, HUDs, and particles."
+        },
+        {
+          "id": "rive-oss-runtime",
+          "name": "Rive Open-Source Runtime",
+          "domain": "vector-2d-ui",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://rive.app/docs/runtimes/getting-started",
+          "checkedAt": "2026-12-16",
+          "summary": "MIT-licensed player runtimes for interactive vector state machines."
+        },
+        {
+          "id": "thorvg-lottie",
+          "name": "ThorVG Lottie",
+          "domain": "vector-2d-ui",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://www.thorvg.org",
+          "checkedAt": "2026-12-16",
+          "summary": "MIT vector graphics and Lottie animation engine in C++ and Wasm."
+        }
+      ]
+    },
+    {
+      "id": "audio-voice-sfx",
+      "name": "Audio, Voice & SFX",
+      "description": "Permissive speech synthesis and browser Web Audio SFX pipelines.",
+      "tools": [
+        {
+          "id": "kokoro-webaudio",
+          "name": "Kokoro WebAudio",
+          "domain": "audio-voice-sfx",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://github.com/hexgrad/kokoro",
+          "checkedAt": "2026-12-16",
+          "summary": "Apache-2.0 compact neural TTS paired with Web Audio spatial mixing."
+        },
+        {
+          "id": "chatterbox-tts",
+          "name": "Chatterbox TTS",
+          "domain": "audio-voice-sfx",
+          "license": "MIT",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://github.com/resemble-ai/chatterbox",
+          "checkedAt": "2026-12-16",
+          "summary": "MIT expressive neural voice synthesis model with emotion control."
+        }
+      ]
+    }
+  ],
+  "communityCappedOptional": [
+    {
+      "id": "ltx-video",
+      "name": "LTX-Video",
+      "domain": "videos-cutscenes",
+      "license": "LTX-Video Community License",
+      "revenueCapUsd": 10000000,
+      "revenueCapLabel": "<$10M",
+      "costUsd": 0,
+      "commercialUse": true,
+      "enabledByDefault": false,
+      "docUrl": "https://github.com/Lightricks/LTX-Video",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional video model under <$10M annual revenue cap; disabled by default."
+    },
+    {
+      "id": "ltx-2",
+      "name": "LTX-2",
+      "domain": "videos-cutscenes",
+      "license": "LTX-2 Community License",
+      "revenueCapUsd": 10000000,
+      "revenueCapLabel": "<$10M",
+      "costUsd": 0,
+      "commercialUse": true,
+      "enabledByDefault": false,
+      "docUrl": "https://github.com/Lightricks/LTX-2",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional audio-video model under <$10M annual revenue cap; disabled by default."
+    }
+  ],
+  "optionalPaidAdapters": {
+    "meshy3d": {
+      "id": "meshy3d",
+      "name": "Meshy 3D",
+      "domain": "character-3d",
+      "enabledByDefault": false,
+      "ossDefaultIds": ["blender-3d", "shap-e-mit"],
+      "docUrl": "https://docs.meshy.ai",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional paid 3D adapter; disabled by default in favor of $0 OSS Blender 3D and Shap-E."
+    },
+    "riveEditor": {
+      "id": "riveEditor",
+      "name": "Rive Editor",
+      "domain": "vector-2d-ui",
+      "enabledByDefault": false,
+      "ossDefaultIds": ["rive-oss-runtime", "pixijs-2d", "thorvg-lottie"],
+      "docUrl": "https://rive.app/docs",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional paid Rive Editor adapter; disabled by default in favor of $0 MIT Rive OSS Runtime, PixiJS, and ThorVG."
+    },
+    "elevenLabs": {
+      "id": "elevenLabs",
+      "name": "ElevenLabs",
+      "domain": "audio-voice-sfx",
+      "enabledByDefault": false,
+      "ossDefaultIds": ["kokoro-webaudio", "chatterbox-tts"],
+      "docUrl": "https://elevenlabs.io/docs",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional paid voice adapter; disabled by default in favor of $0 OSS Kokoro WebAudio and Chatterbox TTS."
+    },
+    "suno": {
+      "id": "suno",
+      "name": "Suno",
+      "domain": "audio-voice-sfx",
+      "enabledByDefault": false,
+      "ossDefaultIds": ["kokoro-webaudio"],
+      "docUrl": "https://suno.com",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional paid music adapter; disabled by default in favor of $0 OSS Kokoro WebAudio."
+    }
+  },
+  "excludedModelTokens": [
+    "trellis",
+    "unirig",
+    "omnigen2",
+    "hunyuan3d",
+    "hunyuan",
+    "triposf",
+    "triposr",
+    "tripo3d",
+    "kling",
+    "hailuo",
+    "vidu",
+    "wan2",
+    "wan",
+    "cogvideo",
+    "seedance",
+    "cosyvoice",
+    "step-audio",
+    "deepseek",
+    "qwen",
+    "kimi",
+    "moonshot",
+    "zhipu",
+    "zhipuai",
+    "bigmodel",
+    "glm",
+    "minimax",
+    "minimaxi",
+    "ernie",
+    "doubao",
+    "trae",
+    "baidu",
+    "alibaba",
+    "aliyun",
+    "alibabacloud",
+    "aliyuncs",
+    "tencent",
+    "bytedance",
+    "volces",
+    "baichuan",
+    "sensetime",
+    "lingyiwanwu",
+    "flux-1-dev",
+    "flux-dev",
+    "piper1-gpl"
+  ]
+}
