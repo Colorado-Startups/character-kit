@@ -213,13 +213,17 @@ function validateCapabilities(srcTauriDir, errors) {
 /**
  * Validates one Tauri 2 app folder (`src-tauri/`) against Store packaging and isolation rules.
  * @param {string} appDir
- * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean }} [opts]
+ * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
  * @returns {{ ok: boolean, errors: string[] }}
  */
 export function validateStoreApp(appDir, opts = {}) {
   const requireStoreTargets = opts.requireStoreTargets ?? true;
   const requireEntitlements = opts.requireEntitlements ?? true;
   const requireMsix = opts.requireMsix ?? true;
+  const windowsArch = opts.windowsArch ?? 'x64';
+  if (windowsArch !== 'x64' && windowsArch !== 'arm64') {
+    return { ok: false, errors: [`Invalid windowsArch "${windowsArch}": expected "x64" or "arm64"`] };
+  }
   const errors = [];
   const srcTauri = join(resolve(appDir), 'src-tauri');
 
@@ -545,25 +549,46 @@ function tokenizeCfgExpr(src) {
   return tokens;
 }
 
-function evalWindowsCfgKv(key, val) {
+/**
+ * Evaluates a single Rust `cfg(key = "val")` predicate for a Windows Store target.
+ * @param {string} key
+ * @param {string} val
+ * @param {'x64' | 'arm64'} [windowsArch='x64']
+ * @returns {boolean}
+ */
+export function evalWindowsCfgKv(key, val, windowsArch = 'x64') {
+  if (windowsArch !== 'x64' && windowsArch !== 'arm64') {
+    throw new RangeError(`Unsupported windowsArch "${windowsArch}": expected "x64" or "arm64"`);
+  }
   if (key === 'target_os') return val === 'windows';
   if (key === 'target_family') return val === 'windows';
   if (key === 'target_env') return val === 'msvc';
   if (key === 'target_abi') return val === '';
-  if (key === 'target_arch') return val === 'x86_64';
+  if (key === 'target_arch') return val === (windowsArch === 'arm64' ? 'aarch64' : 'x86_64');
   if (key === 'target_pointer_width') return val === '64';
   if (key === 'target_endian') return val === 'little';
   if (key === 'target_vendor') return val === 'pc';
   if (key === 'panic') return val === 'unwind';
   if (key === 'target_has_atomic') return ['8', '16', '32', '64', '128', 'ptr'].includes(val);
-  if (key === 'target_feature') return ['cmpxchg16b', 'fxsr', 'sse', 'sse2', 'sse3'].includes(val);
+  if (key === 'target_feature') {
+    return windowsArch === 'arm64'
+      ? val === 'neon'
+      : ['cmpxchg16b', 'fxsr', 'sse', 'sse2', 'sse3'].includes(val);
+  }
   return false;
 }
 
-function isWindowsTargetClause(rawClause) {
+export function isWindowsTargetClause(rawClause, windowsArch = 'x64') {
   const clause = unquoteTomlKeyPart(rawClause);
   if (!clause.startsWith('cfg(') || !clause.endsWith(')')) {
-    return /windows/i.test(clause) && !/(?:unix|linux|macos|darwin|apple|wasm)/i.test(clause);
+    if (!/windows/i.test(clause) || /(?:unix|linux|macos|darwin|apple|wasm)/i.test(clause)) {
+      return false;
+    }
+    const expectedTriple = windowsArch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+    if (clause.includes('-windows-') && clause !== expectedTriple) {
+      return false;
+    }
+    return true;
   }
   const tokens = tokenizeCfgExpr(clause.slice(4, -1));
   if (!tokens || tokens.length === 0) return false;
@@ -598,7 +623,7 @@ function isWindowsTargetClause(rawClause) {
       const rhs = tokens[pos];
       if (!rhs || rhs.type !== 'str') return null;
       pos += 1;
-      return evalWindowsCfgKv(tok.val, rhs.val);
+      return evalWindowsCfgKv(tok.val, rhs.val, windowsArch);
     }
     return tok.val === 'windows';
   };
@@ -606,15 +631,15 @@ function isWindowsTargetClause(rawClause) {
   return res === true && pos === tokens.length;
 }
 
-function classifyDepsSection(section) {
-  if (section === '[dependencies]') return { isWinDeps: true, depName: '' };
+function classifyOptionalDepSection(section) {
+  if (section === '[dependencies]') return { isDeps: true, depName: '' };
   const depSub = /^\[dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
-  if (depSub) return { isWinDeps: true, depName: depSub[1] };
+  if (depSub) return { isDeps: true, depName: depSub[1] };
   const targetDeps = /^\[target\.(.+)\.dependencies\]$/.exec(section);
-  if (targetDeps && isWindowsTargetClause(targetDeps[1])) return { isWinDeps: true, depName: '' };
+  if (targetDeps) return { isDeps: true, depName: '' };
   const targetSub = /^\[target\.(.+)\.dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
-  if (targetSub && isWindowsTargetClause(targetSub[1])) return { isWinDeps: true, depName: targetSub[2] };
-  return { isWinDeps: false, depName: '' };
+  if (targetSub) return { isDeps: true, depName: targetSub[2] };
+  return { isDeps: false, depName: '' };
 }
 
 function cargoExecutableNames(cargoToml, srcTauriDir = '') {
@@ -622,7 +647,7 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
   let pkgName = '';
   let autobins = true;
   const featureMap = new Map();
-  const windowsOptionalDeps = new Set();
+  const optionalDeps = new Set();
   const suppressedImplicit = new Set();
   const bins = [];
   let currentBin = null;
@@ -649,11 +674,11 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
         currentBin.requiredFeatures = parseTomlStringArray(rawVal);
       }
     } else {
-      const { isWinDeps, depName } = classifyDepsSection(section);
-      if (isWinDeps && !depName && /\boptional\s*=\s*true\b/.test(rawVal)) {
-        windowsOptionalDeps.add(key);
-      } else if (isWinDeps && depName && key === 'optional' && rawVal.trim() === 'true') {
-        windowsOptionalDeps.add(depName);
+      const { isDeps, depName } = classifyOptionalDepSection(section);
+      if (isDeps && !depName && /\boptional\s*=\s*true\b/.test(rawVal)) {
+        optionalDeps.add(key);
+      } else if (isDeps && depName && key === 'optional' && rawVal.trim() === 'true') {
+        optionalDeps.add(depName);
       }
     }
   };
@@ -699,7 +724,7 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '') {
   }
 
   const implicitOptionalFeatures = new Set(
-    [...windowsOptionalDeps].filter((d) => !suppressedImplicit.has(d))
+    [...optionalDeps].filter((d) => !suppressedImplicit.has(d))
   );
   const enabledFeatures = new Set();
   const queue = featureMap.has('default') ? ['default'] : [];
@@ -766,9 +791,13 @@ function main() {
   let requireStoreTargets = true;
   let requireEntitlements = true;
   let requireMsix = true;
+  let windowsArch = 'x64';
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--app-dir' && args[i + 1]) {
       appDir = args[i + 1];
+      i += 1;
+    } else if (args[i] === '--windows-arch' && args[i + 1]) {
+      windowsArch = args[i + 1];
       i += 1;
     } else if (args[i] === '--no-store-targets') {
       requireStoreTargets = false;
@@ -780,13 +809,14 @@ function main() {
     }
   }
   if (!appDir) {
-    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--no-store-targets]');
+    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--no-store-targets]');
     process.exit(2);
   }
   const res = validateStoreApp(appDir, {
     requireStoreTargets,
     requireEntitlements,
     requireMsix,
+    windowsArch,
   });
   if (!res.ok) {
     for (const err of res.errors) console.error(`FAIL: ${err}`);

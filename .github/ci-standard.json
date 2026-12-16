@@ -25,6 +25,12 @@
       ],
       "why": "Windows Tauri build and makeappx.exe MSIX packaging run only on windows-latest."
     },
+    "store-build.yml/windows-arm64": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Windows ARM64 Tauri build and makeappx.exe MSIX packaging run natively on windows-11-arm."
+    },
     "linux-build.yml/build-arm64": {
       "rules": [
         "runner"

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { validateStoreApp } from './policy-check.mjs';
+import { evalWindowsCfgKv, isWindowsTargetClause, validateStoreApp } from './policy-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -234,31 +235,26 @@ test('validateStoreApp handles explicit [[bin]] path override, inferred src/bin 
     );
     assert.equal(validateStoreApp(dir).ok, true);
 
-    // 9. Target cfg predicates (any/all/not) evaluate accurately for Windows Store builds.
-    writeFileSync(
-      cargoPath,
-      `${origCargo}\n[target.'cfg(any(windows, unix))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
-    );
+    // 9. Target-gated optional deps expose implicit features across Cargo targets unless dep: suppresses them.
     writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
-    assert.equal(validateStoreApp(dir).ok, true);
+    for (const targetSection of [
+      "[target.'cfg(any(windows, unix))'.dependencies]",
+      "[target.'cfg(not(unix))'.dependencies]",
+      "[target.'cfg(not(windows))'.dependencies]",
+      `[target.'cfg(all(windows, target_feature = "sse2", panic = "unwind"))'.dependencies]`,
+    ]) {
+      writeFileSync(
+        cargoPath,
+        `${origCargo}\n${targetSection}\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+      );
+      assert.equal(validateStoreApp(dir).ok, true);
+    }
 
     writeFileSync(
       cargoPath,
-      `${origCargo}\n[target.'cfg(not(unix))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
-    );
-    assert.equal(validateStoreApp(dir).ok, true);
-
-    writeFileSync(
-      cargoPath,
-      `${origCargo}\n[target.'cfg(not(windows))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+      `${origCargo}\n[target.'cfg(not(windows))'.dependencies.gif]\nversion = "0.13"\noptional = true\n\n[features]\ndefault = ["gif"]\ncustom = ["dep:gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
     );
     assert.equal(validateStoreApp(dir).ok, false);
-
-    writeFileSync(
-      cargoPath,
-      `${origCargo}\n[target.'cfg(all(windows, target_feature = "sse2", panic = "unwind"))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
-    );
-    assert.equal(validateStoreApp(dir).ok, true);
 
     // 10. XML comments, CDATA literals, processing instructions, and namespace prefixes work cleanly.
     writeFileSync(cargoPath, origCargo);
@@ -470,6 +466,87 @@ test('validateStoreApp enforces wildcard window isolation, prefixed approve perm
     assert.ok(bad.errors.some((e) => e.includes('target only approve-* windows')));
     assert.ok(bad.errors.some((e) => e.includes('unsafe-inline')));
     assert.ok(bad.errors.some((e) => e.includes('non-empty Executable')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('evalWindowsCfgKv, isWindowsTargetClause, and validateStoreApp support x64 and arm64 (aarch64) targets', () => {
+  assert.equal(evalWindowsCfgKv('target_arch', 'x86_64'), true);
+  assert.equal(evalWindowsCfgKv('target_arch', 'aarch64'), false);
+  assert.equal(evalWindowsCfgKv('target_arch', 'aarch64', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_arch', 'x86_64', 'arm64'), false);
+  assert.equal(evalWindowsCfgKv('target_feature', 'sse2', 'x64'), true);
+  assert.equal(evalWindowsCfgKv('target_feature', 'neon', 'x64'), false);
+  assert.equal(evalWindowsCfgKv('target_feature', 'neon', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_feature', 'sse2', 'arm64'), false);
+  assert.equal(evalWindowsCfgKv('target_os', 'windows', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_env', 'msvc', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_pointer_width', '64', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_has_atomic', '128', 'arm64'), true);
+  assert.throws(() => evalWindowsCfgKv('target_arch', 'aarch64', 'x86'), RangeError);
+
+  assert.equal(isWindowsTargetClause('cfg(all(windows, target_arch = "aarch64", target_feature = "neon"))', 'arm64'), true);
+  assert.equal(isWindowsTargetClause('cfg(all(windows, target_arch = "aarch64", target_feature = "neon"))', 'x64'), false);
+  assert.equal(isWindowsTargetClause('cfg(all(windows, target_arch = "x86_64", target_feature = "sse2"))', 'x64'), true);
+  assert.equal(isWindowsTargetClause('cfg(all(windows, target_arch = "x86_64", target_feature = "sse2"))', 'arm64'), false);
+  assert.equal(isWindowsTargetClause('cfg(not(windows))', 'arm64'), false);
+  assert.equal(isWindowsTargetClause('aarch64-pc-windows-msvc', 'arm64'), true);
+  assert.equal(isWindowsTargetClause('aarch64-pc-windows-msvc', 'x64'), false);
+  assert.equal(isWindowsTargetClause('x86_64-pc-windows-msvc', 'x64'), true);
+  assert.equal(isWindowsTargetClause('x86_64-pc-windows-msvc', 'arm64'), false);
+
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-arm64-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    const origCargo = readFileSync(cargoPath, 'utf8');
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const origXml = readFileSync(xmlPath, 'utf8');
+
+    rmSync(join(srcTauri, 'src', 'main.rs'));
+    mkdirSync(join(srcTauri, 'src', 'bin'), { recursive: true });
+    writeFileSync(join(srcTauri, 'src', 'bin', 'helper.rs'), 'fn main() {}\n');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
+
+    // Target-gated optional dependencies across cfg/triple sections still expose implicit features on both x64 and arm64
+    // unless suppressed via dep:<name> in [features].
+    for (const targetSection of [
+      `[target.'cfg(all(windows, target_arch = "aarch64", target_feature = "neon"))'.dependencies]`,
+      `[target.'cfg(all(windows, target_arch = "x86_64", target_feature = "sse2"))'.dependencies]`,
+      '[target.aarch64-pc-windows-msvc.dependencies]',
+    ]) {
+      writeFileSync(
+        cargoPath,
+        `${origCargo}\n${targetSection}\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+      );
+      assert.equal(validateStoreApp(dir).ok, true);
+      assert.equal(validateStoreApp(dir, { windowsArch: 'x64' }).ok, true);
+      assert.equal(validateStoreApp(dir, { windowsArch: 'arm64' }).ok, true);
+
+      writeFileSync(
+        cargoPath,
+        `${origCargo}\n${targetSection}\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\ncustom = ["dep:gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+      );
+      assert.equal(validateStoreApp(dir, { windowsArch: 'x64' }).ok, false);
+      assert.equal(validateStoreApp(dir, { windowsArch: 'arm64' }).ok, false);
+    }
+
+    const badArch = validateStoreApp(dir, { windowsArch: 'x86' });
+    assert.equal(badArch.ok, false);
+    assert.ok(badArch.errors.some((e) => e.includes('Invalid windowsArch')));
+
+    writeFileSync(cargoPath, origCargo);
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'helper.exe'));
+    const cliOut = execFileSync(process.execPath, [join(__dirname, 'policy-check.mjs'), '--app-dir', dir, '--windows-arch', 'arm64'], {
+      encoding: 'utf8',
+    });
+    assert.match(cliOut, /store policy check passed/);
+    assert.throws(
+      () => execFileSync(process.execPath, [join(__dirname, 'policy-check.mjs'), '--app-dir', dir, '--windows-arch', 'x86'], { stdio: 'pipe' }),
+      /Invalid windowsArch/
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
