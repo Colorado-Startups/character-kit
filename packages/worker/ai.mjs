@@ -23,12 +23,16 @@ export const HARD_MAX_WORKERS_AI_TOKENS = 4096;
 export const DEFAULT_WORKERS_AI_TIMEOUT_MS = 15_000;
 export const DEFAULT_WORKERS_AI_AUDIO_BYTES = 10 * 1024 * 1024;
 export const WORKERS_AI_RETRY_AT_UTC = `${WORKERS_AI_REGISTRY.freeTier.resetUtc}Z`;
+export const MIN_WORKERS_AI_IMAGE_DIM = 256;
+export const MAX_WORKERS_AI_IMAGE_DIM = 1920;
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_TASKS = new Set(['text', 'multimodal', 'embedding', 'image', 'speech']);
 const QUOTA_CODE_RE = /\b(?:429|3036|4006)\b/;
 const QUOTA_PHRASE_RE = /10,?000\s+neurons|daily\s+free\s+allocation|rate[\s_-]?limit|quota\s+exceeded/i;
 const MAX_EMBED_BATCH = 100;
+const BASE64_STRICT_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const REASONING_BLOCK_TYPES = new Set(['reasoning', 'reasoning_text']);
 
 function isPlainObject(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -115,14 +119,18 @@ function hasDisallowedControlChars(text, allowNewlinesAndTabs = false) {
   return false;
 }
 
-function requirePositiveInt(value, label, max = Number.MAX_SAFE_INTEGER) {
+function requireIntInRange(value, label, min, max) {
   if (typeof value !== 'number' || !Number.isInteger(value)) {
     throw new TypeError(`${label} must be an integer`);
   }
-  if (value < 1 || value > max) {
-    throw new RangeError(`${label} must be between 1 and ${max}`);
+  if (value < min || value > max) {
+    throw new RangeError(`${label} must be between ${min} and ${max}`);
   }
   return value;
+}
+
+function requirePositiveInt(value, label, max = Number.MAX_SAFE_INTEGER) {
+  return requireIntInRange(value, label, 1, max);
 }
 
 function validateSignal(signal) {
@@ -249,13 +257,24 @@ function extractTextFromOutputArray(output) {
     if (!item || typeof item !== 'object') {
       continue;
     }
+    const itemType = typeof item.type === 'string' ? item.type.trim().toLowerCase() : '';
+    if (REASONING_BLOCK_TYPES.has(itemType)) {
+      continue;
+    }
     if (typeof item.text === 'string' && item.text) {
       parts.push(item.text);
       continue;
     }
     if (Array.isArray(item.content)) {
       for (const block of item.content) {
-        if (block && typeof block === 'object' && typeof block.text === 'string' && block.text) {
+        if (!block || typeof block !== 'object') {
+          continue;
+        }
+        const blockType = typeof block.type === 'string' ? block.type.trim().toLowerCase() : '';
+        if (REASONING_BLOCK_TYPES.has(blockType)) {
+          continue;
+        }
+        if (typeof block.text === 'string' && block.text) {
           parts.push(block.text);
         }
       }
@@ -329,15 +348,34 @@ function validateOptionalSystem(system, maxChars, usedChars) {
   return system.trim() ? system : undefined;
 }
 
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
 function validateAudioInput(audio, maxAudioBytes) {
   if (typeof audio === 'string') {
-    if (!audio.trim() || hasDisallowedControlChars(audio, false)) {
-      throw new TypeError('audio string must be non-empty without control characters or lone surrogates');
+    if (hasDisallowedControlChars(audio, false)) {
+      throw new TypeError('audio string must be valid base64 without control characters or lone surrogates');
     }
-    if (audio.length > maxAudioBytes * 2) {
+    const clean = audio.trim();
+    if (!clean || clean.length % 4 !== 0 || !BASE64_STRICT_RE.test(clean)) {
+      throw new TypeError('audio string must be a valid non-empty base64 string');
+    }
+    const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    const decodedBytes = Math.floor((clean.length * 3) / 4) - padding;
+    if (decodedBytes <= 0) {
+      throw new TypeError('audio base64 payload must decode to at least 1 byte');
+    }
+    if (decodedBytes > maxAudioBytes) {
       throw new RangeError(`audio payload exceeds limit (${maxAudioBytes} bytes)`);
     }
-    return audio;
+    return clean;
   }
   if (audio instanceof Uint8Array) {
     if (audio.byteLength === 0) {
@@ -346,7 +384,7 @@ function validateAudioInput(audio, maxAudioBytes) {
     if (audio.byteLength > maxAudioBytes) {
       throw new RangeError(`audio payload exceeds limit (${maxAudioBytes} bytes)`);
     }
-    return audio;
+    return bytesToBase64(audio);
   }
   if (audio instanceof ArrayBuffer) {
     if (audio.byteLength === 0) {
@@ -355,7 +393,7 @@ function validateAudioInput(audio, maxAudioBytes) {
     if (audio.byteLength > maxAudioBytes) {
       throw new RangeError(`audio payload exceeds limit (${maxAudioBytes} bytes)`);
     }
-    return new Uint8Array(audio);
+    return bytesToBase64(new Uint8Array(audio));
   }
   if (Array.isArray(audio)) {
     for (const key of Object.getOwnPropertyNames(audio)) {
@@ -369,15 +407,59 @@ function validateAudioInput(audio, maxAudioBytes) {
     if (audio.length > maxAudioBytes) {
       throw new RangeError(`audio payload exceeds limit (${maxAudioBytes} bytes)`);
     }
+    const bytes = new Uint8Array(audio.length);
     for (let i = 0; i < audio.length; i += 1) {
       const byte = audio[i];
       if (typeof byte !== 'number' || !Number.isInteger(byte) || byte < 0 || byte > 255) {
         throw new TypeError(`audio[${i}] must be an integer byte (0..255)`);
       }
+      bytes[i] = byte;
     }
-    return audio;
+    return bytesToBase64(bytes);
   }
   throw new TypeError('audio must be a non-empty base64 string, Uint8Array, ArrayBuffer, or byte array');
+}
+
+function extractEmbeddingVectors(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.data) || raw.data.length === 0) {
+    return null;
+  }
+  const vectors = [];
+  for (const entry of raw.data) {
+    const candidate = Array.isArray(entry)
+      ? entry
+      : entry && typeof entry === 'object'
+        ? entry.embedding
+        : null;
+    if (!Array.isArray(candidate) || candidate.length === 0) {
+      return null;
+    }
+    for (let i = 0; i < candidate.length; i += 1) {
+      if (typeof candidate[i] !== 'number' || !Number.isFinite(candidate[i])) {
+        return null;
+      }
+    }
+    vectors.push(candidate);
+  }
+  return vectors;
+}
+
+function extractTranscriptWords(raw) {
+  if (Array.isArray(raw?.words) && raw.words.length > 0) {
+    return raw.words;
+  }
+  if (Array.isArray(raw?.segments)) {
+    const words = [];
+    for (const segment of raw.segments) {
+      if (segment && typeof segment === 'object' && Array.isArray(segment.words)) {
+        words.push(...segment.words);
+      }
+    }
+    if (words.length > 0) {
+      return words;
+    }
+  }
+  return null;
 }
 
 /** Creates a guarded, zero-retry Cloudflare Workers AI client over `env.AI`. */
@@ -598,6 +680,12 @@ export function createWorkersAiClient(envAi, options = {}) {
         if (typeof params.schemaName !== 'string' || !params.schemaName.trim() || hasDisallowedControlChars(params.schemaName, false)) {
           throw new TypeError('runJson.schemaName must be a non-empty string without control characters');
         }
+        const schemaHint = `Respond with valid JSON matching schema "${params.schemaName.trim()}".`;
+        if (messages[0]?.role === 'system') {
+          messages[0] = { role: 'system', content: `${messages[0].content}\n${schemaHint}` };
+        } else {
+          messages.unshift({ role: 'system', content: schemaHint });
+        }
       }
       const outcome = await invokeModel(
         modelEntry,
@@ -707,13 +795,13 @@ export function createWorkersAiClient(envAi, options = {}) {
         throw new TypeError('embed.text must be a non-empty string or array of strings');
       }
 
-      const outcome = await invokeModel(modelEntry, { text: normalizedText }, signal);
+      const outcome = await invokeModel(modelEntry, { input: normalizedText }, signal);
       if (!outcome.ok) {
         return outcome;
       }
 
-      const raw = outcome.raw;
-      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.data) || raw.data.length === 0) {
+      const vectors = extractEmbeddingVectors(outcome.raw);
+      if (!vectors) {
         return {
           ok: false,
           fallback: true,
@@ -728,8 +816,8 @@ export function createWorkersAiClient(envAi, options = {}) {
         fallback: false,
         rateLimited: false,
         model: modelEntry.id,
-        embeddings: raw.data,
-        shape: Array.isArray(raw.shape) ? raw.shape : null,
+        embeddings: vectors,
+        shape: Array.isArray(outcome.raw.shape) ? outcome.raw.shape : [vectors.length, vectors[0].length],
       };
     },
 
@@ -739,16 +827,35 @@ export function createWorkersAiClient(envAi, options = {}) {
       const modelEntry = resolveModel(params.model, ['image'], 'image');
       const prompt = validatePromptText(params.prompt, 'generateImage.prompt', maxInputChars);
 
-      const payload = { prompt };
-      if (params.steps !== undefined) {
-        payload.steps = requirePositiveInt(params.steps, 'generateImage.steps', 50);
+      const steps = params.steps !== undefined
+        ? requireIntInRange(params.steps, 'generateImage.steps', 1, 50)
+        : undefined;
+      const width = params.width !== undefined
+        ? requireIntInRange(params.width, 'generateImage.width', MIN_WORKERS_AI_IMAGE_DIM, MAX_WORKERS_AI_IMAGE_DIM)
+        : undefined;
+      const height = params.height !== undefined
+        ? requireIntInRange(params.height, 'generateImage.height', MIN_WORKERS_AI_IMAGE_DIM, MAX_WORKERS_AI_IMAGE_DIM)
+        : undefined;
+
+      const form = new FormData();
+      form.set('prompt', prompt);
+      if (width !== undefined) {
+        form.set('width', String(width));
       }
-      if (params.width !== undefined) {
-        payload.width = requirePositiveInt(params.width, 'generateImage.width', 2048);
+      if (height !== undefined) {
+        form.set('height', String(height));
       }
-      if (params.height !== undefined) {
-        payload.height = requirePositiveInt(params.height, 'generateImage.height', 2048);
+      if (steps !== undefined && modelEntry.id !== '@cf/black-forest-labs/flux-2-klein-4b') {
+        form.set('steps', String(steps));
       }
+      const formRes = new Response(form);
+      const contentType = formRes.headers.get('content-type');
+      const payload = {
+        multipart: {
+          body: formRes.body,
+          contentType,
+        },
+      };
 
       const outcome = await invokeModel(modelEntry, payload, signal);
       if (!outcome.ok) {
@@ -848,7 +955,7 @@ export function createWorkersAiClient(envAi, options = {}) {
         rateLimited: false,
         model: modelEntry.id,
         text,
-        words: Array.isArray(raw?.words) ? raw.words : null,
+        words: extractTranscriptWords(raw),
         vtt: typeof raw?.vtt === 'string' ? raw.vtt : null,
       };
     },

@@ -25,6 +25,8 @@ import {
   LATEST_PROTOCOL_VERSION,
   LEGACY_PROTOCOL_VERSION,
   makeServerCardEtag,
+  MAX_WORKERS_AI_IMAGE_DIM,
+  MIN_WORKERS_AI_IMAGE_DIM,
   parseCookies,
   readBoundedBody,
   SERVER_CARD_MEDIA_TYPE,
@@ -848,19 +850,59 @@ test('createWorkersAiClient runs text, json, embed, image, transcribe, and listM
           }
           return { output_text: '{"ok":true,"items":["a","b"]}' };
         }
-        return { output: [{ content: [{ text: 'Hello from gpt-oss-20b' }] }] };
+        return {
+          output: [
+            { type: 'reasoning', content: [{ type: 'reasoning_text', text: 'internal thought must not leak' }] },
+            { type: 'message', content: [{ type: 'output_text', text: 'Hello from gpt-oss-20b' }] },
+          ],
+        };
       }
       if (model === '@cf/meta/llama-4-scout-17b-16e-instruct') {
         return { response: 'Multimodal reply' };
       }
       if (model === '@cf/google/embeddinggemma-2') {
-        return { shape: [1, 3], data: [[0.1, 0.2, 0.3]] };
+        assert.equal('text' in input, false, 'embeddinggemma-2 uses input, not text');
+        if (input.input === 'bad-vector') {
+          return { data: [{ index: 0, embedding: ['bad'] }] };
+        }
+        if (Array.isArray(input.input)) {
+          return {
+            shape: [2, 2],
+            data: [
+              { index: 0, embedding: [0.1, 0.2] },
+              { index: 1, embedding: [0.3, 0.4] },
+            ],
+          };
+        }
+        return { shape: [1, 3], data: [{ index: 0, embedding: [0.1, 0.2, 0.3] }] };
       }
       if (model === '@cf/black-forest-labs/flux-2-klein-4b') {
+        assert.ok(input?.multipart?.body, 'flux-2-klein-4b requires multipart.body');
+        assert.match(input?.multipart?.contentType || '', /^multipart\/form-data; boundary=/);
+        const parsedForm = await new Response(input.multipart.body, {
+          headers: { 'content-type': input.multipart.contentType },
+        }).formData();
+        calls.at(-1).parsedForm = {
+          prompt: parsedForm.get('prompt'),
+          width: parsedForm.get('width'),
+          height: parsedForm.get('height'),
+          steps: parsedForm.get('steps'),
+        };
         return { image: 'YmFzZTY0LWltYWdl' };
       }
       if (model === '@cf/openai/whisper-large-v3-turbo') {
-        return { text: 'Stage cue ready', words: [{ word: 'Stage', start: 0, end: 0.4 }], vtt: 'WEBVTT\n' };
+        assert.equal(typeof input.audio, 'string', 'whisper-large-v3-turbo requires base64 string audio');
+        if (input.audio === 'AQIDBA==') {
+          return {
+            text: 'Stage cue ready',
+            segments: [
+              { words: [{ word: 'Stage', start: 0, end: 0.4 }] },
+              { words: [{ word: 'cue', start: 0.4, end: 0.8 }] },
+            ],
+            vtt: 'WEBVTT\n',
+          };
+        }
+        return { text: 'Plain transcript' };
       }
       throw new Error(`Unexpected model: ${model}`);
     },
@@ -904,6 +946,9 @@ test('createWorkersAiClient runs text, json, embed, image, transcribe, and listM
     data: { ok: true, items: ['a', 'b'] },
     text: '{"ok":true,"items":["a","b"]}',
   });
+  const jsonCall = calls.at(-1);
+  assert.equal(jsonCall.input.messages[0].role, 'system');
+  assert.match(jsonCall.input.messages[0].content, /QuestState/);
 
   const jsonFenced = await client.runJson({ prompt: 'Return fenced JSON' });
   assert.equal(jsonFenced.ok, true);
@@ -930,6 +975,19 @@ test('createWorkersAiClient runs text, json, embed, image, transcribe, and listM
     embeddings: [[0.1, 0.2, 0.3]],
     shape: [1, 3],
   });
+  const embedBatch = await client.embed({ text: ['alpha', 'beta'] });
+  assert.deepEqual(embedBatch, {
+    ok: true,
+    fallback: false,
+    rateLimited: false,
+    model: '@cf/google/embeddinggemma-2',
+    embeddings: [[0.1, 0.2], [0.3, 0.4]],
+    shape: [2, 2],
+  });
+  const badEmbed = await client.embed({ text: 'bad-vector' });
+  assert.equal(badEmbed.ok, false);
+  assert.equal(badEmbed.fallback, true);
+  assert.equal(badEmbed.reason, 'upstream_error');
 
   const imageRes = await client.generateImage({ prompt: 'Pixel lantern', steps: 4, width: 512, height: 512 });
   assert.deepEqual(imageRes, {
@@ -940,17 +998,38 @@ test('createWorkersAiClient runs text, json, embed, image, transcribe, and listM
     image: 'YmFzZTY0LWltYWdl',
     format: 'base64',
   });
-
-  const speechRes = await client.transcribe({ audio: new Uint8Array([1, 2, 3, 4]) });
-  assert.deepEqual(speechRes, {
-    ok: true,
-    fallback: false,
-    rateLimited: false,
-    model: '@cf/openai/whisper-large-v3-turbo',
-    text: 'Stage cue ready',
-    words: [{ word: 'Stage', start: 0, end: 0.4 }],
-    vtt: 'WEBVTT\n',
+  assert.deepEqual(calls.at(-1).parsedForm, {
+    prompt: 'Pixel lantern',
+    width: '512',
+    height: '512',
+    steps: null,
   });
+
+  // Test all four transcribe input types (Uint8Array, ArrayBuffer, number[], base64) and segments[].words flattening.
+  const expectedWords = [
+    { word: 'Stage', start: 0, end: 0.4 },
+    { word: 'cue', start: 0.4, end: 0.8 },
+  ];
+  for (const audioInput of [
+    new Uint8Array([1, 2, 3, 4]),
+    new Uint8Array([1, 2, 3, 4]).buffer,
+    [1, 2, 3, 4],
+    'AQIDBA==',
+  ]) {
+    const speechRes = await client.transcribe({ audio: audioInput });
+    assert.deepEqual(speechRes, {
+      ok: true,
+      fallback: false,
+      rateLimited: false,
+      model: '@cf/openai/whisper-large-v3-turbo',
+      text: 'Stage cue ready',
+      words: expectedWords,
+      vtt: 'WEBVTT\n',
+    });
+    assert.equal(calls.at(-1).input.audio, 'AQIDBA==');
+  }
+  const plainSpeech = await client.transcribe({ audio: 'AQID' });
+  assert.equal(plainSpeech.words, null);
 });
 
 test('createWorkersAiClient enforces allowlist, PRC exclusions, task matching, bounds, and prototype-key rejection', async () => {
@@ -972,13 +1051,27 @@ test('createWorkersAiClient enforces allowlist, PRC exclusions, task matching, b
   await assert.rejects(() => client.generateImage({ model: '@cf/openai/whisper-large-v3-turbo', prompt: 'Hi' }), TypeError);
   await assert.rejects(() => client.transcribe({ model: '@cf/openai/gpt-oss-20b', audio: [1, 2] }), TypeError);
 
-  // Input and token bounds.
+  // Input, image dimension, audio base64, and token bounds.
   assert.throws(() => createWorkersAiClient(null, { maxTokens: HARD_MAX_WORKERS_AI_TOKENS + 1 }), RangeError);
   await assert.rejects(() => client.runText({ prompt: 'Hi', maxTokens: HARD_MAX_WORKERS_AI_TOKENS + 1 }), RangeError);
   await assert.rejects(
     () => client.runText({ prompt: 'a'.repeat(DEFAULT_WORKERS_AI_MAX_INPUT_CHARS + 1) }),
     RangeError,
   );
+  await assert.rejects(() => client.generateImage({ prompt: 'Lantern', width: MIN_WORKERS_AI_IMAGE_DIM - 1 }), RangeError);
+  await assert.rejects(() => client.generateImage({ prompt: 'Lantern', height: MAX_WORKERS_AI_IMAGE_DIM + 1 }), RangeError);
+
+  const smallAudioClient = createWorkersAiClient(
+    { async run(_model, input) { return { text: input.audio }; } },
+    { maxAudioBytes: 4 },
+  );
+  assert.equal((await smallAudioClient.transcribe({ audio: 'AQIDBA==' })).ok, true);
+  assert.equal((await smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4]) })).ok, true);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'AQIDBAU=' }), RangeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4, 5]) }), RangeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'not-base64!' }), TypeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: '====' }), TypeError);
+  await assert.rejects(() => smallAudioClient.transcribe({ audio: 'abc' }), TypeError);
 
   // Prototype-pollution key rejection on options and method payloads.
   assert.throws(() => createWorkersAiClient(null, JSON.parse('{"__proto__":{"polluted":true}}')), TypeError);

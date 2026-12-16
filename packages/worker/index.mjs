@@ -10,6 +10,8 @@ export {
   getWorkersAiModel,
   HARD_MAX_WORKERS_AI_TOKENS,
   isWorkersAiQuotaError,
+  MAX_WORKERS_AI_IMAGE_DIM,
+  MIN_WORKERS_AI_IMAGE_DIM,
   validateWorkersAiModelId,
   validateWorkersAiRegistry,
   WORKERS_AI_MODELS,

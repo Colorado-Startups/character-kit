@@ -307,6 +307,8 @@ export const HARD_MAX_WORKERS_AI_TOKENS: number;
 export const DEFAULT_WORKERS_AI_TIMEOUT_MS: number;
 export const DEFAULT_WORKERS_AI_AUDIO_BYTES: number;
 export const WORKERS_AI_RETRY_AT_UTC: string;
+export const MIN_WORKERS_AI_IMAGE_DIM: number;
+export const MAX_WORKERS_AI_IMAGE_DIM: number;
 
 export function isWorkersAiQuotaError(err: unknown): boolean;
 export function createWorkersAiClient(envAi: WorkersAiBinding | null | undefined, options?: WorkersAiClientOptions): WorkersAiClient;
