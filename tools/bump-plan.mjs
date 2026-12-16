@@ -2,7 +2,7 @@
 /**
  * Updates pinned references to Colorado-Startups/character-kit across a downstream repository:
  *   - Cargo.toml git dependencies (`character-kit-core`, `tauri-plugin-character-kit`)
- *   - .github/workflows/*.yml reusable workflow SHA pins (`# vX.Y.Z`)
+ *   - .github/workflows/*.yml reusable workflow SHA or tag pins (`# vX.Y.Z`)
  *   - package.json dependency ranges for `@colorado-startups/character-kit`
  * Optionally refreshes matching `Cargo.lock` and `package-lock.json` files using sanitized env.
  */
@@ -17,8 +17,22 @@ const TAG_RE =
 const SHA_RE = /^[0-9a-f]{40}$/;
 const KIT_CRATES = new Set(['character-kit-core', 'tauri-plugin-character-kit']);
 const KIT_REPO_RE = /\bgit\s*=\s*["']https:\/\/github\.com\/colorado-startups\/character-kit(?:\.git)?["']/i;
-const WORKFLOW_PIN_RE =
-  /((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@[0-9a-f]{40}\2)([ \t]*#[^\r\n]*)?/g;
+const KIT_WORKFLOW_PATH_RE =
+  /^colorado-startups\/character-kit\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/i;
+const BLOCK_SCALAR_MAP_RE =
+  /^([ \t]*)(?:-[ \t]+)?(?:[^:#"'\s][^:#]*|"[^"]+"|'[^']+')[ \t]*:[ \t]*([|>])(?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#.*)?$/;
+const BLOCK_SCALAR_SEQ_RE =
+  /^([ \t]*)-[ \t]+([|>])(?:[+-][1-9]?|[1-9][+-]?)?[ \t]*(?:#.*)?$/;
+const USES_SINGLE_LINE_RE =
+  /^([ \t]*(?:-[ \t]+)?(?:uses|"uses"|'uses')[ \t]*:[ \t]*)((["']?)([^"'\s#]+)\3)([ \t]*(?:#[^\r\n]*)?)$/;
+const USES_HEADER_ONLY_RE =
+  /^([ \t]*)(?:-[ \t]+)?(?:uses|"uses"|'uses')[ \t]*:[ \t]*(?:#[^\r\n]*)?$/;
+const USES_NEXT_LINE_VAL_RE =
+  /^([ \t]*)((["']?)([^"'\s#]+)\3)([ \t]*(?:#[^\r\n]*)?)$/;
+const INLINE_FLOW_MAP_RE =
+  /^[ \t]*(?:-[ \t]+|(?:[^:#"'\s][^:#]*|"[^"]+"|'[^']+')[ \t]*:[ \t]*)\{/;
+const INLINE_USES_RE =
+  /(^|[{,][ \t]*)((?:uses|"uses"|'uses')[ \t]*:[ \t]*)((["']?)([^"'\s#,}]+)\4)(?=[ \t]*[,}])/g;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'gen']);
 const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 const NPM_PACKAGE = '@colorado-startups/character-kit';
@@ -240,16 +254,178 @@ export function rewriteCargoToml(content, tag) {
   return lines.join(eol);
 }
 
-/** Updates full-SHA workflow `uses:` pins pointing at Colorado-Startups/character-kit reusable workflows. */
+function countLeadingSpaces(line) {
+  let i = 0;
+  while (i < line.length && line[i] === ' ') {
+    i += 1;
+  }
+  return i;
+}
+
+function parseKitWorkflowTarget(rawTarget) {
+  const atIdx = rawTarget.indexOf('@');
+  if (atIdx <= 0 || rawTarget.indexOf('@', atIdx + 1) !== -1) {
+    return null;
+  }
+  const wfPath = rawTarget.slice(0, atIdx);
+  const ref = rawTarget.slice(atIdx + 1);
+  if (!KIT_WORKFLOW_PATH_RE.test(wfPath)) {
+    return null;
+  }
+  if (!SHA_RE.test(ref) && !TAG_RE.test(ref)) {
+    return null;
+  }
+  return { wfPath, ref };
+}
+
+function parseBlockScalarHeader(line) {
+  const mapMatch = BLOCK_SCALAR_MAP_RE.exec(line);
+  if (mapMatch) {
+    const headerIndent = countLeadingSpaces(line);
+    const indicatorPart = line.slice(line.indexOf(':') + 1);
+    const explicitDigit = /([1-9])/.exec(indicatorPart.split('#')[0]);
+    const explicitIndent = explicitDigit ? headerIndent + Number(explicitDigit[1]) : null;
+    return { headerIndent, explicitIndent };
+  }
+  const seqMatch = BLOCK_SCALAR_SEQ_RE.exec(line);
+  if (seqMatch) {
+    const headerIndent = countLeadingSpaces(line);
+    const indicatorPart = line.slice(line.indexOf('-') + 1);
+    const explicitDigit = /([1-9])/.exec(indicatorPart.split('#')[0]);
+    const explicitIndent = explicitDigit ? headerIndent + Number(explicitDigit[1]) : null;
+    return { headerIndent, explicitIndent };
+  }
+  return null;
+}
+
+function rewriteInlineFlowUses(line, validSha) {
+  if (!INLINE_FLOW_MAP_RE.test(line)) {
+    return line;
+  }
+  const openIdx = line.indexOf('{');
+  let quote = '';
+  let depth = 0;
+  let closeIdx = -1;
+  for (let i = openIdx; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (closeIdx === -1) {
+    return line;
+  }
+  const before = line.slice(0, openIdx);
+  const flow = line.slice(openIdx, closeIdx + 1);
+  const after = line.slice(closeIdx + 1);
+  const updatedFlow = flow.replace(INLINE_USES_RE, (full, sep, usesKey, _whole, q, rawTarget) => {
+    const parsed = parseKitWorkflowTarget(rawTarget);
+    if (!parsed) {
+      return full;
+    }
+    return `${sep}${usesKey}${q}${parsed.wfPath}@${validSha}${q}`;
+  });
+  return `${before}${updatedFlow}${after}`;
+}
+
+/** Updates full-SHA or semver-tag workflow `uses:` pins pointing at Colorado-Startups/character-kit reusable workflows. */
 export function rewriteWorkflowPins(content, sha, tag) {
   const validSha = validateSha(sha);
   const validTag = validateTag(tag);
-  return content.replace(WORKFLOW_PIN_RE, (full, _whole, quote, wfPath) => {
-    if (!wfPath.toLowerCase().startsWith('colorado-startups/character-kit/.github/workflows/')) {
-      return full;
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const lines = content.split(/\r?\n/);
+
+  let blockScalar = null;
+  let pendingUsesIndent = null;
+
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    const trimmed = line.trim();
+
+    if (blockScalar) {
+      if (!trimmed) {
+        continue;
+      }
+      const indent = countLeadingSpaces(line);
+      if (blockScalar.contentIndent === null) {
+        if (indent > blockScalar.headerIndent && (blockScalar.explicitIndent === null || indent >= blockScalar.explicitIndent)) {
+          blockScalar.contentIndent = blockScalar.explicitIndent ?? indent;
+          continue;
+        }
+        blockScalar = null;
+      } else if (indent >= blockScalar.contentIndent) {
+        continue;
+      } else {
+        blockScalar = null;
+      }
     }
-    return `${quote}${wfPath}@${validSha}${quote} # ${validTag}`;
-  });
+
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    if (pendingUsesIndent !== null) {
+      const indent = countLeadingSpaces(line);
+      const nextMatch = indent > pendingUsesIndent ? USES_NEXT_LINE_VAL_RE.exec(line) : null;
+      pendingUsesIndent = null;
+      if (nextMatch) {
+        const [, valIndent, _whole, quote, rawTarget] = nextMatch;
+        const parsed = parseKitWorkflowTarget(rawTarget);
+        if (parsed) {
+          lines[idx] = `${valIndent}${quote}${parsed.wfPath}@${validSha}${quote} # ${validTag}`;
+          continue;
+        }
+      }
+    }
+
+    const header = parseBlockScalarHeader(line);
+    if (header) {
+      blockScalar = {
+        headerIndent: header.headerIndent,
+        explicitIndent: header.explicitIndent,
+        contentIndent: null,
+      };
+      continue;
+    }
+
+    const singleMatch = USES_SINGLE_LINE_RE.exec(line);
+    if (singleMatch) {
+      const [, prefix, _whole, quote, rawTarget] = singleMatch;
+      const parsed = parseKitWorkflowTarget(rawTarget);
+      if (parsed) {
+        lines[idx] = `${prefix}${quote}${parsed.wfPath}@${validSha}${quote} # ${validTag}`;
+      }
+      continue;
+    }
+
+    const headerOnlyMatch = USES_HEADER_ONLY_RE.exec(line);
+    if (headerOnlyMatch) {
+      pendingUsesIndent = countLeadingSpaces(line);
+      continue;
+    }
+
+    if (line.includes('{')) {
+      lines[idx] = rewriteInlineFlowUses(line, validSha);
+    }
+  }
+
+  return lines.join(eol);
 }
 
 /** Updates `@colorado-startups/character-kit` ranges in package.json while preserving untouched files byte-for-byte. */

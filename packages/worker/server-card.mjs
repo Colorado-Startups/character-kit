@@ -1,34 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-const PRC_EXCLUDED_TOKENS = new Set([
-  'deepseek',
-  'qwen',
-  'kimi',
-  'moonshot',
-  'zhipu',
-  'zhipuai',
-  'bigmodel',
-  'glm',
-  'minimax',
-  'minimaxi',
-  'ernie',
-  'doubao',
-  'trae',
-  'baidu',
-  'alibaba',
-  'aliyun',
-  'alibabacloud',
-  'aliyuncs',
-  'tencent',
-  'bytedance',
-  'volces',
-  'baichuan',
-  'sensetime',
-  'lingyiwanwu',
-]);
+import { isBlockedPrcHost } from '../../registry/index.mjs';
+import { applySecurityHeaders } from './headers.mjs';
 
 const UNSAFE_URL_CHARS = new Set(['`', '$', '\\', ';', '|', '<', '>', '{', '}', '"', "'", ' ']);
-
-import { applySecurityHeaders } from './headers.mjs';
 
 export const SERVER_CARD_SCHEMA = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json';
 export const SERVER_CARD_MEDIA_TYPE = 'application/mcp-server-card+json; charset=utf-8';
@@ -40,35 +14,6 @@ export const SERVER_CARD_CORS_HEADERS = Object.freeze([
   Object.freeze(['access-control-allow-headers', 'Accept, Content-Type, If-None-Match']),
   Object.freeze(['access-control-expose-headers', 'ETag']),
 ]);
-
-const PRC_BLOCKED_DOMAINS = [
-  'deepseek.com',
-  'moonshot.ai',
-  'moonshot.cn',
-  'zhipuai.cn',
-  'bigmodel.cn',
-  'baichuan-ai.com',
-  'minimax.chat',
-  'minimaxi.com',
-  '01.ai',
-  'aliyun.com',
-  'alibabacloud.com',
-  'aliyuncs.com',
-  'volces.com',
-  'bytedance.com',
-  'baidu.com',
-  'tencent.com',
-  'sensetime.com',
-  'lingyiwanwu.com',
-];
-
-function stripTrailingDots(value) {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 46) {
-    end -= 1;
-  }
-  return value.slice(0, end);
-}
 
 function stripTrailingSlashes(value) {
   let end = value.length;
@@ -128,12 +73,8 @@ function assertSafeRemoteUrl(rawUrl, label = 'remoteUrl') {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname) {
     throw new TypeError(`${label} must be a valid https:// URL without embedded credentials`);
   }
-  const host = stripTrailingDots(parsed.hostname.toLowerCase());
-  const hasPrcLabel = host.split('.').some((label) => (
-    label.split('-').some((part) => PRC_EXCLUDED_TOKENS.has(part))
-  ));
-  if (host === 'cn' || host.endsWith('.cn') || hasPrcLabel || PRC_BLOCKED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) {
-    throw new TypeError(`${label} cannot target blocked PRC hosts: ${host}`);
+  if (isBlockedPrcHost(parsed.hostname)) {
+    throw new TypeError(`${label} cannot target blocked PRC hosts: ${parsed.hostname}`);
   }
   return parsed.toString();
 }

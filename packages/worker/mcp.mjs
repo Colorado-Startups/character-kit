@@ -5,12 +5,12 @@ import { createAuthGate } from './auth.mjs';
 import { checkOriginAndCsrf, createRateLimiter, DEFAULT_MAX_BODY_BYTES, readBoundedBody } from './gates.mjs';
 import { applySecurityHeaders, jsonResponse, rpcError, rpcOk } from './headers.mjs';
 
-export const SUPPORTED_PROTOCOL_VERSIONS = [
+export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
   '2025-11-25',
   '2025-06-18',
   '2025-03-26',
   '2024-11-05',
-];
+]);
 
 export const LATEST_PROTOCOL_VERSION = '2026-07-28';
 export const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];

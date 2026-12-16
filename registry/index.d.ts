@@ -62,6 +62,7 @@ export const AI_CLIENTS: readonly AiClientEntry[];
 export const PRC_EXCLUDED_TOKENS: ReadonlySet<string>;
 export const PRC_BLOCKED_DOMAINS: readonly string[];
 
+export function isBlockedPrcHost(hostname: string): boolean;
 export function isAllowedAiClient(nameOrId: string): boolean;
 export function resolveClientId(idOrAlias: string): string | null;
 export function getClient(idOrAlias: string): AiClientEntry | null;

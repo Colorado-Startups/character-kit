@@ -79,25 +79,75 @@ test('rewriteCargoToml handles bare/quoted keys, case-insensitive URLs, inline a
   );
 });
 
-test('rewriteWorkflowPins updates single/double quoted, unquoted, and case-insensitive owner/repo refs safely', () => {
+test('rewriteWorkflowPins updates single/double quoted, unquoted, and case-insensitive owner/repo SHA and @vX.Y.Z refs safely', () => {
   const yml = [
     'jobs:',
     '  ci:',
     '    uses: SoulCraft-Org/bastion/.github/workflows/ci-standard.yml@0719662ec0229ad14c8d1aca4a5f2dfd4c954abf # v7.2.0',
+    '  other_tag:',
+    '    uses: other-org/other-repo/.github/workflows/ci.yml@v1.2.3',
     '  store:',
     `    uses: Colorado-Startups/character-kit/.github/workflows/store-build.yml@${SHA_OLD} # v0.1.0-alpha.1`,
     '  linux:',
     `    uses: 'colorado-startups/character-kit/.github/workflows/linux-build.yml@${SHA_OLD}'`,
     '  quoted:',
     `    uses: "Colorado-Startups/character-kit/.github/workflows/store-build.yml@${SHA_OLD}" # old tag`,
+    '  tag_unquoted:',
+    '    uses: Colorado-Startups/character-kit/.github/workflows/mac-build.yml@v0.1.0',
+    '  tag_pre:',
+    '    uses: colorado-startups/character-kit/.github/workflows/pre-build.yml@v0.2.0-alpha.1 # existing',
+    '  tag_quoted:',
+    '    uses: "Colorado-Startups/character-kit/.github/workflows/win-build.yml@v1.2.3-rc.1"',
+    '  quoted_key:',
+    '    "uses" : Colorado-Startups/character-kit/.github/workflows/quoted-key.yml@v1.2.3',
+    '  multiline_val:',
+    '    uses:',
+    '      Colorado-Startups/character-kit/.github/workflows/multiline.yml@v1.2.3',
+    '  inline_job: { uses: "Colorado-Startups/character-kit/.github/workflows/inline.yml@v1.2.3", secrets: inherit }',
+    '  branch_unquoted:',
+    '    uses: Colorado-Startups/character-kit/.github/workflows/branch.yml@v1.2.3/hotfix',
+    '  branch_quoted:',
+    '    uses: "Colorado-Startups/character-kit/.github/workflows/branch-q.yml@v1.2.3+build.4"',
+    '  invalid_tag:',
+    '    uses: Colorado-Startups/character-kit/.github/workflows/bad-tag.yml@v1.2.3-rc..1',
+    '  leading_zero_tag:',
+    '    uses: Colorado-Startups/character-kit/.github/workflows/bad-zero.yml@v01.0.0',
+    '  shell_step:',
+    '    steps:',
+    '      - run: echo "Colorado-Startups/character-kit/.github/workflows/store-build.yml@v1.2.3" > workflow-ref.txt',
+    '      - run: |',
+    '          example = {"uses": "Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v1.2.3"}',
+    '          uses: Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v1.2.3',
+    '          uses:',
+    '            Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v1.2.3',
+    '      - uses: Colorado-Startups/character-kit/.github/workflows/step-pin.yml@v1.2.3',
     '',
   ].join('\n');
 
   const out = rewriteWorkflowPins(yml, SHA_NEW, 'v1.0.0');
   assert.match(out, /bastion\/\.github\/workflows\/ci-standard\.yml@0719662ec0229ad14c8d1aca4a5f2dfd4c954abf # v7\.2\.0/);
+  assert.match(out, /other-org\/other-repo\/\.github\/workflows\/ci\.yml@v1\.2\.3/);
   assert.match(out, new RegExp(`uses: Colorado-Startups/character-kit/\\.github/workflows/store-build\\.yml@${SHA_NEW} # v1\\.0\\.0`));
   assert.match(out, new RegExp(`uses: 'colorado-startups/character-kit/\\.github/workflows/linux-build\\.yml@${SHA_NEW}' # v1\\.0\\.0`));
   assert.match(out, new RegExp(`uses: "Colorado-Startups/character-kit/\\.github/workflows/store-build\\.yml@${SHA_NEW}" # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`uses: Colorado-Startups/character-kit/\\.github/workflows/mac-build\\.yml@${SHA_NEW} # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`uses: colorado-startups/character-kit/\\.github/workflows/pre-build\\.yml@${SHA_NEW} # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`uses: "Colorado-Startups/character-kit/\\.github/workflows/win-build\\.yml@${SHA_NEW}" # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`"uses" : Colorado-Startups/character-kit/\\.github/workflows/quoted-key\\.yml@${SHA_NEW} # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`uses:\\n      Colorado-Startups/character-kit/\\.github/workflows/multiline\\.yml@${SHA_NEW} # v1\\.0\\.0`));
+  assert.match(
+    out,
+    new RegExp(`inline_job: \\{ uses: "Colorado-Startups/character-kit/\\.github/workflows/inline\\.yml@${SHA_NEW}", secrets: inherit \\}`)
+  );
+  assert.match(out, /uses: Colorado-Startups\/character-kit\/\.github\/workflows\/branch\.yml@v1\.2\.3\/hotfix/);
+  assert.match(out, /uses: "Colorado-Startups\/character-kit\/\.github\/workflows\/branch-q\.yml@v1\.2\.3\+build\.4"/);
+  assert.match(out, /uses: Colorado-Startups\/character-kit\/\.github\/workflows\/bad-tag\.yml@v1\.2\.3-rc\.\.1/);
+  assert.match(out, /uses: Colorado-Startups\/character-kit\/\.github\/workflows\/bad-zero\.yml@v01\.0\.0/);
+  assert.match(out, /- run: echo "Colorado-Startups\/character-kit\/\.github\/workflows\/store-build\.yml@v1\.2\.3" > workflow-ref\.txt/);
+  assert.match(out, /example = \{"uses": "Colorado-Startups\/character-kit\/\.github\/workflows\/linux-build\.yml@v1\.2\.3"\}/);
+  assert.match(out, /\n {10}uses: Colorado-Startups\/character-kit\/\.github\/workflows\/linux-build\.yml@v1\.2\.3\n/);
+  assert.match(out, /\n {10}uses:\n {12}Colorado-Startups\/character-kit\/\.github\/workflows\/linux-build\.yml@v1\.2\.3\n/);
+  assert.match(out, new RegExp(`- uses: Colorado-Startups/character-kit/\\.github/workflows/step-pin\\.yml@${SHA_NEW} # v1\\.0\\.0`));
 });
 
 test('rewritePackageJson updates @colorado-startups/character-kit only when present', () => {
