@@ -667,250 +667,168 @@ button[aria-pressed="true"] {
 
 function buildStageAppJs(bp) {
   return `// SPDX-License-Identifier: Apache-2.0
-// Pure Web Standards stage: click-to-load GLB/WebGL with 2D fallback, theme, Audio Bus, Wax Seal preview.
-const APP_ID = ${JSON.stringify(bp.id)};
-const GLB_URL = ${JSON.stringify(`./${bp.id}.glb`)};
-const STEPS = ['1 Connect AI', '2 GitHub', '3 Cloudflare', '4 Pairing Check', '5 Play'];
-const PRESETS = {
-  hero: { cameraAngleDeg: 0, cameraZoom: 1, cameraPitchDeg: 12 },
-  orbit: { cameraAngleDeg: 45, cameraZoom: 1.2, cameraPitchDeg: 20 },
-  inspect: { cameraAngleDeg: 15, cameraZoom: 2, cameraPitchDeg: 6 },
+const APP_ID=${JSON.stringify(bp.id)},GLB_URL=${JSON.stringify(`./${bp.id}.glb`)};
+const STEPS=['1 Connect AI','2 GitHub','3 Cloudflare','4 Pairing Check','5 Play'];
+const PRESETS={hero:{cameraAngleDeg:0,cameraZoom:1,cameraPitchDeg:12},orbit:{cameraAngleDeg:45,cameraZoom:1.2,cameraPitchDeg:20},inspect:{cameraAngleDeg:15,cameraZoom:2,cameraPitchDeg:6}};
+const CUES={click:[['triangle',880,440,0,.04,.06]],chime:[['triangle',523.25,0,0,.08,.08],['sine',783.99,0,.07,.14,.09]],questComplete:[['triangle',523.25,0,0,.09,.08],['triangle',659.25,0,.08,.14,.09]],bossCleared:[['triangle',523.25,0,0,.09,.09],['triangle',783.99,0,.08,.11,.1],['sine',1046.5,0,.17,.2,.11]],shieldBlocked:[['sawtooth',210,130,0,.12,.07]],levelUp:[['sine',523.25,0,0,.08,.08],['sine',783.99,0,.08,.09,.09],['triangle',1046.5,0,.17,.2,.1]]};
+const VERTS=[[0,1,0],[1,0,0],[0,0,1],[-1,0,0],[0,0,-1],[0,-1,0]],EDGES=[[0,1],[0,2],[0,3],[0,4],[5,1],[5,2],[5,3],[5,4],[1,2],[2,3],[3,4],[4,1]];
+const QUEST_DEFS=${JSON.stringify(bp.quests)},BOSS_DEFS=${JSON.stringify(bp.bossAudits)},OSS_MODELS=${JSON.stringify(bp.assetPipelines.models)},OSS_FIRST=${Boolean(bp.assetPipelines.ossFirst)};
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+function parseGlb(raw){
+const b=raw instanceof Uint8Array?raw:raw instanceof ArrayBuffer?new Uint8Array(raw):null;
+if(!b||b.byteLength<20||b.byteLength>8388608)return null;
+const dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
+if(dv.getUint32(0,true)!==0x46546c67||dv.getUint32(4,true)!==2||dv.getUint32(8,true)!==b.byteLength)return null;
+let off=12,doc=null,bin=null;
+while(off+8<=b.byteLength){
+const l=dv.getUint32(off,true),t=dv.getUint32(off+4,true),e=off+8+l;
+if(l%4||e>b.byteLength)return null;
+if(t===0x4e4f534a&&!doc){try{doc=JSON.parse(new TextDecoder().decode(b.subarray(off+8,e)));}catch{return null;}}
+else if(t===0x004e4942&&!bin)bin=b.subarray(off+8,e);
+off=e;
+}
+if(!doc||String(doc.asset?.version)!=='2.0')return null;
+const pm=doc.meshes?.[0]?.primitives?.[0],pA=doc.accessors?.[pm?.attributes?.POSITION],pB=pA&&doc.bufferViews?.[pA.bufferView],iA=doc.accessors?.[pm?.indices],iB=iA&&doc.bufferViews?.[iA.bufferView];
+const slice=(a,v,n)=>bin&&a&&v&&a.count>0&&(v.byteOffset||0)+(a.byteOffset||0)+a.count*n<=bin.byteLength?bin.slice((v.byteOffset||0)+(a.byteOffset||0),(v.byteOffset||0)+(a.byteOffset||0)+a.count*n):null;
+const pb=slice(pA,pB,12),pos=pb?new Float32Array(pb.buffer,pb.byteOffset,pA.count*3):null;
+const sz=iA?.componentType===5125?4:iA?.componentType===5123?2:0,ib=sz?slice(iA,iB,sz):null;
+const idx=ib?(sz===4?new Uint32Array(ib.buffer,ib.byteOffset,iA.count):new Uint16Array(ib.buffer,ib.byteOffset,iA.count)):null;
+return{bytes:b.byteLength,pos,idx};
+}
+
+async function sha256Hex(t){
+if(!globalThis.crypto?.subtle?.digest)return null;
+const buf=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(t)));
+return Array.from(new Uint8Array(buf),(x)=>x.toString(16).padStart(2,'0')).join('');
+}
+
+function makeAudio(isMuted){
+let ctx=null;
+return(cue='click')=>{
+if(isMuted())return false;
+const steps=Object.hasOwn(CUES,cue)?CUES[cue]:CUES.click,Ctor=globalThis.AudioContext||globalThis.webkitAudioContext;
+if(typeof Ctor!=='function')return false;
+try{
+ctx||=new Ctor();if(!ctx?.createOscillator||!ctx?.createGain)return false;
+if(ctx.state==='suspended')Promise.resolve(ctx.resume?.()).catch(()=>{});
+const base=Number.isFinite(ctx.currentTime)?ctx.currentTime:0;
+for(const[tp,f0,f1,d,dur,gv]of steps){
+const o=ctx.createOscillator(),g=ctx.createGain(),t0=base+d,t1=t0+dur;
+o.type=tp;o.frequency?.setValueAtTime?.(f0,t0);if(f1>0)o.frequency?.exponentialRampToValueAtTime?.(f1,t1);
+g.gain?.setValueAtTime?.(1e-4,t0);g.gain?.exponentialRampToValueAtTime?.(gv,t0+Math.min(.015,dur*.25));g.gain?.exponentialRampToValueAtTime?.(1e-4,t1);
+o.connect(g);if(ctx.destination)g.connect(ctx.destination);o.start(t0);o.stop(t1+.01);
+}
+return true;
+}catch{return false;}
 };
-const CUES = {
-  click: [['triangle', 880, 440, 0, 0.04, 0.06]],
-  chime: [['triangle', 523.25, 0, 0, 0.08, 0.08], ['sine', 783.99, 0, 0.07, 0.14, 0.09]],
-  questComplete: [['triangle', 523.25, 0, 0, 0.09, 0.08], ['triangle', 659.25, 0, 0.08, 0.14, 0.09]],
-  bossCleared: [['triangle', 523.25, 0, 0, 0.09, 0.09], ['triangle', 783.99, 0, 0.08, 0.11, 0.1], ['sine', 1046.5, 0, 0.17, 0.2, 0.11]],
-  shieldBlocked: [['sawtooth', 210, 130, 0, 0.12, 0.07]],
-  levelUp: [['sine', 523.25, 0, 0, 0.08, 0.08], ['sine', 783.99, 0, 0.08, 0.09, 0.09], ['triangle', 1046.5, 0, 0.17, 0.2, 0.1]],
+}
+
+function drawStage2d(c,s){
+if(!s.stageLoaded||s.renderMode!=='canvas2d')return;
+const ctx=c?.getContext?.('2d');if(!ctx)return;
+const{width:w,height:h}=c;ctx.clearRect(0,0,w,h);
+const y=s.cameraAngleDeg*Math.PI/180,p=s.cameraPitchDeg*Math.PI/180,[cY,sY,cP,sP]=[Math.cos(y),Math.sin(y),Math.cos(p),Math.sin(p)],sc=64*s.cameraZoom;
+const pts=VERTS.map(([vx,vy,vz])=>{const rx=vx*cY-vz*sY,rz=vx*sY+vz*cY,ry=vy*cP-rz*sP,f=sc/Math.max(1.2,(vy*sP+rz*cP+4)*.35);return[w/2+rx*f,h/2-ry*f];});
+ctx.strokeStyle='#fbbf24';ctx.lineWidth=2;ctx.beginPath();
+for(const[a,b]of EDGES){ctx.moveTo(pts[a][0],pts[a][1]);ctx.lineTo(pts[b][0],pts[b][1]);}
+ctx.stroke();ctx.fillStyle='#93c5fd';
+for(const[px,py]of pts){ctx.beginPath();ctx.arc(px,py,3,0,Math.PI*2);ctx.fill();}
+}
+
+function setupGl(gl,mesh){
+if(!gl?.createShader||!mesh?.pos)return{gl};
+const sh=(t,src)=>{const x=gl.createShader(t);gl.shaderSource(x,src);gl.compileShader(x);return x;},pr=gl.createProgram();
+gl.attachShader(pr,sh(gl.VERTEX_SHADER,'attribute vec3 p;uniform float y,x,z;void main(){float cy=cos(y),sy=sin(y),cx=cos(x),sx=sin(x);vec3 r=vec3(p.x*cy-p.z*sy,p.y,p.x*sy+p.z*cy);gl_Position=vec4(r.x*z,(r.y*cx-r.z*sx)*z,0.,2.5);}'));
+gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,'precision mediump float;void main(){gl_FragColor=vec4(.98,.75,.14,1.);}'));
+gl.linkProgram(pr);gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,mesh.pos,gl.STATIC_DRAW);
+const loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,3,gl.FLOAT,false,0,0);
+if(mesh.idx){gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.idx,gl.STATIC_DRAW);}
+return{gl,pr,mesh,uY:gl.getUniformLocation(pr,'y'),uX:gl.getUniformLocation(pr,'x'),uZ:gl.getUniformLocation(pr,'z')};
+}
+
+function drawStageGl(sg,s){
+const gl=sg?.gl;if(!gl)return;
+const d=s.theme==='dark';gl.clearColor?.(.04,d?.09:.1,d?.23:.44,1);
+if(typeof gl.clear==='function'&&Number.isFinite(gl.COLOR_BUFFER_BIT))gl.clear(gl.COLOR_BUFFER_BIT);
+if(!sg.pr)return;
+gl.useProgram(sg.pr);gl.uniform1f(sg.uY,s.cameraAngleDeg*Math.PI/180);gl.uniform1f(sg.uX,s.cameraPitchDeg*Math.PI/180);gl.uniform1f(sg.uZ,s.cameraZoom);
+if(sg.mesh.idx)gl.drawElements(gl.TRIANGLES,sg.mesh.idx.length,sg.mesh.idx instanceof Uint32Array?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT,0);
+else gl.drawArrays(gl.TRIANGLES,0,sg.mesh.pos.length/3);
+}
+
+export function bootCharacterApp(doc=globalThis.document){
+const s={mode:'sample',theme:'light',motionPaused:false,muted:false,activeCue:'chime',stageLoaded:false,stageStatus:'idle',renderMode:'none',glbUrl:GLB_URL,glbBytes:0,fallbackReason:null,stepIndex:0,cameraPreset:'hero',...PRESETS.hero,steps:STEPS,quests:QUEST_DEFS,bosses:BOSS_DEFS,ossModels:OSS_MODELS,ossFirst:OSS_FIRST,waxSeal:{status:'preview',digest:'',payload:''}};
+s.playCue=makeAudio(()=>s.muted);
+s.setTheme=(n)=>{s.theme=n==='dark'?'dark':'light';doc?.documentElement?.setAttribute?.('data-theme',s.theme);doc?.body?.setAttribute?.('data-theme',s.theme);return s.theme;};
+const $=(id)=>(doc&&typeof doc.getElementById==='function'?doc.getElementById(id):null),canvas=$('stageCanvas');
+let glState=null,sync=()=>{};
+
+const enterFallback=(r)=>{s.stageLoaded=true;s.stageStatus='fallback';s.renderMode='canvas2d';s.fallbackReason=String(r||'2D fallback');sync();return s.stageStatus;};
+s.unloadStage=()=>{s.stageLoaded=false;s.stageStatus='idle';s.renderMode='none';s.glbBytes=0;s.fallbackReason=null;glState=null;sync();return s.stageStatus;};
+s.loadStage=async(opts={})=>{
+if(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)return enterFallback('reduced-motion');
+let raw=opts.glbBytes??null;
+if(!raw){
+const fn=opts.fetchGlb??globalThis.fetch;if(typeof fn!=='function')return enterFallback('fetch unavailable');
+try{const res=await fn(s.glbUrl);if(res instanceof Uint8Array||res instanceof ArrayBuffer)raw=res;else if(res&&res.ok!==false&&typeof res.arrayBuffer==='function')raw=await res.arrayBuffer();else return enterFallback(\`GLB unavailable (\${res?.status??'error'})\`);}catch{return enterFallback('GLB fetch failed');}
+}
+const mesh=parseGlb(raw);if(!mesh)return enterFallback('invalid GLB');
+const gl=canvas?.getContext?.('webgl2')||canvas?.getContext?.('webgl');if(!gl)return enterFallback('WebGL unavailable');
+glState=setupGl(gl,mesh);s.stageLoaded=true;s.stageStatus='active';s.renderMode='webgl';s.glbBytes=mesh.bytes;s.fallbackReason=null;sync();return s.stageStatus;
 };
-const VERTS = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1], [0, -1, 0]];
-const EDGES = [[0, 1], [0, 2], [0, 3], [0, 4], [5, 1], [5, 2], [5, 3], [5, 4], [1, 2], [2, 3], [3, 4], [4, 1]];
-const QUEST_DEFS = ${JSON.stringify(bp.quests)};
-const BOSS_DEFS = ${JSON.stringify(bp.bossAudits)};
-const OSS_MODELS = ${JSON.stringify(bp.assetPipelines.models)};
-const OSS_FIRST = ${Boolean(bp.assetPipelines.ossFirst)};
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+if(!doc||typeof doc.getElementById!=='function')return s;
 
-function isValidGlb(raw) {
-  const b = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : null;
-  if (!b || b.byteLength < 20 || b.byteLength > 8 * 1024 * 1024) return 0;
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  return v.getUint32(0, true) === 0x46546c67 && v.getUint32(4, true) === 2 && v.getUint32(8, true) === b.byteLength ? b.byteLength : 0;
+const fill=(id,title,tag,items,note,cls)=>{const el=$(id);if(!el)return;el.textContent='';const h=doc.createElement('h2');h.textContent=title;el.appendChild(h);if(note){const p=doc.createElement('p');p.className='meta';p.textContent=note;el.appendChild(p);}const ul=doc.createElement(tag);if(cls)ul.className=cls;for(const t of items){const li=doc.createElement('li');li.textContent=t;ul.appendChild(li);}el.appendChild(ul);};
+fill('wizard','5-Step Guided Setup','ol',s.steps.map((v,i)=>i===0?\`\${v} (Active)\`:v));
+fill('bosses','Boss Audits & Quests','ul',s.bosses.map((b)=>\`[\${b.shield}] \${b.title} (+\${b.xp} XP)\`));
+fill('ossStack',s.ossFirst?'OSS Creative Stack ($0 First)':'Creative Stack','ul',s.ossModels,\`\${s.ossModels.length} non-PRC permissive tools active; optional paid adapters off by default.\`,'oss-badges');
+
+const loadBtn=$('loadStageBtn'),loadStatus=$('stageLoadStatus'),zIn=$('cameraZoom'),zOut=$('cameraZoomValue'),pIn=$('cameraPitch'),pOut=$('cameraPitchValue'),camStatus=$('cameraStatus');
+const presetBtns=typeof doc.querySelectorAll==='function'?[...doc.querySelectorAll('[data-camera-preset]')]:[];
+const txt=(el,v)=>{if(el)el.textContent=v;};
+sync=()=>{
+if(zIn)zIn.value=String(s.cameraZoom);txt(zOut,\`\${s.cameraZoom.toFixed(2)}x\`);
+if(pIn)pIn.value=String(s.cameraPitchDeg);txt(pOut,\`\${Math.round(s.cameraPitchDeg)} deg\`);
+txt(camStatus,\`Preset: \${s.cameraPreset} | Angle: \${Math.round(s.cameraAngleDeg)} deg | Zoom: \${s.cameraZoom.toFixed(2)}x | Pitch: \${Math.round(s.cameraPitchDeg)} deg\`);
+for(const b of presetBtns)b.setAttribute('aria-pressed',String(b.dataset?.cameraPreset===s.cameraPreset));
+if(loadBtn){loadBtn.setAttribute('aria-pressed',String(s.stageLoaded));loadBtn.textContent=s.stageLoaded?'Unload Stage':'Load 3D Stage';}
+txt(loadStatus,!s.stageLoaded?'3D stage idle (click to load; Canvas 2D fallback ready)':s.renderMode==='webgl'?\`3D stage active (webgl, \${s.glbBytes} B GLB)\`:\`3D stage fallback (canvas2d: \${s.fallbackReason})\`);
+if(s.renderMode==='webgl')drawStageGl(glState,s);else drawStage2d(canvas,s);
+};
+
+loadBtn?.addEventListener('click',()=>{s.playCue('click');if(s.stageLoaded)s.unloadStage();else void s.loadStage();});
+for(const b of presetBtns)b.addEventListener('click',()=>{const k=b.dataset?.cameraPreset,p=k&&Object.hasOwn(PRESETS,k)?PRESETS[k]:null;if(!p)return;s.cameraPreset=k;Object.assign(s,p);sync();s.playCue('click');});
+zIn?.addEventListener('input',()=>{const v=Number(zIn.value);if(Number.isFinite(v)){s.cameraZoom=clamp(v,.5,3);s.cameraPreset='custom';sync();}});
+pIn?.addEventListener('input',()=>{const v=Number(pIn.value);if(Number.isFinite(v)){s.cameraPitchDeg=clamp(v,-45,60);s.cameraPreset='custom';sync();}});
+
+const sampleBtn=$('sampleToggle'),themeBtn=$('themeToggle'),motionBtn=$('motionToggle'),muteBtn=$('muteToggle'),busStatus=$('audioBusStatus'),cueSel=$('audioCueSelect');
+sampleBtn?.addEventListener('click',()=>{s.mode=s.mode==='sample'?'live':'sample';txt(sampleBtn,s.mode==='sample'?'Sample Mode: On':'Sample Mode: Live');s.playCue('click');});
+themeBtn?.addEventListener('click',()=>{const n=s.setTheme(s.theme==='light'?'dark':'light');txt(themeBtn,n==='dark'?'Theme: Dark':'Theme: Light');themeBtn.setAttribute('aria-pressed',String(n==='dark'));s.playCue('click');});
+motionBtn?.addEventListener('click',()=>{s.motionPaused=!s.motionPaused;txt(motionBtn,s.motionPaused?'Resume motion':'Pause motion');s.playCue('click');});
+muteBtn?.addEventListener('click',()=>{s.muted=!s.muted;txt(muteBtn,s.muted?'Unmute audio':'Mute audio');txt(busStatus,s.muted?'Audio Bus: muted':\`Audio Bus: \${s.activeCue}\`);if(!s.muted)s.playCue('click');});
+cueSel?.addEventListener('change',()=>{if(cueSel.value&&Object.hasOwn(CUES,cueSel.value))s.activeCue=cueSel.value;});
+$('audioCueBtn')?.addEventListener('click',()=>{const cue=cueSel?.value&&Object.hasOwn(CUES,cueSel.value)?cueSel.value:s.activeCue;s.activeCue=cue;const ok=s.playCue(cue);txt(busStatus,s.muted?'Audio Bus: muted':\`Audio Bus: \${cue} (\${ok?'played':'headless'})\`);});
+
+const sealOut=$('waxSealPayload'),sealStatus=$('waxSealStatus'),recallBtn=$('waxSealRecallBtn');
+s.previewWaxSeal=async()=>{
+const payload=JSON.stringify({character:APP_ID,mode:s.mode,action:'stage-signoff'}),digest=await sha256Hex(payload);
+if(!digest){s.waxSeal={status:'unavailable',digest:'',payload};txt(sealOut,payload);txt(sealStatus,'Seal status: unavailable (requires HTTPS or localhost SHA-256)');if(recallBtn)recallBtn.disabled=true;return s.waxSeal;}
+s.waxSeal={status:'pending',digest,payload};txt(sealOut,\`\${payload}\\nSHA-256: \${digest}\`);txt(sealStatus,\`Seal status: pending (\${digest.slice(0,12)}...)\`);if(recallBtn)recallBtn.disabled=false;s.playCue('questComplete');return s.waxSeal;
+};
+s.recallWaxSeal=()=>{s.waxSeal={...s.waxSeal,status:'recalled'};txt(sealStatus,'Seal status: recalled (zero changes shipped)');if(recallBtn)recallBtn.disabled=true;s.playCue('click');return s.waxSeal;};
+$('waxSealPreviewBtn')?.addEventListener('click',()=>void s.previewWaxSeal());
+recallBtn?.addEventListener('click',()=>s.recallWaxSeal());
+
+s.setTheme(s.theme);sync();
+if(canvas&&typeof globalThis.requestAnimationFrame==='function'){
+const tick=()=>{if(s.stageLoaded&&!s.motionPaused){s.cameraAngleDeg=(s.cameraAngleDeg+.5)%360;if(s.renderMode==='webgl')drawStageGl(glState,s);else drawStage2d(canvas,s);}globalThis.requestAnimationFrame(tick);};
+globalThis.requestAnimationFrame(tick);
 }
-
-async function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(String(text));
-  if (!globalThis.crypto?.subtle?.digest) return null;
-  const buf = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+return s;
 }
-
-function makeAudio(isMuted) {
-  let ctx = null;
-  return (cue = 'click') => {
-    if (isMuted()) return false;
-    const steps = Object.hasOwn(CUES, cue) ? CUES[cue] : CUES.click;
-    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (typeof Ctor !== 'function') return false;
-    try {
-      ctx ||= new Ctor();
-      if (!ctx?.createOscillator || !ctx?.createGain) return false;
-      if (ctx.state === 'suspended') Promise.resolve(ctx.resume?.()).catch(() => {});
-      const base = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
-      for (const [type, f0, f1, d, dur, gVal] of steps) {
-        const osc = ctx.createOscillator(), g = ctx.createGain(), t0 = base + d, t1 = t0 + dur;
-        osc.type = type;
-        osc.frequency?.setValueAtTime?.(f0, t0);
-        if (f1 > 0) osc.frequency?.exponentialRampToValueAtTime?.(f1, t1);
-        g.gain?.setValueAtTime?.(0.0001, t0);
-        g.gain?.exponentialRampToValueAtTime?.(gVal, t0 + Math.min(0.015, dur * 0.25));
-        g.gain?.exponentialRampToValueAtTime?.(0.0001, t1);
-        osc.connect(g);
-        if (ctx.destination) g.connect(ctx.destination);
-        osc.start(t0);
-        osc.stop(t1 + 0.01);
-      }
-      return true;
-    } catch { return false; }
-  };
-}
-
-function drawStage2d(canvas, s) {
-  if (!s.stageLoaded || s.renderMode !== 'canvas2d') return;
-  const ctx = canvas?.getContext?.('2d');
-  if (!ctx) return;
-  const { width: w, height: h } = canvas;
-  ctx.clearRect(0, 0, w, h);
-  const y = (s.cameraAngleDeg * Math.PI) / 180, p = (s.cameraPitchDeg * Math.PI) / 180;
-  const [cY, sY, cP, sP] = [Math.cos(y), Math.sin(y), Math.cos(p), Math.sin(p)], scale = 64 * s.cameraZoom;
-  const pts = VERTS.map(([vx, vy, vz]) => {
-    const rx = vx * cY - vz * sY, rz = vx * sY + vz * cY, ry = vy * cP - rz * sP;
-    const f = scale / Math.max(1.2, (vy * sP + rz * cP + 4) * 0.35);
-    return [w / 2 + rx * f, h / 2 - ry * f];
-  });
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (const [a, b] of EDGES) { ctx.moveTo(pts[a][0], pts[a][1]); ctx.lineTo(pts[b][0], pts[b][1]); }
-  ctx.stroke();
-  ctx.fillStyle = '#93c5fd';
-  for (const [px, py] of pts) { ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fill(); }
-}
-
-function drawStageGl(gl, s) {
-  if (!gl) return;
-  const d = s.theme === 'dark';
-  gl.clearColor?.(0.04, d ? 0.09 : 0.1, d ? 0.23 : 0.44, 1);
-  if (typeof gl.clear === 'function' && Number.isFinite(gl.COLOR_BUFFER_BIT)) gl.clear(gl.COLOR_BUFFER_BIT);
-}
-
-export function bootCharacterApp(doc = globalThis.document) {
-  const s = {
-    mode: 'sample', theme: 'light', motionPaused: false, muted: false, activeCue: 'chime',
-    stageLoaded: false, stageStatus: 'idle', renderMode: 'none', glbUrl: GLB_URL, glbBytes: 0,
-    fallbackReason: null, stepIndex: 0, cameraPreset: 'hero', ...PRESETS.hero,
-    steps: STEPS, quests: QUEST_DEFS, bosses: BOSS_DEFS, ossModels: OSS_MODELS, ossFirst: OSS_FIRST,
-    waxSeal: { status: 'preview', digest: '', payload: '' },
-  };
-  s.playCue = makeAudio(() => s.muted);
-  s.setTheme = (next) => {
-    s.theme = next === 'dark' ? 'dark' : 'light';
-    doc?.documentElement?.setAttribute?.('data-theme', s.theme);
-    doc?.body?.setAttribute?.('data-theme', s.theme);
-    return s.theme;
-  };
-  const $ = (id) => (doc && typeof doc.getElementById === 'function' ? doc.getElementById(id) : null);
-  const canvas = $('stageCanvas');
-  let glCtx = null;
-  let sync = () => {};
-
-  const enterFallback = (reason) => {
-    s.stageLoaded = true; s.stageStatus = 'fallback'; s.renderMode = 'canvas2d';
-    s.fallbackReason = String(reason || 'Canvas 2D fallback'); sync(); return s.stageStatus;
-  };
-  s.unloadStage = () => {
-    s.stageLoaded = false; s.stageStatus = 'idle'; s.renderMode = 'none';
-    s.glbBytes = 0; s.fallbackReason = null; glCtx = null; sync(); return s.stageStatus;
-  };
-  s.loadStage = async (opts = {}) => {
-    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return enterFallback('reduced-motion');
-    let raw = opts.glbBytes ?? null;
-    if (!raw) {
-      const fetchFn = opts.fetchGlb ?? globalThis.fetch;
-      if (typeof fetchFn !== 'function') return enterFallback('fetch unavailable');
-      try {
-        const res = await fetchFn(s.glbUrl);
-        if (res instanceof Uint8Array || res instanceof ArrayBuffer) raw = res;
-        else if (res && res.ok !== false && typeof res.arrayBuffer === 'function') raw = await res.arrayBuffer();
-        else return enterFallback(\`GLB unavailable (\${res?.status ?? 'error'})\`);
-      } catch { return enterFallback('GLB fetch failed'); }
-    }
-    const len = isValidGlb(raw);
-    if (!len) return enterFallback('invalid GLB');
-    const gl = canvas?.getContext?.('webgl2') || canvas?.getContext?.('webgl');
-    if (!gl) return enterFallback('WebGL unavailable');
-    glCtx = gl; s.stageLoaded = true; s.stageStatus = 'active'; s.renderMode = 'webgl';
-    s.glbBytes = len; s.fallbackReason = null; sync(); return s.stageStatus;
-  };
-  if (!doc || typeof doc.getElementById !== 'function') return s;
-
-  const fill = (id, title, tag, items, note, cls) => {
-    const el = $(id); if (!el) return;
-    el.textContent = '';
-    const h2 = doc.createElement('h2'); h2.textContent = title; el.appendChild(h2);
-    if (note) { const p = doc.createElement('p'); p.className = 'meta'; p.textContent = note; el.appendChild(p); }
-    const ul = doc.createElement(tag); if (cls) ul.className = cls;
-    for (const txt of items) { const li = doc.createElement('li'); li.textContent = txt; ul.appendChild(li); }
-    el.appendChild(ul);
-  };
-  fill('wizard', '5-Step Guided Setup', 'ol', s.steps.map((v, i) => (i === 0 ? \`\${v} (Active)\` : v)));
-  fill('bosses', 'Boss Audits & Quests', 'ul', s.bosses.map((b) => \`[\${b.shield}] \${b.title} (+\${b.xp} XP)\`));
-  fill('ossStack', s.ossFirst ? 'OSS Creative Stack ($0 First)' : 'Creative Stack', 'ul', s.ossModels,
-    \`\${s.ossModels.length} non-PRC permissive tools active; optional paid adapters off by default.\`, 'oss-badges');
-
-  const loadBtn = $('loadStageBtn'), loadStatus = $('stageLoadStatus');
-  const zIn = $('cameraZoom'), zOut = $('cameraZoomValue'), pIn = $('cameraPitch'), pOut = $('cameraPitchValue'), camStatus = $('cameraStatus');
-  const presetBtns = typeof doc.querySelectorAll === 'function' ? [...doc.querySelectorAll('[data-camera-preset]')] : [];
-
-  sync = () => {
-    if (zIn) zIn.value = String(s.cameraZoom);
-    if (zOut) zOut.textContent = \`\${s.cameraZoom.toFixed(2)}x\`;
-    if (pIn) pIn.value = String(s.cameraPitchDeg);
-    if (pOut) pOut.textContent = \`\${Math.round(s.cameraPitchDeg)} deg\`;
-    if (camStatus) camStatus.textContent = \`Preset: \${s.cameraPreset} | Angle: \${Math.round(s.cameraAngleDeg)} deg | Zoom: \${s.cameraZoom.toFixed(2)}x | Pitch: \${Math.round(s.cameraPitchDeg)} deg\`;
-    for (const b of presetBtns) b.setAttribute('aria-pressed', String(b.dataset?.cameraPreset === s.cameraPreset));
-    if (loadBtn) { loadBtn.setAttribute('aria-pressed', String(s.stageLoaded)); loadBtn.textContent = s.stageLoaded ? 'Unload Stage' : 'Load 3D Stage'; }
-    if (loadStatus) {
-      loadStatus.textContent = !s.stageLoaded ? '3D stage idle (click to load; Canvas 2D fallback ready)'
-        : s.renderMode === 'webgl' ? \`3D stage active (webgl, \${s.glbBytes} B GLB)\` : \`3D stage fallback (canvas2d: \${s.fallbackReason})\`;
-    }
-    if (s.renderMode === 'webgl') drawStageGl(glCtx, s); else drawStage2d(canvas, s);
-  };
-
-  loadBtn?.addEventListener('click', () => { s.playCue('click'); if (s.stageLoaded) s.unloadStage(); else void s.loadStage(); });
-  for (const b of presetBtns) {
-    b.addEventListener('click', () => {
-      const k = b.dataset?.cameraPreset, p = k && Object.hasOwn(PRESETS, k) ? PRESETS[k] : null;
-      if (!p) return;
-      s.cameraPreset = k; Object.assign(s, p); sync(); s.playCue('click');
-    });
-  }
-  zIn?.addEventListener('input', () => { const v = Number(zIn.value); if (Number.isFinite(v)) { s.cameraZoom = clamp(v, 0.5, 3); s.cameraPreset = 'custom'; sync(); } });
-  pIn?.addEventListener('input', () => { const v = Number(pIn.value); if (Number.isFinite(v)) { s.cameraPitchDeg = clamp(v, -45, 60); s.cameraPreset = 'custom'; sync(); } });
-
-  const sampleBtn = $('sampleToggle'), themeBtn = $('themeToggle'), motionBtn = $('motionToggle'), muteBtn = $('muteToggle'), busStatus = $('audioBusStatus'), cueSel = $('audioCueSelect');
-  sampleBtn?.addEventListener('click', () => { s.mode = s.mode === 'sample' ? 'live' : 'sample'; sampleBtn.textContent = s.mode === 'sample' ? 'Sample Mode: On' : 'Sample Mode: Live'; s.playCue('click'); });
-  themeBtn?.addEventListener('click', () => { const next = s.setTheme(s.theme === 'light' ? 'dark' : 'light'); themeBtn.textContent = next === 'dark' ? 'Theme: Dark' : 'Theme: Light'; themeBtn.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false'); s.playCue('click'); });
-  motionBtn?.addEventListener('click', () => { s.motionPaused = !s.motionPaused; motionBtn.textContent = s.motionPaused ? 'Resume motion' : 'Pause motion'; s.playCue('click'); });
-  muteBtn?.addEventListener('click', () => { s.muted = !s.muted; muteBtn.textContent = s.muted ? 'Unmute audio' : 'Mute audio'; if (busStatus) busStatus.textContent = s.muted ? 'Audio Bus: muted' : \`Audio Bus: \${s.activeCue}\`; if (!s.muted) s.playCue('click'); });
-  cueSel?.addEventListener('change', () => { if (cueSel.value && Object.hasOwn(CUES, cueSel.value)) s.activeCue = cueSel.value; });
-  $('audioCueBtn')?.addEventListener('click', () => { const cue = cueSel?.value && Object.hasOwn(CUES, cueSel.value) ? cueSel.value : s.activeCue; s.activeCue = cue; const ok = s.playCue(cue); if (busStatus) busStatus.textContent = s.muted ? 'Audio Bus: muted' : \`Audio Bus: \${cue} (\${ok ? 'played' : 'headless'})\`; });
-
-  const sealOut = $('waxSealPayload'), sealStatus = $('waxSealStatus'), recallBtn = $('waxSealRecallBtn');
-  s.previewWaxSeal = async () => {
-    const payload = JSON.stringify({ character: APP_ID, mode: s.mode, action: 'stage-signoff' });
-    const digest = await sha256Hex(payload);
-    if (!digest) {
-      s.waxSeal = { status: 'unavailable', digest: '', payload };
-      if (sealOut) sealOut.textContent = payload;
-      if (sealStatus) sealStatus.textContent = 'Seal status: unavailable (requires HTTPS or localhost Web Crypto SHA-256)';
-      if (recallBtn) recallBtn.disabled = true;
-      return s.waxSeal;
-    }
-    s.waxSeal = { status: 'pending', digest, payload };
-    if (sealOut) sealOut.textContent = \`\${payload}\\nSHA-256: \${digest}\`;
-    if (sealStatus) sealStatus.textContent = \`Seal status: pending (\${digest.slice(0, 12)}...)\`;
-    if (recallBtn) recallBtn.disabled = false;
-    s.playCue('questComplete');
-    return s.waxSeal;
-  };
-  s.recallWaxSeal = () => {
-    s.waxSeal = { ...s.waxSeal, status: 'recalled' };
-    if (sealStatus) sealStatus.textContent = 'Seal status: recalled (zero changes shipped)';
-    if (recallBtn) recallBtn.disabled = true;
-    s.playCue('click');
-    return s.waxSeal;
-  };
-  $('waxSealPreviewBtn')?.addEventListener('click', () => void s.previewWaxSeal());
-  recallBtn?.addEventListener('click', () => s.recallWaxSeal());
-
-  s.setTheme(s.theme);
-  sync();
-  if (canvas && typeof globalThis.requestAnimationFrame === 'function') {
-    const tick = () => {
-      if (s.stageLoaded && !s.motionPaused) {
-        s.cameraAngleDeg = (s.cameraAngleDeg + 0.5) % 360;
-        if (s.renderMode === 'canvas2d') drawStage2d(canvas, s);
-      }
-      globalThis.requestAnimationFrame(tick);
-    };
-    globalThis.requestAnimationFrame(tick);
-  }
-  return s;
-}
-
-if (typeof globalThis.document !== 'undefined') bootCharacterApp(globalThis.document);
+if(typeof globalThis.document!=='undefined')bootCharacterApp(globalThis.document);
 `;
 }
 

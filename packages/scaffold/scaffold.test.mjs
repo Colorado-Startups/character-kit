@@ -1035,6 +1035,8 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
     const glbBytes = buildMinimalGlb({ name: res.blueprint.name });
     const ctxRequests = [];
     let glClearCalls = 0;
+    let glDrawCalls = 0;
+    let uploadedPositions = null;
     const mockCanvas = Object.assign(makeEl('canvas'), {
       width: 480,
       height: 240,
@@ -1043,8 +1045,38 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
         if (kind === 'webgl2') {
           return {
             COLOR_BUFFER_BIT: 0x4000,
+            VERTEX_SHADER: 0x8b31,
+            FRAGMENT_SHADER: 0x8b30,
+            ARRAY_BUFFER: 0x8892,
+            ELEMENT_ARRAY_BUFFER: 0x8893,
+            STATIC_DRAW: 0x88e4,
+            FLOAT: 0x1406,
+            TRIANGLES: 0x0004,
+            UNSIGNED_SHORT: 0x1403,
+            UNSIGNED_INT: 0x1405,
             clearColor() {},
             clear() { glClearCalls += 1; },
+            createShader() { return {}; },
+            shaderSource() {},
+            compileShader() {},
+            createProgram() { return {}; },
+            attachShader() {},
+            linkProgram() {},
+            useProgram() {},
+            createBuffer() { return {}; },
+            bindBuffer() {},
+            bufferData(target, data) {
+              if (target === 0x8892 && data instanceof Float32Array) {
+                uploadedPositions = data;
+              }
+            },
+            getAttribLocation() { return 0; },
+            enableVertexAttribArray() {},
+            vertexAttribPointer() {},
+            getUniformLocation() { return {}; },
+            uniform1f() {},
+            drawArrays() { glDrawCalls += 1; },
+            drawElements() { glDrawCalls += 1; },
           };
         }
         return null;
@@ -1112,6 +1144,8 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
       assert.equal(ui.renderMode, 'webgl');
       assert.equal(ui.glbBytes, glbBytes.byteLength);
       assert.ok(glClearCalls >= 1);
+      assert.ok(uploadedPositions instanceof Float32Array && uploadedPositions.length >= 9);
+      assert.ok(glDrawCalls >= 1);
       assert.equal(ctxRequests.includes('2d'), false, 'must not fall back to 2d when GLB + WebGL succeed');
       assert.equal(els.loadStageBtn.getAttribute('aria-pressed'), 'true');
 
