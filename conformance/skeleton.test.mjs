@@ -6,7 +6,7 @@ import { runSkeletonConformance } from './index.mjs';
 
 test('runSkeletonConformance passes canonical 5-step spec and checks', async () => {
   const res = await runSkeletonConformance({
-    appId: 'guildalf-pro',
+    appId: 'example-app',
     steps: ['connect-ai', 'github', 'cloudflare', 'pairing', 'play'],
     clients: ['claude', 'chatgpt', 'copilot', 'gemini', 'antigravity'],
     sampleDevicePrompt: {
