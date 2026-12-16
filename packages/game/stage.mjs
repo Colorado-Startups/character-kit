@@ -443,6 +443,7 @@ const URI_ATTRS = new Set([
 
 const UNSAFE_SCRIPT_SRC_RE = /^(?:[/\\]{2}|[/\\]\\|https?:|data:|blob:|filesystem:|javascript:|vbscript:)/;
 const UNSAFE_URI_RE = /^(?:javascript|vbscript):/;
+const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'desc', 'title']);
 const SVG_BREAKOUT_TAGS = new Set([
   'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt',
   'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img',
@@ -712,9 +713,9 @@ export function assertStrictCspHtml(html) {
       if (tagName === 'svg') {
         const idx = contextStack.lastIndexOf('svg');
         if (idx !== -1) contextStack.length = idx;
-      } else if (tagName === 'foreignobject') {
+      } else if (SVG_HTML_INTEGRATION_POINTS.has(tagName)) {
         const lastSvg = contextStack.lastIndexOf('svg');
-        const idx = contextStack.lastIndexOf('foreignObject');
+        const idx = contextStack.lastIndexOf(tagName);
         if (idx > lastSvg) contextStack.length = idx;
       }
       pos = tag.end + 1;
@@ -780,9 +781,9 @@ export function assertStrictCspHtml(html) {
       continue;
     }
 
-    if (tagName === 'foreignobject') {
-      if (inSvg && !tag.selfClosing) {
-        contextStack.push('foreignObject');
+    if (inSvg && SVG_HTML_INTEGRATION_POINTS.has(tagName)) {
+      if (!tag.selfClosing) {
+        contextStack.push(tagName);
       }
       pos = tag.end + 1;
       continue;
@@ -799,8 +800,14 @@ export function assertStrictCspHtml(html) {
     }
 
     if (inSvg && isSvgBreakoutTag(tagName, tag.attrs)) {
-      const lastForeignObject = contextStack.lastIndexOf('foreignObject');
-      contextStack.length = lastForeignObject === -1 ? 0 : lastForeignObject + 1;
+      let restoreLen = 0;
+      for (let idx = contextStack.length - 1; idx >= 0; idx -= 1) {
+        if (SVG_HTML_INTEGRATION_POINTS.has(contextStack[idx])) {
+          restoreLen = idx + 1;
+          break;
+        }
+      }
+      contextStack.length = restoreLen;
       pos = tag.end + 1;
       continue;
     }
