@@ -39,7 +39,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
           cargo check --locked --manifest-path sample-app/src-tauri/Cargo.toml
-          node --test "tools/*.test.mjs" "store/*.test.mjs" "packages/worker/*.test.mjs" "packages/pack/*.test.mjs" "packages/app/*.test.mjs" "packages/connect/*.test.mjs" "registry/*.test.mjs" "conformance/*.test.mjs"
+          node --test "tools/*.test.mjs" "store/*.test.mjs" "packages/worker/*.test.mjs" "packages/pack/*.test.mjs" "packages/app/*.test.mjs" "packages/connect/*.test.mjs" "packages/game/*.test.mjs" "packages/scaffold/*.test.mjs" "registry/*.test.mjs" "conformance/*.test.mjs" "pin/*.test.mjs" "avatars/*.test.mjs"
 
       - name: Install SHA256-verified osv-scanner
         env:

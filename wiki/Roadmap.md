@@ -19,8 +19,9 @@ flowchart LR
   WE --> WF["#12 Wave F: 9/9 Store Apps on Plugin v1.1.6 (Done)"]
   WF --> WG["#13 Wave G + v1.1.8: 9/9 Store /app · gh_store_lock (Done)"]
   WG --> WH["#14 Wave H: 9/9 Engine /worker & /pack · 1 Version Set (Done)"]
-  WH --> T6D["#15 Track 6D: Upstream Bastion >= feedd40"]
-  WH --> Q6["#16 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
+  WH --> V12["#15 v1.2.0: /game · /scaffold · 10/10 Gameia Avatar"]
+  V12 --> T6D["#16 Track 6D: Upstream Bastion >= feedd40"]
+  V12 --> Q6["#17 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
 ```
 
 ## Ordered Execution Queue

@@ -42,6 +42,26 @@
       }
     },
     {
+      "id": "gameia",
+      "name": "Gameia",
+      "engineRepo": "Colorado-Startups/gameia",
+      "publicUrl": "https://coloradostartups.org/art/avatars/gameia.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/gameia-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/gameia-1024.png",
+      "files": {
+        "png512": "avatars/gameia-512.png",
+        "png1024": "avatars/gameia-1024.png"
+      },
+      "sha256": {
+        "png512": "ff5dae2c649d02468bec0c29af3fa98263a85e2fe136d1d263d269bb7caac765",
+        "png1024": "498f9a0692916305ced376181a460fde31791ba352f984de9fba075b6e0b94fd"
+      },
+      "bytes": {
+        "png512": 542460,
+        "png1024": 1830044
+      }
+    },
+    {
       "id": "guildalf",
       "name": "Guildalf",
       "engineRepo": "Colorado-Startups/guildalf",

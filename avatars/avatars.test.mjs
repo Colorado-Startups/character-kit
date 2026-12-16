@@ -15,6 +15,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const EXPECTED_IDS = [
   "assistwen",
   "calendriel",
+  "gameia",
   "guildalf",
   "leaderbeard",
   "legallas",
@@ -34,10 +35,10 @@ function readPngDimensions(buf) {
   };
 }
 
-test("manifest contains all 9 expected character IDs", () => {
+test("manifest contains all 10 expected character IDs", () => {
   const actualIds = CHARACTER_AVATARS.map((entry) => entry.id);
   assert.deepEqual(actualIds, EXPECTED_IDS);
-  assert.equal(Object.keys(CHARACTER_AVATAR_BY_ID).length, 9);
+  assert.equal(Object.keys(CHARACTER_AVATAR_BY_ID).length, 10);
 });
 
 test("every avatar PNG exists with exact dimensions, bytes, sha256, and canonical URLs", () => {

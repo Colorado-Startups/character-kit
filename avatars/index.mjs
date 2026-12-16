@@ -5,7 +5,7 @@ const manifest = JSON.parse(
 );
 
 /**
- * Frozen list of all 9 Colorado Startups character avatar descriptors.
+ * Frozen list of all 10 Colorado Startups character avatar descriptors.
  */
 export const CHARACTER_AVATARS = Object.freeze(
   manifest.characters.map((entry) =>
