@@ -75,6 +75,7 @@ const VALID_REMOTE_KINDS = new Set([
 const ALLOWED_DEEPLINK_VARS = new Set(['slug', 'encodedUrl', 'encodedName']);
 const FORBIDDEN_URL_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'http']);
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const OSS_TOOL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PACKAGE_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SCHEME_RE = /^([a-z][a-z0-9+.-]{1,31}):\/\//;
@@ -510,6 +511,25 @@ export function validateRegistry(registry = registryData) {
   return { count: registry.clients.length, checkedAt: registry.checkedAt };
 }
 
+function cloneJsonValue(value) {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneJsonValue(item));
+  }
+  const copy = {};
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      value: cloneJsonValue(value[key]),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') {
     return value;
@@ -526,14 +546,14 @@ function deepFreeze(value) {
   return Object.freeze(value);
 }
 
-export const OSS_CREATIVE_STACK = deepFreeze(structuredClone(ossStackData));
+export const OSS_CREATIVE_STACK = deepFreeze(cloneJsonValue(ossStackData));
 export const OSS_STACK_DOMAINS = OSS_CREATIVE_STACK.domains;
 export const DEFAULT_OSS_MODEL_IDS = OSS_CREATIVE_STACK.defaultModelIds;
 export const OPTIONAL_PAID_ADAPTERS = OSS_CREATIVE_STACK.optionalPaidAdapters;
 export const EXCLUDED_OSS_MODEL_TOKENS = OSS_CREATIVE_STACK.excludedModelTokens;
 
 const EMPTY_OSS_TOOLS = Object.freeze([]);
-const REQUIRED_PAID_ADAPTER_IDS = Object.freeze(['meshy3d', 'riveEditor', 'elevenLabs', 'suno']);
+const REQUIRED_PAID_ADAPTER_IDS = Object.freeze(['meshy3d', 'riveEditor', 'elevenLabs', 'suno', 'briaFibo2']);
 
 function buildOssStackIndex(stack) {
   const domainById = new Map();
@@ -677,8 +697,11 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
       throw new TypeError(`OSS domain ${domain.id} tools must be a non-empty array`);
     }
     for (const tool of domain.tools) {
-      if (!isPlainObject(tool) || typeof tool.id !== 'string' || !SLUG_RE.test(tool.id)) {
+      if (!isPlainObject(tool) || typeof tool.id !== 'string' || !OSS_TOOL_ID_RE.test(tool.id) || tool.id.includes('..')) {
         throw new TypeError(`Invalid OSS tool id in ${domain.id}: ${tool?.id}`);
+      }
+      if (tool.deprecated !== undefined && typeof tool.deprecated !== 'boolean') {
+        throw new TypeError(`OSS tool ${tool.id} deprecated must be boolean when provided`);
       }
       if (allIds.has(tool.id)) {
         throw new TypeError(`Duplicate OSS tool id: ${tool.id}`);
@@ -720,8 +743,11 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
     throw new TypeError('OSS stack communityCappedOptional must be an array');
   }
   for (const entry of stack.communityCappedOptional) {
-    if (!isPlainObject(entry) || typeof entry.id !== 'string' || !SLUG_RE.test(entry.id)) {
+    if (!isPlainObject(entry) || typeof entry.id !== 'string' || !OSS_TOOL_ID_RE.test(entry.id) || entry.id.includes('..')) {
       throw new TypeError(`Invalid communityCappedOptional id: ${entry?.id}`);
+    }
+    if (entry.deprecated !== undefined && typeof entry.deprecated !== 'boolean') {
+      throw new TypeError(`Community-capped ${entry.id} deprecated must be boolean when provided`);
     }
     if (allIds.has(entry.id)) {
       throw new TypeError(`Duplicate communityCappedOptional id: ${entry.id}`);
@@ -780,6 +806,32 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
         throw new TypeError(`Optional paid adapter ${key} references unknown OSS default ID: ${ossId}`);
       }
     }
+    if (adapter.revenueCapUsd !== undefined && (typeof adapter.revenueCapUsd !== 'number' || !Number.isFinite(adapter.revenueCapUsd) || adapter.revenueCapUsd <= 0)) {
+      throw new TypeError(`Optional paid adapter ${key} revenueCapUsd must be a positive finite number`);
+    }
+    if (adapter.freeCallsPerMonth !== undefined && (typeof adapter.freeCallsPerMonth !== 'number' || !Number.isFinite(adapter.freeCallsPerMonth) || adapter.freeCallsPerMonth < 0)) {
+      throw new TypeError(`Optional paid adapter ${key} freeCallsPerMonth must be a non-negative finite number`);
+    }
+    if (adapter.overageUsdPerCall !== undefined && (typeof adapter.overageUsdPerCall !== 'number' || !Number.isFinite(adapter.overageUsdPerCall) || adapter.overageUsdPerCall < 0)) {
+      throw new TypeError(`Optional paid adapter ${key} overageUsdPerCall must be a non-negative finite number`);
+    }
+    for (const boolField of ['cardRequired', 'fineTuningIncluded', 'attributionRequired']) {
+      if (adapter[boolField] !== undefined && typeof adapter[boolField] !== 'boolean') {
+        throw new TypeError(`Optional paid adapter ${key} ${boolField} must be a boolean`);
+      }
+    }
+    if (key === 'briaFibo2') {
+      if (
+        typeof adapter.revenueCapUsd !== 'number'
+        || typeof adapter.freeCallsPerMonth !== 'number'
+        || typeof adapter.overageUsdPerCall !== 'number'
+        || typeof adapter.cardRequired !== 'boolean'
+        || typeof adapter.fineTuningIncluded !== 'boolean'
+        || typeof adapter.attributionRequired !== 'boolean'
+      ) {
+        throw new TypeError('Optional paid adapter briaFibo2 must specify pricing and licensing metadata');
+      }
+    }
   }
 
   return {
@@ -790,3 +842,11 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
     checkedAt: stack.checkedAt,
   };
 }
+
+export {
+  WORKERS_AI_REGISTRY,
+  WORKERS_AI_MODELS,
+  getWorkersAiModel,
+  validateWorkersAiModelId,
+  validateWorkersAiRegistry,
+} from './workers-ai.mjs';

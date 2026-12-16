@@ -3,9 +3,13 @@
   "checkedAt": "2026-12-16",
   "defaultModelIds": [
     "blender-3d",
+    "blender-mcp",
     "blender-rigify",
-    "comfyui-flux-schnell",
-    "shap-e-mit",
+    "gltf-transform",
+    "meshoptimizer",
+    "ktx2-basis",
+    "comfyui-flux2-klein-4b",
+    "material-maker",
     "comfyui-mochi-1",
     "threejs-webgl",
     "pixijs-2d",
@@ -70,15 +74,27 @@
           "summary": "Headless and GUI 3D character sculpting, modeling, and glTF export."
         },
         {
+          "id": "blender-mcp",
+          "name": "Blender MCP (mcp-for-blender)",
+          "domain": "character-3d",
+          "license": "GPL-3.0-or-later",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://github.com/ahujasid/blender-mcp",
+          "checkedAt": "2026-12-16",
+          "summary": "Model Context Protocol bridge for headless and live Blender 3D scene authoring."
+        },
+        {
           "id": "shap-e-mit",
           "name": "Shap-E",
           "domain": "character-3d",
           "license": "MIT",
           "costUsd": 0,
           "commercialUse": true,
+          "deprecated": true,
           "docUrl": "https://github.com/openai/shap-e",
           "checkedAt": "2026-12-16",
-          "summary": "MIT-licensed implicit neural 3D asset generator for rapid base meshes."
+          "summary": "MIT-licensed implicit neural 3D asset generator retained for backwards compatibility."
         },
         {
           "id": "gltf-transform",
@@ -139,15 +155,27 @@
       "description": "Permissive image generation and procedural PBR texture authoring.",
       "tools": [
         {
+          "id": "comfyui-flux2-klein-4b",
+          "name": "ComfyUI FLUX.2 [klein] 4B",
+          "domain": "images-pbr",
+          "license": "Apache-2.0",
+          "costUsd": 0,
+          "commercialUse": true,
+          "docUrl": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+          "checkedAt": "2026-12-16",
+          "summary": "Apache-2.0 compact FLUX.2 [klein] 4B image generation pipeline running inside ComfyUI."
+        },
+        {
           "id": "comfyui-flux-schnell",
           "name": "ComfyUI FLUX.1 [schnell]",
           "domain": "images-pbr",
           "license": "Apache-2.0",
           "costUsd": 0,
           "commercialUse": true,
+          "deprecated": true,
           "docUrl": "https://docs.comfy.org",
           "checkedAt": "2026-12-16",
-          "summary": "Apache-2.0 fast image generation pipeline running inside ComfyUI."
+          "summary": "Apache-2.0 FLUX.1 [schnell] pipeline retained for backwards compatibility."
         },
         {
           "id": "material-maker",
@@ -326,9 +354,52 @@
       "costUsd": 0,
       "commercialUse": true,
       "enabledByDefault": false,
+      "deprecated": true,
       "docUrl": "https://github.com/Lightricks/LTX-2",
       "checkedAt": "2026-12-16",
+      "summary": "Optional audio-video model under <$10M annual revenue cap; disabled by default and superseded by LTX-2.5."
+    },
+    {
+      "id": "ltx-2.5",
+      "name": "LTX-2.5",
+      "domain": "videos-cutscenes",
+      "license": "LTX-2.x Community License",
+      "revenueCapUsd": 10000000,
+      "revenueCapLabel": "<$10M",
+      "costUsd": 0,
+      "commercialUse": true,
+      "enabledByDefault": false,
+      "docUrl": "https://huggingface.co/Lightricks/LTX-2.5",
+      "checkedAt": "2026-12-16",
       "summary": "Optional audio-video model under <$10M annual revenue cap; disabled by default."
+    },
+    {
+      "id": "fish-audio-drama-3",
+      "name": "Fish Audio Drama 3",
+      "domain": "audio-voice-sfx",
+      "license": "Fish Audio Community License v1.0",
+      "revenueCapUsd": 500000,
+      "revenueCapLabel": "<$500K",
+      "costUsd": 0,
+      "commercialUse": true,
+      "enabledByDefault": false,
+      "docUrl": "https://huggingface.co/fishaudio/drama-3",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional expressive voice dialogue model under <$500K annual revenue cap; disabled by default."
+    },
+    {
+      "id": "stable-audio-open",
+      "name": "Stable Audio Open",
+      "domain": "audio-voice-sfx",
+      "license": "Stability AI Community License",
+      "revenueCapUsd": 1000000,
+      "revenueCapLabel": "<$1M",
+      "costUsd": 0,
+      "commercialUse": true,
+      "enabledByDefault": false,
+      "docUrl": "https://huggingface.co/stabilityai/stable-audio-open-1.0",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional stereo SFX and music model under <$1M annual revenue cap; disabled by default."
     }
   ],
   "optionalPaidAdapters": {
@@ -337,10 +408,10 @@
       "name": "Meshy 3D",
       "domain": "character-3d",
       "enabledByDefault": false,
-      "ossDefaultIds": ["blender-3d", "shap-e-mit"],
+      "ossDefaultIds": ["blender-3d", "blender-mcp", "gltf-transform"],
       "docUrl": "https://docs.meshy.ai",
       "checkedAt": "2026-12-16",
-      "summary": "Optional paid 3D adapter; disabled by default in favor of $0 OSS Blender 3D and Shap-E."
+      "summary": "Optional paid 3D adapter; disabled by default in favor of $0 OSS Blender 3D, Blender MCP, and glTF Transform."
     },
     "riveEditor": {
       "id": "riveEditor",
@@ -371,6 +442,22 @@
       "docUrl": "https://suno.com",
       "checkedAt": "2026-12-16",
       "summary": "Optional paid music adapter; disabled by default, falling back to $0 Web Audio SFX and voice synthesis via Kokoro WebAudio (no OSS music generator in default catalog)."
+    },
+    "briaFibo2": {
+      "id": "briaFibo2",
+      "name": "Bria Fibo 2.0",
+      "domain": "images-pbr",
+      "enabledByDefault": false,
+      "ossDefaultIds": ["comfyui-flux2-klein-4b", "material-maker"],
+      "revenueCapUsd": 2000000,
+      "freeCallsPerMonth": 2000,
+      "cardRequired": true,
+      "overageUsdPerCall": 0.04,
+      "fineTuningIncluded": false,
+      "attributionRequired": true,
+      "docUrl": "https://platform.bria.ai/licensing/pricing?model=fibo-2",
+      "checkedAt": "2026-12-16",
+      "summary": "Optional paid image adapter (2,000 free calls/month with card, $0.04/call overage, <$2M cap, attribution required); disabled by default in favor of $0 OSS FLUX.2 [klein] 4B and Material Maker."
     }
   },
   "excludedModelTokens": [
@@ -417,6 +504,9 @@
     "lingyiwanwu",
     "flux-1-dev",
     "flux-dev",
-    "piper1-gpl"
+    "piper1-gpl",
+    "ming-image",
+    "inclusionai",
+    "baai"
   ]
 }
