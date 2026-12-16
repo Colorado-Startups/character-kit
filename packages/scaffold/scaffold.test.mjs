@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runGameConformance } from '../../conformance/index.mjs';
 import { validateProductLock } from '../../pin/index.mjs';
 import { DEFAULT_OSS_MODEL_IDS } from '../../registry/index.mjs';
+import { WORKERS_AI_REGISTRY } from '../../registry/workers-ai.mjs';
 import { validateStoreApp } from '../../store/policy-check.mjs';
 import { assertStrictCspHtml, buildMinimalGlb } from '../game/index.mjs';
 import { buildServerJson } from '../pack/index.mjs';
@@ -71,6 +72,13 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
   assert.equal(good.blueprint.assetPipelines.ossFirst, true);
   assert.deepEqual([...good.blueprint.assetPipelines.models], [...DEFAULT_OSS_MODEL_IDS]);
   assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.meshy3d, false);
+  assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.briaFibo2, false);
+  assert.equal(good.blueprint.workersAi.enabled, false);
+  assert.equal(good.blueprint.workersAi.binding, 'AI');
+  assert.equal(good.blueprint.workersAi.textModel, WORKERS_AI_REGISTRY.defaultModelIds.text);
+  assert.equal(good.blueprint.workersAi.embeddingModel, WORKERS_AI_REGISTRY.defaultModelIds.embedding);
+  assert.equal(good.blueprint.workersAi.imageModel, WORKERS_AI_REGISTRY.defaultModelIds.image);
+  assert.equal(good.blueprint.workersAi.asrModel, WORKERS_AI_REGISTRY.defaultModelIds.speech);
   assert.equal(good.blueprint.distribution.storePriceUsd, 99);
 
   const validSha = 'a'.repeat(40);
@@ -198,13 +206,29 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.equal(res.engineFiles['game/public/approve.html'], res.storeAppFiles['app/src/approve.html']);
     assert.equal(res.engineFiles['game/public/approve.js'], res.storeAppFiles['app/src/approve.js']);
     assert.equal(res.engineFiles['game/public/app.mjs'].includes('@colorado-startups/'), false);
+    assert.ok(Buffer.byteLength(res.engineFiles['game/public/app.mjs'], 'utf8') < 15_360);
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('bootCharacterApp'));
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('AudioContext'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="loadStageBtn"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="themeToggle"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="audioCueSelect"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="waxSeal"'));
+    assert.ok(res.engineFiles['scripts/blender-export-glb.py'].includes('SPDX-License-Identifier: Apache-2.0'));
+    assert.ok(res.engineFiles['scripts/blender-export-glb.py'].includes('export_draco_mesh_compression_enable=False'));
+    assert.equal(Object.hasOwn(wranglerCfg, 'ai'), false);
+    assert.equal(res.engineFiles['worker/src/index.mjs'].includes('createWorkersAiClient'), false);
     assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.3.0'));
     assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.3.0'));
     const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
     assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(linuxConf.app.security.csp.includes("connect-src 'self' ipc: http://ipc.localhost"));
+    assert.ok(linuxConf.app.security.csp.includes("img-src 'self' data: blob:"));
+    assert.ok(linuxConf.app.security.csp.includes("media-src 'self'"));
+    assert.ok(linuxConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
+    const storeConf = JSON.parse(res.storeAppFiles['app/src-tauri/tauri.conf.json']);
+    assert.ok(storeConf.app.security.csp.includes("img-src 'self' data: blob:"));
+    assert.ok(storeConf.app.security.csp.includes("media-src 'self'"));
+    assert.ok(storeConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
     assert.deepEqual(linuxConf.bundle.icon, ['icons/icon.png']);
     assert.equal(
       res.engineFiles['desktop-linux/src-tauri/capabilities/main.json'],
@@ -274,9 +298,12 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles['desktop-linux/src-tauri/src/main.rs']);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
 
-    // Zero em dashes anywhere in generated files
+    // Zero em dashes, spaced en dashes, or forbidden words anywhere in generated files
+    const forbiddenWordRe = new RegExp(`\\b${['rit', 'uals?'].join('')}\\b`, 'i');
     for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeAppFiles })) {
       assert.equal(content.includes('\u2014'), false, `${path} contains forbidden em dash`);
+      assert.equal(content.includes(' \u2013 '), false, `${path} contains forbidden spaced en dash`);
+      assert.equal(forbiddenWordRe.test(content), false, `${path} contains forbidden terminology`);
     }
   }
 });
@@ -679,6 +706,364 @@ test('offline temp-dir E2E: scaffolded engine passes conformance, CSP, stage boo
       requireMsix: false,
     });
     assert.equal(desktopCheck.ok, true, desktopCheck.errors.join('; '));
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and PRC/catalog guards', () => {
+  const optedIn = validateBlueprint({
+    id: 'ai-fibo-app',
+    name: 'AI Fibo App',
+    tagline: 'Tests briaFibo2 and Workers AI opt-in.',
+    disclosure: 'AI Fibo App is an open-source AI agent character app.',
+    assetPipelines: {
+      optionalPaidAdapters: { briaFibo2: true },
+    },
+    workersAi: {
+      enabled: true,
+      binding: 'CUSTOM_AI_2',
+      textModel: '@cf/meta/llama-4-scout-17b-16e-instruct',
+      embeddingModel: '@cf/google/embeddinggemma-2',
+      imageModel: '@cf/black-forest-labs/flux-2-klein-4b',
+      asrModel: '@cf/openai/whisper-large-v3-turbo',
+    },
+  });
+  assert.equal(optedIn.ok, true, optedIn.errors.join('; '));
+  assert.equal(optedIn.blueprint.assetPipelines.optionalPaidAdapters.briaFibo2, true);
+  assert.equal(optedIn.blueprint.workersAi.enabled, true);
+  assert.equal(optedIn.blueprint.workersAi.binding, 'CUSTOM_AI_2');
+  assert.equal(optedIn.blueprint.workersAi.textModel, '@cf/meta/llama-4-scout-17b-16e-instruct');
+
+  const yamlWithAi = scaffoldCharacterApp({
+    id: 'ai-fibo-app',
+    name: 'AI Fibo App',
+    tagline: 'Tests briaFibo2 and Workers AI opt-in.',
+    disclosure: 'AI Fibo App is an open-source AI agent character app.',
+    assetPipelines: { optionalPaidAdapters: { briaFibo2: true } },
+    workersAi: { enabled: true, binding: 'CUSTOM_AI_2' },
+  }).engineFiles['blueprints/ai-fibo-app.yaml'];
+  assert.ok(yamlWithAi.includes('bria_fibo2: true'));
+  assert.ok(yamlWithAi.includes('workers_ai:'));
+  assert.ok(yamlWithAi.includes('binding: "CUSTOM_AI_2"'));
+
+  const defaultYaml = scaffoldCharacterApp({
+    id: 'default-yaml-app',
+    name: 'Default YAML App',
+    tagline: 'Default blueprint omits workers_ai block.',
+    disclosure: 'Default YAML App is an open-source AI agent app.',
+  }).engineFiles['blueprints/default-yaml-app.yaml'];
+  assert.ok(defaultYaml.includes('bria_fibo2: false'));
+  assert.equal(defaultYaml.includes('workers_ai:'), false);
+
+  for (const badWorkersAi of [
+    null,
+    [],
+    'AI',
+    JSON.parse('{"__proto__":{"enabled":true}}'),
+    { enabled: 'yes' },
+    { binding: 'bad_lower' },
+    { binding: '1INVALID' },
+    { binding: '' },
+    { binding: `AI\u202E` },
+    { textModel: '@cf/qwen/qwen2.5-coder-32b-instruct' },
+    { textModel: '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b' },
+    { embeddingModel: '@cf/baai/bge-base-en-v1.5' },
+    { textModel: '@cf/unknown/model' },
+    { embeddingModel: '@cf/openai/gpt-oss-20b' },
+    { imageModel: '@cf/openai/gpt-oss-20b' },
+    { asrModel: '@cf/openai/gpt-oss-20b' },
+    { textModel: '@cf/openai/gpt-oss-20b\u0007' },
+  ]) {
+    const badRes = validateBlueprint({
+      id: 'bad-ai-app',
+      name: 'Bad AI App',
+      tagline: 'Rejects invalid Workers AI config.',
+      disclosure: 'Bad AI App is an open-source AI agent app.',
+      workersAi: badWorkersAi,
+    });
+    assert.equal(badRes.ok, false, `expected failure for ${JSON.stringify(badWorkersAi)}`);
+  }
+});
+
+test('workersAi opt-in emits strict JSON binding and auth-guards env.AI calls', async () => {
+  const res = scaffoldCharacterApp({
+    id: 'guarded-ai-app',
+    name: 'Guarded AI App',
+    tagline: 'Auth-guards Cloudflare Workers AI binding.',
+    disclosure: 'Guarded AI App is an open-source AI agent app.',
+    workersAi: {
+      enabled: true,
+      binding: 'EDGE_AI',
+    },
+  });
+
+  const wranglerCfg = JSON.parse(res.engineFiles['worker/wrangler.jsonc']);
+  assert.deepEqual(wranglerCfg.ai, { binding: 'EDGE_AI' });
+  assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createWorkersAiClient'));
+
+  const mod = await loadScaffoldedWorker(res);
+  let aiRunCalls = 0;
+  const fakeEnv = {
+    EDGE_AI: {
+      async run(modelId, payload) {
+        aiRunCalls += 1;
+        return { response: `ok:${modelId}:${payload.messages?.at(-1)?.content}` };
+      },
+    },
+  };
+
+  // Sample mode (auth: none) must NEVER invoke env.EDGE_AI.run on /api/ai or ai_assist.
+  const sampleHttpRes = await mod.default.fetch(
+    new Request('https://example.com/api/ai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Hello' }),
+    }),
+    fakeEnv,
+    {},
+  );
+  assert.equal(sampleHttpRes.status, 403);
+  const sampleHttpJson = await sampleHttpRes.json();
+  assert.equal(sampleHttpJson.reason, 'auth_required');
+  assert.equal(aiRunCalls, 0);
+
+  const sampleMcpRes = await mod.default.fetch(
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ai-sample-1',
+        method: 'tools/call',
+        params: { name: 'ai_assist', arguments: { prompt: 'Hello' } },
+      }),
+    }),
+    fakeEnv,
+    {},
+  );
+  assert.equal(sampleMcpRes.status, 200);
+  const sampleMcpJson = await sampleMcpRes.json();
+  assert.equal(sampleMcpJson.result.structuredContent.ok, false);
+  assert.equal(sampleMcpJson.result.structuredContent.reason, 'auth_required');
+  assert.equal(aiRunCalls, 0);
+
+  // Configured bearer auth invokes env.EDGE_AI.run cleanly when authenticated.
+  const authHandler = mod.createWorkerHandler({
+    auth: { mode: 'bearer', bearerSecret: 'bearer-test-fixture-value' },
+  });
+  const unauthRes = await authHandler(
+    new Request('https://example.com/api/ai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Hello' }),
+    }),
+    { env: fakeEnv, ctx: {} },
+  );
+  assert.equal(unauthRes.status, 401);
+  assert.equal(aiRunCalls, 0);
+
+  const authHttpRes = await authHandler(
+    new Request('https://example.com/api/ai', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer bearer-test-fixture-value',
+      },
+      body: JSON.stringify({ prompt: 'Verify stage' }),
+    }),
+    { env: fakeEnv, ctx: {} },
+  );
+  assert.equal(authHttpRes.status, 200);
+  const authHttpJson = await authHttpRes.json();
+  assert.equal(authHttpJson.ok, true);
+  assert.equal(authHttpJson.model, WORKERS_AI_REGISTRY.defaultModelIds.text);
+  assert.equal(aiRunCalls, 1);
+
+  const authMcpRes = await authHandler(
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'Bearer bearer-test-fixture-value',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ai-auth-1',
+        method: 'tools/call',
+        params: { name: 'ai_assist', arguments: { prompt: 'Check quest' } },
+      }),
+    }),
+    { env: fakeEnv, ctx: {} },
+  );
+  assert.equal(authMcpRes.status, 200);
+  const authMcpJson = await authMcpRes.json();
+  assert.equal(authMcpJson.result.structuredContent.ok, true);
+  assert.equal(aiRunCalls, 2);
+});
+
+test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, wax seal), Workers AI worker, and Store app policy', async () => {
+  const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'character-kit-v14-e2e-'));
+  try {
+    const engineDir = join(tmpRoot, 'engine');
+    const storeDir = join(tmpRoot, 'store-app');
+    const res = scaffoldCharacterApp({
+      id: 'stage-v14-e2e',
+      name: 'Stage V14 E2E',
+      tagline: 'Offline V1.4 E2E stage, Workers AI, and Store validation.',
+      disclosure: 'Stage V14 E2E is an open-source AI agent character app.',
+      archetype: 'workflow',
+      workersAi: { enabled: true },
+    });
+
+    for (const [relPath, content] of Object.entries(res.engineFiles)) {
+      const dest = join(engineDir, relPath);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, 'utf8');
+    }
+    for (const [relPath, content] of Object.entries(res.storeAppFiles)) {
+      const dest = join(storeDir, relPath);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, 'utf8');
+    }
+
+    const scopeDir = join(engineDir, 'node_modules', '@colorado-startups');
+    mkdirSync(scopeDir, { recursive: true });
+    symlinkSync(repoRoot, join(scopeDir, 'character-kit'), 'junction');
+
+    const workerMod = await import(pathToFileURL(join(engineDir, 'worker', 'src', 'index.mjs')).href);
+    const conformance = await runGameConformance({
+      handler: workerMod.default.fetch,
+      mcpPath: '/mcp',
+      serverCardPath: '/mcp/server-card',
+      expectServerCard: true,
+      authMode: 'none',
+      html: res.engineFiles['game/public/index.html'],
+      glbBytes: buildMinimalGlb({ name: res.blueprint.name }),
+      stageViewer: true,
+      arena: true,
+    });
+    assert.equal(conformance.passed, true);
+
+    const appJsBytes = Buffer.byteLength(res.engineFiles['game/public/app.mjs'], 'utf8');
+    assert.ok(appJsBytes < 15_360, `game/public/app.mjs (${appJsBytes} bytes) must stay under 15 KB`);
+
+    const stageMod = await import(pathToFileURL(join(engineDir, 'game', 'public', 'app.mjs')).href);
+    const makeEl = (tag = 'div') => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        textContent: '',
+        value: '',
+        disabled: false,
+        className: '',
+        dataset: {},
+        children: [],
+        appendChild(child) { el.children.push(child); return child; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        addEventListener(type, fn) { listeners.set(type, fn); },
+        trigger(type) { listeners.get(type)?.({ type, target: el }); },
+      };
+      return el;
+    };
+    const rootEl = makeEl('html');
+    const bodyEl = makeEl('body');
+    const els = {
+      wizard: makeEl('section'),
+      bosses: makeEl('section'),
+      ossStack: makeEl('section'),
+      loadStageBtn: makeEl('button'),
+      stageLoadStatus: makeEl('span'),
+      themeToggle: makeEl('button'),
+      audioCueSelect: Object.assign(makeEl('select'), { value: 'questComplete' }),
+      audioCueBtn: makeEl('button'),
+      audioBusStatus: makeEl('span'),
+      waxSealPayload: makeEl('pre'),
+      waxSealStatus: makeEl('p'),
+      waxSealPreviewBtn: makeEl('button'),
+      waxSealRecallBtn: Object.assign(makeEl('button'), { disabled: true }),
+    };
+    const mockDoc = {
+      documentElement: rootEl,
+      body: bodyEl,
+      getElementById: (id) => els[id] ?? null,
+      querySelectorAll: () => [],
+      createElement: (tag) => makeEl(tag),
+    };
+
+    const prevAudioCtx = globalThis.AudioContext;
+    let playedOscs = 0;
+    globalThis.AudioContext = class MockAudioContext {
+      constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+      createOscillator() {
+        playedOscs += 1;
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+          connect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+      }
+    };
+    try {
+      const ui = stageMod.bootCharacterApp(mockDoc);
+      assert.equal(ui.stageLoaded, false);
+      assert.equal(ui.stageStatus, 'idle');
+      assert.equal(ui.theme, 'light');
+
+      els.loadStageBtn.trigger('click');
+      assert.equal(ui.stageLoaded, true);
+      assert.equal(ui.stageStatus, 'fallback');
+      assert.equal(ui.renderMode, 'canvas2d');
+      assert.equal(els.loadStageBtn.getAttribute('aria-pressed'), 'true');
+
+      els.loadStageBtn.trigger('click');
+      assert.equal(ui.stageLoaded, false);
+      assert.equal(ui.stageStatus, 'idle');
+
+      els.themeToggle.trigger('click');
+      assert.equal(ui.theme, 'dark');
+      assert.equal(rootEl.getAttribute('data-theme'), 'dark');
+      assert.equal(els.themeToggle.getAttribute('aria-pressed'), 'true');
+
+      const oscBeforeCue = playedOscs;
+      els.audioCueBtn.trigger('click');
+      assert.equal(ui.activeCue, 'questComplete');
+      assert.ok(playedOscs > oscBeforeCue);
+      assert.ok(els.audioBusStatus.textContent.includes('questComplete'));
+
+      const sealRes = await ui.previewWaxSeal();
+      assert.equal(sealRes.status, 'pending');
+      assert.match(sealRes.digest, /^[0-9a-f]{64}$/);
+      assert.equal(els.waxSealRecallBtn.disabled, false);
+
+      els.waxSealRecallBtn.trigger('click');
+      assert.equal(ui.waxSeal.status, 'recalled');
+      assert.equal(els.waxSealRecallBtn.disabled, true);
+    } finally {
+      globalThis.AudioContext = prevAudioCtx;
+    }
+
+    const storeCheck = validateStoreApp(join(storeDir, 'app'), {
+      requireStoreTargets: false,
+      requireEntitlements: true,
+      requireMsix: false,
+    });
+    const nonIconErrors = storeCheck.errors.filter(
+      (err) => !err.startsWith('Missing or empty icon referenced by tauri.conf.json: icons/'),
+    );
+    assert.equal(nonIconErrors.length, 0, nonIconErrors.join('; '));
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }

@@ -7,14 +7,24 @@ import {
   PRC_EXCLUDED_TOKENS,
   validateOssModelList,
 } from '../../registry/index.mjs';
+import {
+  validateWorkersAiModelId,
+  WORKERS_AI_REGISTRY,
+} from '../../registry/workers-ai.mjs';
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,39}$/;
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
+const WORKERS_AI_BINDING_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
 const RESERVED_GAME_TOOLS = new Set(['game_state', 'game_quests', 'game_guide', 'game_act']);
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const EXPLICIT_WORKERS_AI_BLUEPRINTS = new WeakSet();
+
+export function hasExplicitWorkersAiBlueprint(blueprint) {
+  return Boolean(blueprint && EXPLICIT_WORKERS_AI_BLUEPRINTS.has(blueprint));
+}
 
 const VALID_ARCHETYPE_IDS = new Set([
   'directory',
@@ -179,6 +189,97 @@ function normalizeBossAudits(rawBosses, errors) {
   return Object.freeze(out);
 }
 
+function isStrictPlainObject(value) {
+  if (!isPlainObject(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function normalizeWorkersAi(rawWorkersAi, errors) {
+  const defaults = WORKERS_AI_REGISTRY.defaultModelIds;
+  const resolved = {
+    enabled: false,
+    binding: 'AI',
+    textModel: defaults.text,
+    embeddingModel: defaults.embedding,
+    imageModel: defaults.image,
+    asrModel: defaults.speech,
+  };
+
+  if (rawWorkersAi === undefined) {
+    return { explicit: false, config: Object.freeze(resolved) };
+  }
+
+  if (!isStrictPlainObject(rawWorkersAi)) {
+    errors.push('workersAi must be a plain object');
+    return { explicit: true, config: Object.freeze(resolved) };
+  }
+
+  for (const key of Object.getOwnPropertyNames(rawWorkersAi)) {
+    if (RESERVED_OBJECT_KEYS.has(key)) {
+      errors.push(`workersAi key "${key}" is reserved`);
+    } else if (hasControlOrBidi(key)) {
+      errors.push('workersAi keys must not contain control, newline, or bidi characters');
+    }
+  }
+
+  if (rawWorkersAi.enabled !== undefined) {
+    if (typeof rawWorkersAi.enabled !== 'boolean') {
+      errors.push('workersAi.enabled must be a boolean');
+    } else {
+      resolved.enabled = rawWorkersAi.enabled;
+    }
+  }
+
+  if (rawWorkersAi.binding !== undefined) {
+    if (typeof rawWorkersAi.binding !== 'string') {
+      errors.push('workersAi.binding must be a string matching ^[A-Z][A-Z0-9_]{0,31}$');
+    } else if (hasControlOrBidi(rawWorkersAi.binding)) {
+      errors.push('workersAi.binding must not contain control, newline, or bidi characters');
+    } else {
+      const trimmedBinding = rawWorkersAi.binding.trim();
+      if (!WORKERS_AI_BINDING_RE.test(trimmedBinding) || RESERVED_OBJECT_KEYS.has(trimmedBinding)) {
+        errors.push('workersAi.binding must match ^[A-Z][A-Z0-9_]{0,31}$');
+      } else {
+        resolved.binding = trimmedBinding;
+      }
+    }
+  }
+
+  const modelFields = [
+    ['textModel', ['text', 'multimodal']],
+    ['embeddingModel', ['embedding']],
+    ['imageModel', ['image']],
+    ['asrModel', ['speech']],
+  ];
+  for (const [field, allowedTasks] of modelFields) {
+    const rawModel = rawWorkersAi[field];
+    if (rawModel === undefined) continue;
+    if (typeof rawModel !== 'string') {
+      errors.push(`workersAi.${field} must be a non-empty string`);
+      continue;
+    }
+    if (hasControlOrBidi(rawModel)) {
+      errors.push(`workersAi.${field} must not contain control, newline, or bidi characters`);
+      continue;
+    }
+    try {
+      const entry = validateWorkersAiModelId(rawModel);
+      if (!allowedTasks.includes(entry.task)) {
+        errors.push(
+          `workersAi.${field} model ${entry.id} has task "${entry.task}", expected ${allowedTasks.join(' or ')}`,
+        );
+      } else {
+        resolved[field] = entry.id;
+      }
+    } catch (err) {
+      errors.push(`workersAi.${field}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  return { explicit: true, config: Object.freeze(resolved) };
+}
+
 /**
  * Validates and normalizes a Character App Blueprint.
  * Guarantees open-source defaults, AI disclosure, clean naming, and zero embedded secrets.
@@ -304,8 +405,11 @@ export function validateBlueprint(input) {
       riveEditor: Boolean(paidRaw.riveEditor),
       elevenLabs: Boolean(paidRaw.elevenLabs),
       suno: Boolean(paidRaw.suno),
+      briaFibo2: Boolean(paidRaw.briaFibo2),
     }),
   });
+
+  const workersAiResult = normalizeWorkersAi(input.workersAi, errors);
 
   let bundleIdPrefix = 'org.example';
   if (input.bundleIdPrefix !== undefined) {
@@ -349,27 +453,33 @@ export function validateBlueprint(input) {
     return { ok: false, errors, blueprint: null };
   }
 
+  const blueprint = Object.freeze({
+    id,
+    name,
+    pronunciation,
+    tagline,
+    disclosure,
+    archetype,
+    repoOwner,
+    kitVersion,
+    kitCommitSha,
+    engineCommitSha,
+    aiClients,
+    distribution: Object.freeze({ linuxFree, storeApp, storePro: storeApp, storePriceUsd }),
+    assetPipelines,
+    workersAi: workersAiResult.config,
+    quests,
+    bossAudits,
+    domainTools,
+    bundleIdPrefix,
+  });
+  if (workersAiResult.explicit) {
+    EXPLICIT_WORKERS_AI_BLUEPRINTS.add(blueprint);
+  }
+
   return {
     ok: true,
     errors: [],
-    blueprint: Object.freeze({
-      id,
-      name,
-      pronunciation,
-      tagline,
-      disclosure,
-      archetype,
-      repoOwner,
-      kitVersion,
-      kitCommitSha,
-      engineCommitSha,
-      aiClients,
-      distribution: Object.freeze({ linuxFree, storeApp, storePro: storeApp, storePriceUsd }),
-      assetPipelines,
-      quests,
-      bossAudits,
-      domainTools,
-      bundleIdPrefix,
-    }),
+    blueprint,
   };
 }

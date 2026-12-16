@@ -25,6 +25,24 @@ export interface BlueprintBossAudit {
   xp: number;
 }
 
+export interface WorkersAiBlueprintInput {
+  enabled?: boolean;
+  binding?: string;
+  textModel?: string;
+  embeddingModel?: string;
+  imageModel?: string;
+  asrModel?: string;
+}
+
+export interface WorkersAiBlueprintConfig {
+  enabled: boolean;
+  binding: string;
+  textModel: string;
+  embeddingModel: string;
+  imageModel: string;
+  asrModel: string;
+}
+
 export interface CharacterAppBlueprintInput {
   id: string;
   name: string;
@@ -52,8 +70,10 @@ export interface CharacterAppBlueprintInput {
       riveEditor?: boolean;
       elevenLabs?: boolean;
       suno?: boolean;
+      briaFibo2?: boolean;
     };
   };
+  workersAi?: WorkersAiBlueprintInput;
   quests?: BlueprintQuest[];
   bossAudits?: BlueprintBossAudit[];
   domainTools?: string[];
@@ -87,8 +107,10 @@ export interface CharacterAppBlueprint {
       riveEditor: boolean;
       elevenLabs: boolean;
       suno: boolean;
+      briaFibo2: boolean;
     };
   };
+  workersAi: WorkersAiBlueprintConfig;
   quests: readonly BlueprintQuest[];
   bossAudits: readonly BlueprintBossAudit[];
   domainTools: readonly string[];
