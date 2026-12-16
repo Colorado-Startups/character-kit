@@ -31,6 +31,7 @@ flowchart TB
 |---|---|---|---|
 | <img src="avatars/assistwen-512.png" alt="Assistwen portrait" width="48"> | Assistwen | [assistwen](https://github.com/Colorado-Startups/assistwen) | [512px Web](https://coloradostartups.org/art/avatars/assistwen.png) · [1024px Master](avatars/assistwen-1024.png) |
 | <img src="avatars/calendriel-512.png" alt="Calendriel portrait" width="48"> | Calendriel | [calendriel](https://github.com/Colorado-Startups/calendriel) | [512px Web](https://coloradostartups.org/art/avatars/calendriel.png) · [1024px Master](avatars/calendriel-1024.png) |
+| <img src="avatars/gameia-512.png" alt="Gameia portrait" width="48"> | Gameia (`ga-MAY-uh`) | [gameia](https://github.com/Colorado-Startups/gameia) | [512px Web](https://coloradostartups.org/art/avatars/gameia.png) · [1024px Master](avatars/gameia-1024.png) |
 | <img src="avatars/guildalf-512.png" alt="Guildalf portrait" width="48"> | Guildalf | [guildalf](https://github.com/Colorado-Startups/guildalf) | [512px Web](https://coloradostartups.org/art/avatars/guildalf.png) · [1024px Master](avatars/guildalf-1024.png) |
 | <img src="avatars/leaderbeard-512.png" alt="Leaderbeard portrait" width="48"> | Leaderbeard | [leaderbeard](https://github.com/Colorado-Startups/leaderbeard) | [512px Web](https://coloradostartups.org/art/avatars/leaderbeard.png) · [1024px Master](avatars/leaderbeard-1024.png) |
 | <img src="avatars/legallas-512.png" alt="Legallas portrait" width="48"> | Legallas | [legallas](https://github.com/Colorado-Startups/legallas) | [512px Web](https://coloradostartups.org/art/avatars/legallas.png) · [1024px Master](avatars/legallas-1024.png) |
@@ -50,7 +51,8 @@ flowchart TB
 | Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ `v1.1.8` (`9/9` `/worker` & `/pack`, `1` MCP version set, `5` crons) |
 | Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.1.8` (Trusted Publisher OIDC live) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
-| Character avatars | `avatars/` (`9/9` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `9/9` live |
+| Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`v1.2.0`) |
+| Game & Scaffold | `packages/game/` (`@colorado-startups/character-kit/game`: quests, XP, 5 Boss Audit shields, GLB/CSP gates, MCP game tools) + `packages/scaffold/` (`@colorado-startups/character-kit/scaffold`: 5 starter archetypes, non-PRC OSS pipeline defaults, `$99` Store wrapper emitter) | ✅ `v1.2.0` (`Gameia` factory ready) |
 
 ## What enters the kit
 

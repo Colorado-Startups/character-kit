@@ -19,8 +19,9 @@ flowchart LR
   WE --> WF["#12 Wave F: 9/9 Store Apps on Plugin v1.1.6 (Done)"]
   WF --> WG["#13 Wave G + v1.1.8: 9/9 Store /app · gh_store_lock (Done)"]
   WG --> WH["#14 Wave H: 9/9 Engine /worker & /pack · 1 Version Set (Done)"]
-  WH --> T6D["#15 Track 6D: Upstream Bastion >= feedd40"]
-  WH --> Q6["#16 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
+  WH --> V12["#15 v1.2.0: /game · /scaffold · 10/10 Gameia Avatar"]
+  V12 --> T6D["#16 Track 6D: Upstream Bastion >= feedd40"]
+  V12 --> Q6["#17 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
 ```
 
 ## Ordered Execution Queue
@@ -42,8 +43,9 @@ flowchart LR
 | `#12` | **Wave F. Full Store Plugin Rollout** | `9/9` Store apps (`tauri-plugin-character-kit v1.1.6`) | ✅ All `8` remaining Store apps migrated after canary (`9/9` on `v1.1.6`, `0/9` direct `keyring`; `104 -> 64` native commands, `10545 -> 9374` Rust LOC; [#49](https://github.com/Colorado-Startups/character-kit/issues/49) closed) |
 | `#13` | **Wave G + `v1.1.8`. Shared Setup UI & `gh_store_lock`** | `9/9` Store apps + [`PR #54`](https://github.com/Colorado-Startups/character-kit/pull/54) | ✅ `9/9` Store `/app` (`app_ui`), `v1.1.8` `gh_device_start` lock fix (`9/9` Store Cargo pins on `v1.1.8`, issue `#53` closed), `83` Rust + `60` Node tests green |
 | `#14` | **Wave H. Unified Worker & Packager Rollout** | `9/9` engines + [`PR #52`](https://github.com/Colorado-Startups/character-kit/pull/52) (`v1.1.7`) | ✅ `9/9` `/worker`, `9/9` `/pack`, [`assistwen#64`](https://github.com/Colorado-Startups/assistwen/pull/64) (`1` MCP version set), `5` engine crons, `0` open kit issues |
-| `#15` | **6D. Upstream CI Standard** | `1` engine, `1` Store app | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18`) |
-| `#16` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center submissions paused per Owner |
+| `#15` | **Release `v1.2.0`. Game, Scaffold & Gameia Avatar** | `packages/game/`, `packages/scaffold/`, `10/10` avatars | ✅ [`PR #59`](https://github.com/Colorado-Startups/character-kit/pull/59) (`/game`), [`PR #60`](https://github.com/Colorado-Startups/character-kit/pull/60) (`/scaffold`), `avatars/gameia-{512,1024}.png` |
+| `#16` | **6D. Upstream CI Standard** | `1` engine, `1` Store app | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18`) |
+| `#17` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center submissions paused per Owner |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 

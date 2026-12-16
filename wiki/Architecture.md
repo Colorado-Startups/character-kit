@@ -1,6 +1,6 @@
 # Architecture
 
-One public repository (`Colorado-Startups/character-kit`) supplies shared plumbing across all nine character products. Every app keeps its own game, art, store listing, and identifiers in its own repository.
+One public repository (`Colorado-Startups/character-kit`) supplies shared plumbing across the Colorado Startups character products (`v1.2.0`: `10` avatars including Gameia). Every app keeps its own game, art, store listing, and identifiers in its own repository.
 
 ## 3-Layer App Boundary
 
@@ -24,6 +24,9 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 | `crates/character-kit-core/` | Pure Rust OAuth (`Flow` + `Loopback`), Cloudflare, GitHub, secrets, approval, `registry`, sandbox-safe `write_user_selected`, and bundle logic (`75` core tests; `83` workspace Rust tests + `60` Node tests at `v1.1.8`) | Phase 1 + Wave E (`v1.1.8`) |
 | `crates/tauri-plugin-character-kit/` | Shared Tauri commands (`25` commands; `save_download` uses `write_user_selected`, `gh_device_start` serialized under `gh_store_lock`), generated `build.rs` permissions, and approval-window capability (`9/9` Store apps pinned on `v1.1.8`; `64` commands, `9374` Rust LOC) | Phase 1 + Waves E-G (`v1.1.8`) |
 | `packages/app/` | Pure Web Standards Setup UI modules (`ipc`, `wizard`, `persist`, `approve`, `ai-clients`, `quests`, `disconnect`) (`9/9` Store apps) | Phase 2 + Wave G |
+| `packages/game/` | Shared base gaming engine (`createBossAuditEngine`, `createQuestEngine`, GLB budget + strict-CSP validators, `createGameMcpTools`) (`4` Node tests) | `v1.2.0` (`PR #59`) |
+| `packages/scaffold/` | Deterministic blueprint validator and dual-repo generator (`generateEngineFiles`, `generateStoreProFiles`, 5 archetypes, non-PRC OSS stack) | `v1.2.0` (`PR #60`) |
+| `avatars/` | `10/10` canonical `512px` + `1024px` PNGs, SHA-256 manifest, and `@colorado-startups/character-kit/avatars` (includes `Gameia`, `ga-MAY-uh`) | `v1.1.5` -> `v1.2.0` |
 | `packages/worker/` | Unified `/mcp` endpoint handler, SEP-2127 server cards, gates, security headers, and three auth modes (`9/9` engines, `1` protocol version set) | Phase 3 + Wave H |
 | `packages/connect/` | Atomic mode `0600` local config-file writer supporting JSONC comment preservation, TOML, YAML, backups, and symlink checks (Linux builds & CLI helpers) | Phase 2 (Done) |
 | `packages/pack/` | Generators for `server.json`, `.mcpb`, OpenAI Agent Plugins ZIP (`--openai-zip`), `annotations.title`, plugin manifests, and Microsoft 365 packages (`9/9` engines) | Phase 3 + Wave H |

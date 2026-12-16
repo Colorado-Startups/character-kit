@@ -1,28 +1,32 @@
 # Character Kit Wiki
 
-Shared base of the nine Colorado Startups character apps (`Apache-2.0`). Each app delivers one business function as a game while sharing setup plumbing, native security, Worker `/mcp`, and release automation.
+Shared base of the Colorado Startups character apps (`Apache-2.0`). Each app delivers one business function as a game while sharing setup plumbing, native security, Worker `/mcp`, shared game mechanics, app scaffolding, and release automation.
 
 ```mermaid
 flowchart TB
-  K["character-kit (Apache-2.0)"]
+  K["character-kit (Apache-2.0 · v1.2.0)"]
   K --> N["Native Shell (Rust core + Tauri plugin)"]
   K --> U["Setup UI (TS modules + 1 AI-client list)"]
+  K --> G["Game & Scaffold (/game + /scaffold + 10/10 Avatars)"]
   K --> W["Worker Base (/mcp + gates + auth modes)"]
   K --> B["Build & Store (store-build, linux-build, pins)"]
-  N --> S["9 Private Store Apps (Mac & Windows)"]
+  N --> S["Private Store Apps (Mac & Windows)"]
   U --> S
+  G --> S
   B --> S
-  N --> L["9 Free Linux OSS Apps"]
+  N --> L["Free Linux OSS Apps"]
   U --> L
+  G --> L
   B --> L
-  W --> E["9 Public Engines + In-House Hubs"]
+  W --> E["Public Engines + Gameia Forge"]
+  G --> E
   B --> E
   classDef violet fill:#7C3AED,color:#fff,stroke:#6D28D9;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   class K violet;
-  class N,U,W,B cobalt;
+  class N,U,G,W,B cobalt;
   class S amber;
   class L,E emerald;
 ```
@@ -46,14 +50,15 @@ flowchart TB
 | `#12` | **Wave F**: `9/9` Store Apps on `tauri-plugin-character-kit v1.1.6` | ✅ Done | All `8` remaining Store apps migrated (`9/9` total on `v1.1.6`, `0/9` direct `keyring`; `104 -> 64` native command defs, `10545 -> 9374` Rust LOC; [#49](https://github.com/Colorado-Startups/character-kit/issues/49) closed) |
 | `#13` | **Wave G + `v1.1.8`**: Shared `/app` Across `9/9` Store Apps + `gh_store_lock` Fix | ✅ Done | [`character-kit#54`](https://github.com/Colorado-Startups/character-kit/pull/54) (`v1.1.8`, `gh_device_start` serialized, `9/9` Store Cargo pins on `v1.1.8`, issue `#53` closed, `83` Rust + `60` Node tests green), `9/9` Store `/app` (`app_ui`), `18/18` repos on kit |
 | `#14` | **Wave H**: Unified `/worker` & `/pack` Across `9/9` Engines (`1` MCP Version Set, `5` Crons) | ✅ Done | [`character-kit#52`](https://github.com/Colorado-Startups/character-kit/pull/52) (`v1.1.7`), `9/9` `/worker` (`worker_pkg`), `9/9` `/pack` (`pack_pkg`), [`assistwen#64`](https://github.com/Colorado-Startups/assistwen/pull/64) (`4 -> 1` MCP version set), `6 -> 5` engine crons, `0` open kit issues |
+| `#15` | **Release `v1.2.0`**: Shared `/game`, `/scaffold`, & `10/10` Gameia (`ga-MAY-uh`) Avatar | ✅ Done | [`character-kit#59`](https://github.com/Colorado-Startups/character-kit/pull/59) (`/game`), [`character-kit#60`](https://github.com/Colorado-Startups/character-kit/pull/60) (`/scaffold` non-PRC OSS defaults + Store wrapper emitter), `10/10` avatars in `avatars/manifest.json` |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D6["✅ Track 6A-6F + Waves E-H Done<br/>9/9 Store Apps · 9/9 Engines · v1.1.8"] --> T6D["#15 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
-  D6 --> T6E["#16 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
-  D6 --> T7["#17 Track 7 (Future): Win ARM64 MSIX<br/>& Generated Client-List Slimming"]
+  D6["✅ Track 6A-6F + Waves E-H + #15 v1.2.0 Done<br/>9/9 Store Apps · 9/9 Engines · 10/10 Avatars"] --> T6D["#16 Track 6D: Wait Bastion >= feedd40<br/>2 remaining CI callers (16/18 -> 18/18)"]
+  D6 --> T6E["#17 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
+  D6 --> T7["#18 Track 7 (Future): Win ARM64 MSIX<br/>& Generated Client-List Slimming"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
@@ -66,11 +71,11 @@ flowchart LR
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#15` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
-| `#16` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
-| `#17` | **7. Future Polish** | Non-blocking | Windows ARM64 MSIX bundles & slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
+| `#16` | **6D. Remaining CI Standard** | `16/18` on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
+| `#17` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+| `#18` | **7. Future Polish** | Non-blocking | Windows ARM64 MSIX bundles & slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
 
-## Character Profile Pictures (`9/9` Canonical Avatars)
+## Character Profile Pictures (`10/10` Canonical Avatars)
 
 Every character portrait lives in [`avatars/`](https://github.com/Colorado-Startups/character-kit/tree/main/avatars) (`512x512` Web + `1024x1024` Master PNGs) and `@colorado-startups/character-kit/avatars`.
 
@@ -78,6 +83,7 @@ Every character portrait lives in [`avatars/`](https://github.com/Colorado-Start
 |---|---|---|---|
 | <img src="https://coloradostartups.org/art/avatars/assistwen.png" alt="Assistwen" width="44"> | **Assistwen** | [`coloradostartups.org/art/avatars/assistwen.png`](https://coloradostartups.org/art/avatars/assistwen.png) | [`assistwen-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/assistwen-1024.png) |
 | <img src="https://coloradostartups.org/art/avatars/calendriel.png" alt="Calendriel" width="44"> | **Calendriel** | [`coloradostartups.org/art/avatars/calendriel.png`](https://coloradostartups.org/art/avatars/calendriel.png) | [`calendriel-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/calendriel-1024.png) |
+| <img src="https://coloradostartups.org/art/avatars/gameia.png" alt="Gameia (`ga-MAY-uh`)" width="44"> | **Gameia** (`ga-MAY-uh`) | [`coloradostartups.org/art/avatars/gameia.png`](https://coloradostartups.org/art/avatars/gameia.png) | [`gameia-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/gameia-1024.png) |
 | <img src="https://coloradostartups.org/art/avatars/guildalf.png" alt="Guildalf" width="44"> | **Guildalf** | [`coloradostartups.org/art/avatars/guildalf.png`](https://coloradostartups.org/art/avatars/guildalf.png) | [`guildalf-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/guildalf-1024.png) |
 | <img src="https://coloradostartups.org/art/avatars/leaderbeard.png" alt="Leaderbeard" width="44"> | **Leaderbeard** | [`coloradostartups.org/art/avatars/leaderbeard.png`](https://coloradostartups.org/art/avatars/leaderbeard.png) | [`leaderbeard-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/leaderbeard-1024.png) |
 | <img src="https://coloradostartups.org/art/avatars/legallas.png" alt="Legallas" width="44"> | **Legallas** | [`coloradostartups.org/art/avatars/legallas.png`](https://coloradostartups.org/art/avatars/legallas.png) | [`legallas-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/legallas-1024.png) |
