@@ -200,8 +200,8 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.equal(res.engineFiles['game/public/app.mjs'].includes('@colorado-startups/'), false);
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('bootCharacterApp'));
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('AudioContext'));
-    assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.2.0'));
-    assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.2.0'));
+    assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.3.0'));
+    assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.3.0'));
     const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
     assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(linuxConf.app.security.csp.includes("connect-src 'self' ipc: http://ipc.localhost"));

@@ -11,7 +11,7 @@ flowchart LR
 | --- | --- |
 | What this repo is | The shared base of the Colorado Startups character apps: setup UI, native shell, Worker base and build workflows |
 | What enters | A part two or more apps need. Plumbing only: no game content, art or store identity |
-| Build and test | `node --test "tools/*.test.mjs"` runs the tool tests. The Rust workspace runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. Full suites run in CI through the shared CI standard; locally, run one test file at a time |
+| Build and test | The Node suite (`ci.yml` `short`) runs `node --test "tools/*.test.mjs" "store/*.test.mjs" "packages/worker/*.test.mjs" "packages/pack/*.test.mjs" "packages/app/*.test.mjs" "packages/connect/*.test.mjs" "packages/game/*.test.mjs" "packages/scaffold/*.test.mjs" "registry/*.test.mjs" "conformance/*.test.mjs" "pin/*.test.mjs" "avatars/*.test.mjs"`. The Rust workspace runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. Full suites run in CI through the shared CI standard (`.github/workflows/ci.yml`); locally, run one test file at a time |
 | Shipping | Branch, commit with `-s` (DCO), push the branch and open a pull request. Never push to `main` |
 | Tracking | Features and roadmap milestones live as visual cards on Project Board #43 (`Card: PVTI_id`). Bugs, errors, quick fixes, and verification spikes live as Issues (`Closes #n`) |
 | Public repo | No private name, path, account id or key name in any file, issue or pull request |
