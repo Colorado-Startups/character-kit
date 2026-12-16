@@ -34,14 +34,18 @@ function buildRpcRequest(endpoint, method, params, id, headers = {}) {
   });
 }
 
-async function callJsonRpc(handler, endpoint, method, params, id, headers = {}) {
-  const res = await handler(buildRpcRequest(endpoint, method, params, id, headers));
+async function parseJsonRpcResult(res, method, id) {
   assert.equal(res.status, 200, `expected 200 for ${method}, got ${res.status}`);
   const payload = await res.json();
   assert.equal(payload.jsonrpc, '2.0');
   assert.equal(payload.id, id);
   assert.ok(payload.result && !payload.error, `unexpected JSON-RPC error on ${method}: ${JSON.stringify(payload.error)}`);
   return payload.result;
+}
+
+async function callJsonRpc(handler, endpoint, method, params, id, headers = {}) {
+  const res = await handler(buildRpcRequest(endpoint, method, params, id, headers));
+  return parseJsonRpcResult(res, method, id);
 }
 
 function extractToolData(result) {
@@ -241,18 +245,11 @@ export async function runGameConformance(options = {}) {
     'game-act-live-unauth',
     {},
   ));
-  if (authMode === 'bearer' || authMode === 'oauth') {
-    if (liveRes.status === 401) {
-      assert.ok(liveRes.headers.get('www-authenticate'), '401 response must include WWW-Authenticate');
-    } else {
-      assert.equal(liveRes.status, 200, 'protected MCP endpoint must return 401 or JSON-RPC isError: true');
-      const livePayload = await liveRes.json();
-      assert.equal(livePayload.result?.isError, true, 'unauthorized live game_act mutation must return isError: true');
-    }
+  if ((authMode === 'bearer' || authMode === 'oauth') && liveRes.status === 401) {
+    assert.ok(liveRes.headers.get('www-authenticate'), '401 response must include WWW-Authenticate');
   } else {
-    assert.equal(liveRes.status, 200, 'expected 200 JSON-RPC response for open MCP game_act probe');
-    const livePayload = await liveRes.json();
-    assert.equal(livePayload.result?.isError, true, 'unauthorized live game_act mutation must return isError: true');
+    const liveResult = await parseJsonRpcResult(liveRes, 'tools/call', 'game-act-live-unauth');
+    assert.equal(liveResult.isError, true, 'unauthorized live game_act mutation must return isError: true');
   }
   const afterLiveState = extractToolData(await callJsonRpc(
     handler,

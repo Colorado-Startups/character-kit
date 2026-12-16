@@ -184,6 +184,25 @@ test('runGameConformance fails on broken health, missing server card, inconsiste
     /unauthorized live game_act mutation must return isError: true/,
   );
 
+  const baseHandler = createTestGameHandler();
+  const mismatchedIdHandler = async (request, ctx) => {
+    if (request.method === 'POST' && new URL(request.url).pathname === '/mcp') {
+      const body = await request.clone().json();
+      if (body.id === 'game-act-live-unauth') {
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: 'wrong-id',
+          result: { content: [{ type: 'text', text: 'denied' }], isError: true },
+        });
+      }
+    }
+    return baseHandler(request, ctx);
+  };
+  await assert.rejects(
+    () => runGameConformance({ handler: mismatchedIdHandler, baseUrl: BASE }),
+    /wrong-id.*game-act-live-unauth|game-act-live-unauth/,
+  );
+
   await assert.rejects(
     () => runGameConformance({
       handler: createTestGameHandler(),
