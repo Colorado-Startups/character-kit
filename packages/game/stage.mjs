@@ -441,8 +441,22 @@ const URI_ATTRS = new Set([
   'profile',
 ]);
 
-const UNSAFE_SCRIPT_SRC_RE = /^(?:https?:\/\/|\/\/|data:|javascript:|vbscript:)/;
+const UNSAFE_SCRIPT_SRC_RE = /^(?:[/\\]{2}|[/\\]\\|https?:|data:|blob:|filesystem:|javascript:|vbscript:)/;
 const UNSAFE_URI_RE = /^(?:javascript|vbscript):/;
+const SVG_BREAKOUT_TAGS = new Set([
+  'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt',
+  'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img',
+  'li', 'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby', 's', 'small',
+  'span', 'strong', 'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var',
+]);
+
+function isSvgBreakoutTag(tagName, attrs) {
+  if (SVG_BREAKOUT_TAGS.has(tagName)) return true;
+  if (tagName === 'font') {
+    return attrs.some((a) => a.name === 'color' || a.name === 'face' || a.name === 'size');
+  }
+  return false;
+}
 
 function asciiLower(str) {
   return str.replace(/[A-Z]/g, (char) => char.toLowerCase());
@@ -481,21 +495,6 @@ function normalizeUriForSchemeCheck(raw) {
   );
 }
 
-function findTagEnd(html, fromIndex) {
-  let quote = '';
-  for (let i = fromIndex; i < html.length; i += 1) {
-    const ch = html[i];
-    if (quote) {
-      if (ch === quote) quote = '';
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '>') {
-      return i;
-    }
-  }
-  return -1;
-}
-
 function parseStartTag(html, startAfterName) {
   const len = html.length;
   const attrs = [];
@@ -514,6 +513,9 @@ function parseStartTag(html, startAfterName) {
 
     selfClosing = false;
     const nameStart = i;
+    if (i < len && html[i] === '=') {
+      i += 1;
+    }
     while (i < len && !/[\s=/>]/.test(html[i])) {
       i += 1;
     }
@@ -571,11 +573,11 @@ function findClosingTag(lower, html, tagName, fromIndex) {
       return { start: idx, end: -1, malformed: true };
     }
     if (boundary === '>' || boundary === '/' || /\s/.test(boundary)) {
-      const closeEnd = findTagEnd(html, idx + prefix.length);
-      if (closeEnd === -1) {
+      const closeTag = parseStartTag(html, idx + prefix.length);
+      if (!closeTag) {
         return { start: idx, end: -1, malformed: true };
       }
-      return { start: idx, end: closeEnd, malformed: false };
+      return { start: idx, end: closeTag.end, malformed: false };
     }
     searchFrom = idx + prefix.length;
   }
@@ -626,7 +628,7 @@ function checkTagAttributes(tagName, attrs, inSvg, errors) {
   }
 
   if (tagName === 'meta' && httpEquiv === 'refresh' && metaContent) {
-    const match = metaContent.match(/;\s*url\s*=\s*(.+)$/i);
+    const match = metaContent.match(/[;,]\s*url\s*=\s*(.+)$/i);
     if (match) {
       let target = match[1].trim();
       if ((target.startsWith('"') && target.endsWith('"')) || (target.startsWith("'") && target.endsWith("'"))) {
@@ -700,9 +702,13 @@ export function assertStrictCspHtml(html) {
         pos = gt + 1;
         continue;
       }
-      const gt = findTagEnd(html, lt + 2);
-      if (gt === -1) break;
-      const tagName = lower.slice(lt + 2, gt).split(/[\s/>]/, 1)[0];
+      let cursor = lt + 2;
+      while (cursor < lower.length && !/[\s/>]/.test(lower[cursor])) {
+        cursor += 1;
+      }
+      const tagName = lower.slice(lt + 2, cursor);
+      const tag = parseStartTag(html, cursor);
+      if (!tag) break;
       if (tagName === 'svg') {
         const idx = contextStack.lastIndexOf('svg');
         if (idx !== -1) contextStack.length = idx;
@@ -711,7 +717,7 @@ export function assertStrictCspHtml(html) {
         const idx = contextStack.lastIndexOf('foreignObject');
         if (idx > lastSvg) contextStack.length = idx;
       }
-      pos = gt + 1;
+      pos = tag.end + 1;
       continue;
     }
 
@@ -789,6 +795,13 @@ export function assertStrictCspHtml(html) {
       } else {
         pos = close.end + 1;
       }
+      continue;
+    }
+
+    if (inSvg && isSvgBreakoutTag(tagName, tag.attrs)) {
+      const lastForeignObject = contextStack.lastIndexOf('foreignObject');
+      contextStack.length = lastForeignObject === -1 ? 0 : lastForeignObject + 1;
+      pos = tag.end + 1;
       continue;
     }
 

@@ -189,12 +189,15 @@ test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and par
   assert.match(DEFAULT_STAGE_CSP, /base-uri 'none'/);
   assert.match(DEFAULT_STAGE_CSP, /form-action 'none'/);
 
-  // Quote-aware > scanning
+  // Quote-aware > scanning and stray-quote/leading-'=' hardening
   assert.equal(assertStrictCspHtml('<div title="a>b" onclick="alert(1)"></div>').ok, false);
   assert.equal(assertStrictCspHtml('<script src="/a.js" data-label=">" onload="alert(1)"></script>').ok, false);
   assert.equal(assertStrictCspHtml('<div title="a>b onclick=alert(1)">ok</div>').ok, true);
+  assert.equal(assertStrictCspHtml('</div "x><script>alert(1)</script>">').ok, false);
+  assert.equal(assertStrictCspHtml('<textarea>ok</textarea "x><script>alert(1)</script>">').ok, false);
+  assert.equal(assertStrictCspHtml('<div ="a><script>alert(1)</script>">').ok, false);
 
-  // <svg> vs <foreignObject> context tracking
+  // <svg> vs <foreignObject> context tracking and HTML5 breakout tags
   assert.equal(
     assertStrictCspHtml('<svg><foreignObject><textarea><script>alert(1)</script></textarea></foreignObject></svg>').ok,
     true,
@@ -210,6 +213,22 @@ test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and par
   assert.equal(
     assertStrictCspHtml('<svg><foreignObject><button onclick="go()">Go</button></foreignObject></svg>').ok,
     false,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><div><![CDATA[><script>alert(1)</script>]]></div></svg>').ok,
+    false,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><font color="red"><![CDATA[><script>alert(1)</script>]]></font></svg>').ok,
+    false,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><foreignObject><svg><div><![CDATA[><script>alert(1)</script>]]></div></svg></foreignObject></svg>').ok,
+    false,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><font><![CDATA[ <script>alert(1)</script> ]]></font></svg>').ok,
+    true,
   );
 
   // Trailing '/' ignored on HTML textarea/title/style/script
@@ -239,9 +258,14 @@ test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and par
   // External <script src> and unsafe URI schemes
   for (const src of [
     'https://evil.example/a.js',
+    'https:evil.example/a.js',
     'http://evil.example/a.js',
     '//evil.example/a.js',
+    '\\\\evil.example/a.js',
+    '/\\evil.example/a.js',
     'data:text/javascript,alert(1)',
+    'blob:https://evil.example/uuid',
+    'filesystem:https://evil.example/temporary/a.js',
     'javascript:alert(1)',
     'vbscript:msgbox(1)',
   ]) {
@@ -253,12 +277,14 @@ test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and par
   }
   assert.equal(assertStrictCspHtml('<svg><script href="https://evil.example/a.js"/></svg>').ok, false);
 
-  // javascript: and vbscript: URIs (including entity/whitespace obfuscation)
+  // javascript: and vbscript: URIs (including entity/whitespace obfuscation and meta refresh)
   assert.equal(assertStrictCspHtml('<a href="javascript:alert(1)">x</a>').ok, false);
   assert.equal(assertStrictCspHtml('<a href="vbscript:msgbox(1)">x</a>').ok, false);
   assert.equal(assertStrictCspHtml('<a href="  &#106;ava&#x09;script:alert(1)">x</a>').ok, false);
   assert.equal(assertStrictCspHtml('<form action="javascript:alert(1)"></form>').ok, false);
   assert.equal(assertStrictCspHtml('<svg><a xlink:href="javascript:alert(1)">x</a></svg>').ok, false);
+  assert.equal(assertStrictCspHtml('<meta http-equiv="refresh" content="0;url=javascript:alert(1)">').ok, false);
+  assert.equal(assertStrictCspHtml('<meta http-equiv="refresh" content="0, url=javascript:alert(1)">').ok, false);
   assert.equal(assertStrictCspHtml('<img src="data:image/png;base64,AAAA" alt="ok">').ok, true);
 });
 
