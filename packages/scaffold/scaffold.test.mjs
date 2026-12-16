@@ -97,7 +97,9 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
       .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder');
     assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(substitutedAppx), false);
     assert.ok(res.storeProFiles['app/src-tauri/src/main.rs']);
-    assert.ok(res.desktopLinux !== false && res.engineFiles['desktop-linux/src-tauri/src/main.rs']);
+    assert.ok(res.storeProFiles['app/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
+    assert.ok(res.engineFiles['desktop-linux/src-tauri/src/main.rs']);
+    assert.ok(res.engineFiles['desktop-linux/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
 
     // Zero em dashes anywhere in generated files
     for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeProFiles })) {
