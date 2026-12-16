@@ -13,7 +13,7 @@ function toSnake(slug) {
 }
 
 function truncateCodePoints(text, maxLen) {
-  return Array.from(String(text)).slice(0, maxLen).join('');
+  return Array.from(String(text).toWellFormed()).slice(0, maxLen).join('');
 }
 
 /**
@@ -215,15 +215,46 @@ export function createWorkerHandler(opts = {}) {
 ${customToolBlock}
   ];
 
-  const serverCardHandler = createServerCardHandler({
-    default: {
-      name: ${JSON.stringify(`io.github.${bp.repoOwner}/${bp.id}`)},
-      title: ${JSON.stringify(truncateCodePoints(bp.name, 100))},
-      description: ${JSON.stringify(truncateCodePoints(bp.tagline, 100))},
-      version: '0.1.0',
-      remoteUrl: opts.remoteUrl ?? ${JSON.stringify(`https://${bp.id}-mcp.workers.dev/mcp`)},
-    },
-  });
+  const cardHandlers = new Map();
+  const maxCardHandlers = 32;
+  const defaultRemoteUrl = ${JSON.stringify(`https://${bp.id}-mcp.workers.dev/mcp`)};
+
+  function resolveRemoteUrl(url, runtimeCtx) {
+    if (opts.remoteUrl) return opts.remoteUrl;
+    let envUrl = typeof runtimeCtx?.env?.MCP_REMOTE_URL === 'string'
+      ? runtimeCtx.env.MCP_REMOTE_URL.trim()
+      : '';
+    while (envUrl.endsWith('/')) {
+      envUrl = envUrl.slice(0, -1);
+    }
+    if (envUrl) return envUrl;
+    if (url.protocol === 'https:') return \`\${url.origin}/mcp\`;
+    return defaultRemoteUrl;
+  }
+
+  function getServerCardHandler(remoteUrl) {
+    let handler = cardHandlers.get(remoteUrl);
+    if (handler) {
+      cardHandlers.delete(remoteUrl);
+      cardHandlers.set(remoteUrl, handler);
+      return handler;
+    }
+    if (cardHandlers.size >= maxCardHandlers) {
+      const oldestKey = cardHandlers.keys().next().value;
+      cardHandlers.delete(oldestKey);
+    }
+    handler = createServerCardHandler({
+      default: {
+        name: ${JSON.stringify(`io.github.${bp.repoOwner}/${bp.id}`)},
+        title: ${JSON.stringify(truncateCodePoints(bp.name, 100))},
+        description: ${JSON.stringify(truncateCodePoints(bp.tagline, 100))},
+        version: '0.1.0',
+        remoteUrl,
+      },
+    });
+    cardHandlers.set(remoteUrl, handler);
+    return handler;
+  }
 
   return createMcpWorkerHandler({
     server: {
@@ -233,11 +264,13 @@ ${customToolBlock}
     tools: [...gameTools, ...domainTools],
     auth: opts.auth ?? { mode: 'none' },
     fallback: async (request, runtimeCtx) => {
-      const cardRes = await serverCardHandler(request, runtimeCtx);
-      if (cardRes) return cardRes;
       const url = new URL(request.url);
       if (request.method === 'GET' && (url.pathname === '/api/health' || url.pathname === '/health')) {
         return jsonResponse({ ok: true, character: ${JSON.stringify(bp.id)}, version: '0.1.0' });
+      }
+      if (url.pathname === '/mcp/server-card' || url.pathname.startsWith('/mcp/')) {
+        const cardRes = await getServerCardHandler(resolveRemoteUrl(url, runtimeCtx))(request, runtimeCtx);
+        if (cardRes) return cardRes;
       }
       return null;
     },
@@ -247,8 +280,8 @@ ${customToolBlock}
 const defaultHandler = createWorkerHandler();
 
 export default {
-  fetch(request) {
-    return defaultHandler(request);
+  fetch(request, env, ctx) {
+    return defaultHandler(request, { env, ctx });
   },
 };
 `;

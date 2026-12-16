@@ -213,7 +213,16 @@ test('scaffoldCharacterApp keeps generateStoreProFiles alias and honors storeApp
   }
 });
 
-test('scaffoldCharacterApp truncates server.json title and description on Unicode code points without lone surrogates', () => {
+function loadScaffoldedWorker(res) {
+  const workerEntryUrl = new URL('../worker/index.mjs', import.meta.url).href;
+  const gameEntryUrl = new URL('../game/index.mjs', import.meta.url).href;
+  const workerSource = res.engineFiles['worker/src/index.mjs']
+    .replaceAll("'@colorado-startups/character-kit/worker'", JSON.stringify(workerEntryUrl))
+    .replaceAll("'@colorado-startups/character-kit/game'", JSON.stringify(gameEntryUrl));
+  return import(`data:text/javascript;charset=utf-8,${encodeURIComponent(workerSource)}`);
+}
+
+test('scaffoldCharacterApp truncates server.json and normalizes lone surrogates without crashing Worker', async () => {
   const res = scaffoldCharacterApp({
     id: 'unicode-app',
     name: `${'a'.repeat(99)}\u{1F680}overflow`,
@@ -230,6 +239,29 @@ test('scaffoldCharacterApp truncates server.json title and description on Unicod
   const serverJson = buildServerJson(packCfg.serverJson);
   assert.equal(serverJson.title, packCfg.serverJson.title);
   assert.equal(serverJson.description, packCfg.serverJson.description);
+
+  const loneRes = scaffoldCharacterApp({
+    id: 'lone-surrogate-app',
+    name: 'Lone \uD800 Name',
+    tagline: 'Lone \uDC00 Tagline',
+    disclosure: 'Lone Surrogate App is an open-source AI agent app.',
+  });
+  const lonePack = JSON.parse(loneRes.engineFiles['pack/pack.config.json']);
+  assert.equal(lonePack.serverJson.title.isWellFormed(), true);
+  assert.equal(lonePack.serverJson.description.isWellFormed(), true);
+  assert.equal(lonePack.serverJson.title, 'Lone \uFFFD Name');
+  assert.equal(lonePack.serverJson.description, 'Lone \uFFFD Tagline');
+
+  const loneMod = await loadScaffoldedWorker(loneRes);
+  const cardRes = await loneMod.default.fetch(
+    new Request('https://lone-surrogate-app.example.workers.dev/mcp/server-card'),
+    {},
+    {},
+  );
+  assert.equal(cardRes.status, 200);
+  const card = await cardRes.json();
+  assert.equal(card.title, 'Lone \uFFFD Name');
+  assert.equal(card.description, 'Lone \uFFFD Tagline');
 });
 
 test('scaffolded Worker serves health, server-card, combined boss/quest level, and record_boss_audit', async () => {
@@ -241,13 +273,7 @@ test('scaffolded Worker serves health, server-card, combined boss/quest level, a
     archetype: 'workflow',
   });
 
-  const workerEntryUrl = new URL('../worker/index.mjs', import.meta.url).href;
-  const gameEntryUrl = new URL('../game/index.mjs', import.meta.url).href;
-  const workerSource = res.engineFiles['worker/src/index.mjs']
-    .replaceAll("'@colorado-startups/character-kit/worker'", JSON.stringify(workerEntryUrl))
-    .replaceAll("'@colorado-startups/character-kit/game'", JSON.stringify(gameEntryUrl));
-
-  const mod = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(workerSource)}`);
+  const mod = await loadScaffoldedWorker(res);
 
   const state = mod.createAppState();
   assert.equal(state.snapshot().xp, 0);
@@ -267,10 +293,32 @@ test('scaffolded Worker serves health, server-card, combined boss/quest level, a
     });
   }
 
-  const defaultCardRes = await publicHandler(new Request('https://example.com/mcp/server-card'));
-  assert.equal(defaultCardRes.status, 200);
-  const defaultCard = await defaultCardRes.json();
-  assert.equal(defaultCard.remotes[0].url, 'https://runtime-demo-mcp.workers.dev/mcp');
+  const httpsOriginCardRes = await mod.default.fetch(
+    new Request('https://my-app.my-sub.workers.dev/mcp/server-card'),
+    {},
+    {},
+  );
+  assert.equal(httpsOriginCardRes.status, 200);
+  const httpsOriginCard = await httpsOriginCardRes.json();
+  assert.equal(httpsOriginCard.remotes[0].url, 'https://my-app.my-sub.workers.dev/mcp');
+
+  const envOverrideCardRes = await mod.default.fetch(
+    new Request('http://127.0.0.1:8787/mcp/server-card'),
+    { MCP_REMOTE_URL: 'https://env-edge.example.com/mcp/' },
+    {},
+  );
+  assert.equal(envOverrideCardRes.status, 200);
+  const envOverrideCard = await envOverrideCardRes.json();
+  assert.equal(envOverrideCard.remotes[0].url, 'https://env-edge.example.com/mcp');
+
+  const localFallbackCardRes = await mod.default.fetch(
+    new Request('http://127.0.0.1:8787/mcp/server-card'),
+    {},
+    {},
+  );
+  assert.equal(localFallbackCardRes.status, 200);
+  const localFallbackCard = await localFallbackCardRes.json();
+  assert.equal(localFallbackCard.remotes[0].url, 'https://runtime-demo-mcp.workers.dev/mcp');
 
   const authHandler = mod.createWorkerHandler({
     auth: { mode: 'bearer', bearerSecret: 'bearer-test-fixture-value' },
