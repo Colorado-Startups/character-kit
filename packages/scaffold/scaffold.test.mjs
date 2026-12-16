@@ -1396,6 +1396,31 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
   assert.deepEqual(uniform3fCalls.find(([loc]) => loc === 'c'), ['c', 0.5, 20.5, 0]);
   assert.deepEqual(uniform1fCalls.find(([loc]) => loc === 's'), ['s', 1.35]);
 
+  // Indexed GLB with a distant unused vertex must frame only the visible indexed triangle.
+  const posWithUnused = new Float32Array([-1, 0, 0, 1, 0, 0, 0, 1, 0, 100, 100, 100]);
+  const binUnused = Buffer.concat([Buffer.from(posWithUnused.buffer), Buffer.from(idx16.buffer)]);
+  const unusedVertGlb = buildCustomGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: binUnused.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posWithUnused.byteLength },
+      { buffer: 0, byteOffset: posWithUnused.byteLength, byteLength: idx16.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+  }, binUnused);
+  const parsedUnused = parseGlb(unusedVertGlb);
+  assert.ok(parsedUnused);
+  assert.deepEqual(parsedUnused.bounds.center, [0, 0.5, 0]);
+  assert.equal(parsedUnused.bounds.extent, 2);
+  assert.equal(parsedUnused.bounds.fitScale, 0.675);
+
   // Verify WebGL1 OES_element_index_uint check via bootCharacterApp with separate fallback canvas.
   const tmpDir = mkdtempSync(join(tmpdir(), 'character-kit-gl1-'));
   try {

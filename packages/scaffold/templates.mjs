@@ -760,18 +760,6 @@ export function parseGlb(raw) {
       const pBytes = sliceAccessor(pAcc, pBv, 12);
       if (!pBytes) continue;
       const pos = new Float32Array(pBytes.buffer, pBytes.byteOffset, pAcc.count * 3);
-      for (let i = 0; i < pos.length; i += 3) {
-        const x = pos[i], y = pos[i + 1], z = pos[i + 2];
-        const wx = worldMat[0] * x + worldMat[4] * y + worldMat[8] * z + worldMat[12];
-        const wy = worldMat[1] * x + worldMat[5] * y + worldMat[9] * z + worldMat[13];
-        const wz = worldMat[2] * x + worldMat[6] * y + worldMat[10] * z + worldMat[14];
-        if (wx < min[0]) min[0] = wx;
-        if (wy < min[1]) min[1] = wy;
-        if (wz < min[2]) min[2] = wz;
-        if (wx > max[0]) max[0] = wx;
-        if (wy > max[1]) max[1] = wy;
-        if (wz > max[2]) max[2] = wz;
-      }
       const iAcc = doc.accessors?.[pm?.indices];
       const iBv = iAcc && doc.bufferViews?.[iAcc.bufferView];
       const idxSize = iAcc?.componentType === 5125 ? 4 : iAcc?.componentType === 5123 ? 2 : 0;
@@ -782,6 +770,27 @@ export function parseGlb(raw) {
           : new Uint16Array(iBytes.buffer, iBytes.byteOffset, iAcc.count))
         : null;
       if (idx instanceof Uint32Array) has32Bit = true;
+      const accumVertex = (vIdx) => {
+        const off = vIdx * 3;
+        if (off < 0 || off + 2 >= pos.length) return;
+        const x = pos[off], y = pos[off + 1], z = pos[off + 2];
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+        const wx = worldMat[0] * x + worldMat[4] * y + worldMat[8] * z + worldMat[12];
+        const wy = worldMat[1] * x + worldMat[5] * y + worldMat[9] * z + worldMat[13];
+        const wz = worldMat[2] * x + worldMat[6] * y + worldMat[10] * z + worldMat[14];
+        if (wx < min[0]) min[0] = wx;
+        if (wy < min[1]) min[1] = wy;
+        if (wz < min[2]) min[2] = wz;
+        if (wx > max[0]) max[0] = wx;
+        if (wy > max[1]) max[1] = wy;
+        if (wz > max[2]) max[2] = wz;
+      };
+      if (idx) {
+        for (let i = 0; i < idx.length; i += 1) accumVertex(idx[i]);
+      } else {
+        const vCount = Math.floor(pos.length / 3);
+        for (let v = 0; v < vCount; v += 1) accumVertex(v);
+      }
       prims.push({ pos, idx, mat: worldMat });
     }
   };
