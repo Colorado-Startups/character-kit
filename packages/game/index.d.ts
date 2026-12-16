@@ -120,5 +120,6 @@ export interface GameMcpToolSpec {
 export function createGameMcpTools(options: {
   getState: (ctx: unknown) => Promise<Record<string, unknown>> | Record<string, unknown>;
   performAction?: (args: Record<string, unknown>, ctx: unknown) => Promise<unknown> | unknown;
+  previewAction?: (args: Record<string, unknown>, ctx: unknown) => Promise<unknown> | unknown;
   guide?: Record<string, unknown>;
 }): GameMcpToolSpec[];

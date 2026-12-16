@@ -162,6 +162,14 @@ export function createGameMcpTools(options = {}) {
           if (typeof options.previewAction === 'function') {
             return options.previewAction(args, ctx);
           }
+          if (typeof options.performAction !== 'function') {
+            return {
+              ok: false,
+              dryRun: true,
+              error: 'game_act handler is not configured in read-only mode',
+              action: args.action,
+            };
+          }
           return {
             ok: true,
             dryRun: true,
