@@ -242,6 +242,14 @@ test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and par
     assertStrictCspHtml('<svg><desc><svg><div><![CDATA[><script>alert(1)</script>]]></div></svg></desc></svg>').ok,
     false,
   );
+  assert.equal(
+    assertStrictCspHtml('<svg><desc><![CDATA[Score > 10: show a <button onclick="hint()">Hint</button>.]]></desc></svg>').ok,
+    true,
+  );
+  assert.equal(
+    assertStrictCspHtml('<svg><desc><span><![CDATA[><script>alert(1)</script>]]></span></desc></svg>').ok,
+    false,
+  );
 
   // Trailing '/' ignored on HTML textarea/title/style/script
   assert.equal(assertStrictCspHtml('<textarea/><script>alert(1)</script></textarea>').ok, true);

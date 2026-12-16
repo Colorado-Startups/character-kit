@@ -444,6 +444,9 @@ const URI_ATTRS = new Set([
 const UNSAFE_SCRIPT_SRC_RE = /^(?:[/\\]{2}|[/\\]\\|https?:|data:|blob:|filesystem:|javascript:|vbscript:)/;
 const UNSAFE_URI_RE = /^(?:javascript|vbscript):/;
 const SVG_HTML_INTEGRATION_POINTS = new Set(['foreignobject', 'desc', 'title']);
+const HTML_VOID_ELEMENTS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
 const SVG_BREAKOUT_TAGS = new Set([
   'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt',
   'em', 'embed', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img',
@@ -654,13 +657,24 @@ export function assertStrictCspHtml(html) {
   const lower = asciiLower(html);
   let pos = 0;
   const contextStack = [];
-  const isSvgContext = () => contextStack.length > 0 && contextStack[contextStack.length - 1] === 'svg';
+  const topContext = () => (contextStack.length > 0 ? contextStack[contextStack.length - 1] : null);
+  const isSvgContext = () => topContext()?.kind === 'svg';
+  const allowsCdata = () => {
+    const top = topContext();
+    return top !== null && (top.kind === 'svg' || top.kind === 'integration');
+  };
+  const findLastIndex = (predicate) => {
+    for (let idx = contextStack.length - 1; idx >= 0; idx -= 1) {
+      if (predicate(contextStack[idx])) return idx;
+    }
+    return -1;
+  };
 
   while (pos < lower.length) {
     const lt = lower.indexOf('<', pos);
     if (lt === -1) break;
 
-    if (isSvgContext() && html.startsWith('<![CDATA[', lt)) {
+    if (allowsCdata() && html.startsWith('<![CDATA[', lt)) {
       const cdataEnd = html.indexOf(']]>', lt + 9);
       if (cdataEnd === -1) break;
       pos = cdataEnd + 3;
@@ -711,12 +725,20 @@ export function assertStrictCspHtml(html) {
       const tag = parseStartTag(html, cursor);
       if (!tag) break;
       if (tagName === 'svg') {
-        const idx = contextStack.lastIndexOf('svg');
+        const idx = findLastIndex((entry) => entry.kind === 'svg');
         if (idx !== -1) contextStack.length = idx;
       } else if (SVG_HTML_INTEGRATION_POINTS.has(tagName)) {
-        const lastSvg = contextStack.lastIndexOf('svg');
-        const idx = contextStack.lastIndexOf(tagName);
+        const lastSvg = findLastIndex((entry) => entry.kind === 'svg');
+        const idx = findLastIndex((entry) => entry.kind === 'integration' && entry.tagName === tagName);
         if (idx > lastSvg) contextStack.length = idx;
+      } else if (contextStack.length > 0 && !isSvgContext()) {
+        const lastIntegration = findLastIndex((entry) => entry.kind === 'integration');
+        for (let idx = contextStack.length - 1; idx > lastIntegration; idx -= 1) {
+          if (contextStack[idx].kind === 'html' && contextStack[idx].tagName === tagName) {
+            contextStack.length = idx;
+            break;
+          }
+        }
       }
       pos = tag.end + 1;
       continue;
@@ -775,7 +797,7 @@ export function assertStrictCspHtml(html) {
 
     if (tagName === 'svg') {
       if (!tag.selfClosing) {
-        contextStack.push('svg');
+        contextStack.push({ kind: 'svg', tagName: 'svg' });
       }
       pos = tag.end + 1;
       continue;
@@ -783,7 +805,7 @@ export function assertStrictCspHtml(html) {
 
     if (inSvg && SVG_HTML_INTEGRATION_POINTS.has(tagName)) {
       if (!tag.selfClosing) {
-        contextStack.push(tagName);
+        contextStack.push({ kind: 'integration', tagName });
       }
       pos = tag.end + 1;
       continue;
@@ -800,16 +822,17 @@ export function assertStrictCspHtml(html) {
     }
 
     if (inSvg && isSvgBreakoutTag(tagName, tag.attrs)) {
-      let restoreLen = 0;
-      for (let idx = contextStack.length - 1; idx >= 0; idx -= 1) {
-        if (SVG_HTML_INTEGRATION_POINTS.has(contextStack[idx])) {
-          restoreLen = idx + 1;
-          break;
-        }
+      const lastIntegration = findLastIndex((entry) => entry.kind === 'integration');
+      contextStack.length = lastIntegration === -1 ? 0 : lastIntegration + 1;
+      if (contextStack.length > 0 && !HTML_VOID_ELEMENTS.has(tagName)) {
+        contextStack.push({ kind: 'html', tagName });
       }
-      contextStack.length = restoreLen;
       pos = tag.end + 1;
       continue;
+    }
+
+    if (!inSvg && contextStack.length > 0 && !HTML_VOID_ELEMENTS.has(tagName)) {
+      contextStack.push({ kind: 'html', tagName });
     }
 
     pos = tag.end + 1;
