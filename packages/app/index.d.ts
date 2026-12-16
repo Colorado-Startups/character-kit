@@ -17,6 +17,7 @@ export interface CfDeployRequest {
   subdomain?: string | null;
   scriptName: string;
   d1Name?: string | null;
+  healthPath?: string | null;
   secretKeys?: string[];
   addingCrons?: number;
 }
