@@ -42,6 +42,10 @@
     "./game": {
       "types": "./packages/game/index.d.ts",
       "default": "./packages/game/index.mjs"
+    },
+    "./scaffold": {
+      "types": "./packages/scaffold/index.d.ts",
+      "default": "./packages/scaffold/index.mjs"
     }
   },
   "files": [
