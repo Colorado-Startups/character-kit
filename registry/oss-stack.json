@@ -370,7 +370,7 @@
       "ossDefaultIds": ["kokoro-webaudio"],
       "docUrl": "https://suno.com",
       "checkedAt": "2026-12-16",
-      "summary": "Optional paid music adapter; disabled by default in favor of $0 OSS Kokoro WebAudio."
+      "summary": "Optional paid music adapter; disabled by default, falling back to $0 Web Audio SFX and voice synthesis via Kokoro WebAudio (no OSS music generator in default catalog)."
     }
   },
   "excludedModelTokens": [

@@ -412,4 +412,23 @@ test('validateOssStackRegistry rejects malformed entries, http:// docUrls, PRC h
   const badCost = clone();
   badCost.domains[1].tools[0].costUsd = 10;
   assert.throws(() => validateOssStackRegistry(badCost), TypeError);
+
+  const badCappedCommercial = clone();
+  badCappedCommercial.communityCappedOptional[0].commercialUse = false;
+  assert.throws(() => validateOssStackRegistry(badCappedCommercial), TypeError);
+
+  const missingPaidAdapter = clone();
+  delete missingPaidAdapter.optionalPaidAdapters.suno;
+  assert.throws(() => validateOssStackRegistry(missingPaidAdapter), TypeError);
+
+  for (const mutateDate of [
+    (s) => { s.checkedAt = ['2026-12-16']; },
+    (s) => { s.domains[0].tools[0].checkedAt = ['2026-12-16']; },
+    (s) => { s.communityCappedOptional[0].checkedAt = ['2026-12-16']; },
+    (s) => { s.optionalPaidAdapters.suno.checkedAt = ['2026-12-16']; },
+  ]) {
+    const badDate = clone();
+    mutateDate(badDate);
+    assert.throws(() => validateOssStackRegistry(badDate), TypeError);
+  }
 });

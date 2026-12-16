@@ -533,6 +533,7 @@ export const OPTIONAL_PAID_ADAPTERS = OSS_CREATIVE_STACK.optionalPaidAdapters;
 export const EXCLUDED_OSS_MODEL_TOKENS = OSS_CREATIVE_STACK.excludedModelTokens;
 
 const EMPTY_OSS_TOOLS = Object.freeze([]);
+const REQUIRED_PAID_ADAPTER_IDS = Object.freeze(['meshy3d', 'riveEditor', 'elevenLabs', 'suno']);
 
 function buildOssStackIndex(stack) {
   const domainById = new Map();
@@ -558,15 +559,15 @@ function hasExcludedOssModelToken(rawId, excludedTokens = EXCLUDED_OSS_MODEL_TOK
   if (!isAllowedAiClient(rawId)) {
     return true;
   }
-  const normalized = rawId
+  const segments = rawId
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!normalized) {
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (segments.length === 0) {
     return true;
   }
-  const segments = normalized.split('-').filter(Boolean);
+  const normalized = segments.join('-');
   for (const rawToken of excludedTokens) {
     const token = String(rawToken).trim().toLowerCase();
     if (!token) continue;
@@ -635,14 +636,18 @@ function assertCleanText(value, label) {
   }
 }
 
+function assertIsoDate(value, label) {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) {
+    throw new TypeError(`${label} must be a string using YYYY-MM-DD`);
+  }
+}
+
 export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
   if (!isPlainObject(stack)) {
     throw new TypeError('OSS stack registry must be an object');
   }
   assertCleanText(stack.schemaVersion, 'OSS stack schemaVersion');
-  if (!DATE_RE.test(String(stack.checkedAt || ''))) {
-    throw new TypeError('OSS stack checkedAt must use YYYY-MM-DD');
-  }
+  assertIsoDate(stack.checkedAt, 'OSS stack checkedAt');
   if (!Array.isArray(stack.excludedModelTokens) || stack.excludedModelTokens.length === 0) {
     throw new TypeError('OSS stack excludedModelTokens must be a non-empty array');
   }
@@ -687,9 +692,7 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
       if (tool.costUsd !== 0 || tool.commercialUse !== true) {
         throw new TypeError(`OSS tool ${tool.id} must have costUsd 0 and commercialUse true`);
       }
-      if (!DATE_RE.test(String(tool.checkedAt || ''))) {
-        throw new TypeError(`OSS tool ${tool.id} checkedAt must use YYYY-MM-DD`);
-      }
+      assertIsoDate(tool.checkedAt, `OSS tool ${tool.id} checkedAt`);
       if (!isSafeHttpsUrl(tool.docUrl, { allowQueryChars: true })) {
         throw new TypeError(`OSS tool ${tool.id} docUrl must be a safe non-PRC https:// URL`);
       }
@@ -733,12 +736,10 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
     if (typeof entry.revenueCapUsd !== 'number' || !Number.isFinite(entry.revenueCapUsd) || entry.revenueCapUsd <= 0) {
       throw new TypeError(`Community-capped ${entry.id} revenueCapUsd must be a positive finite number`);
     }
-    if (entry.enabledByDefault !== false || entry.costUsd !== 0) {
-      throw new TypeError(`Community-capped ${entry.id} must be enabledByDefault: false with costUsd: 0`);
+    if (entry.enabledByDefault !== false || entry.costUsd !== 0 || entry.commercialUse !== true) {
+      throw new TypeError(`Community-capped ${entry.id} must have enabledByDefault: false, costUsd: 0, and commercialUse: true`);
     }
-    if (!DATE_RE.test(String(entry.checkedAt || ''))) {
-      throw new TypeError(`Community-capped ${entry.id} checkedAt must use YYYY-MM-DD`);
-    }
+    assertIsoDate(entry.checkedAt, `Community-capped ${entry.id} checkedAt`);
     if (!isSafeHttpsUrl(entry.docUrl, { allowQueryChars: true })) {
       throw new TypeError(`Community-capped ${entry.id} docUrl must be a safe non-PRC https:// URL`);
     }
@@ -751,10 +752,12 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
   if (!isPlainObject(stack.optionalPaidAdapters)) {
     throw new TypeError('OSS stack optionalPaidAdapters must be an object');
   }
-  const adapterKeys = Object.keys(stack.optionalPaidAdapters);
-  if (adapterKeys.length === 0) {
-    throw new TypeError('OSS stack optionalPaidAdapters must be non-empty');
+  for (const requiredId of REQUIRED_PAID_ADAPTER_IDS) {
+    if (!Object.hasOwn(stack.optionalPaidAdapters, requiredId)) {
+      throw new TypeError(`OSS stack optionalPaidAdapters missing required adapter: ${requiredId}`);
+    }
   }
+  const adapterKeys = Object.keys(stack.optionalPaidAdapters);
   for (const key of adapterKeys) {
     const adapter = stack.optionalPaidAdapters[key];
     if (!isPlainObject(adapter) || adapter.id !== key || adapter.enabledByDefault !== false) {
@@ -765,9 +768,7 @@ export function validateOssStackRegistry(stack = OSS_CREATIVE_STACK) {
     }
     assertCleanText(adapter.name, `Optional paid adapter ${key} name`);
     assertCleanText(adapter.summary, `Optional paid adapter ${key} summary`);
-    if (!DATE_RE.test(String(adapter.checkedAt || ''))) {
-      throw new TypeError(`Optional paid adapter ${key} checkedAt must use YYYY-MM-DD`);
-    }
+    assertIsoDate(adapter.checkedAt, `Optional paid adapter ${key} checkedAt`);
     if (!isSafeHttpsUrl(adapter.docUrl, { allowQueryChars: true })) {
       throw new TypeError(`Optional paid adapter ${key} docUrl must be a safe non-PRC https:// URL`);
     }
