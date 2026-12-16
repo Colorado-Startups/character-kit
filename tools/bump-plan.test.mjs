@@ -98,6 +98,11 @@ test('rewriteWorkflowPins updates single/double quoted, unquoted, and case-insen
     '    uses: colorado-startups/character-kit/.github/workflows/pre-build.yml@v0.2.0-alpha.1 # existing',
     '  tag_quoted:',
     '    uses: "Colorado-Startups/character-kit/.github/workflows/win-build.yml@v1.2.3-rc.1"',
+    '  quoted_key:',
+    '    "uses" : Colorado-Startups/character-kit/.github/workflows/quoted-key.yml@v1.2.3',
+    '  multiline_val:',
+    '    uses:',
+    '      Colorado-Startups/character-kit/.github/workflows/multiline.yml@v1.2.3',
     '  inline_job: { uses: "Colorado-Startups/character-kit/.github/workflows/inline.yml@v1.2.3", secrets: inherit }',
     '  branch_unquoted:',
     '    uses: Colorado-Startups/character-kit/.github/workflows/branch.yml@v1.2.3/hotfix',
@@ -118,6 +123,8 @@ test('rewriteWorkflowPins updates single/double quoted, unquoted, and case-insen
   assert.match(out, new RegExp(`uses: Colorado-Startups/character-kit/\\.github/workflows/mac-build\\.yml@${SHA_NEW} # v1\\.0\\.0`));
   assert.match(out, new RegExp(`uses: colorado-startups/character-kit/\\.github/workflows/pre-build\\.yml@${SHA_NEW} # v1\\.0\\.0`));
   assert.match(out, new RegExp(`uses: "Colorado-Startups/character-kit/\\.github/workflows/win-build\\.yml@${SHA_NEW}" # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`"uses" : Colorado-Startups/character-kit/\\.github/workflows/quoted-key\\.yml@${SHA_NEW} # v1\\.0\\.0`));
+  assert.match(out, new RegExp(`uses:\\n      Colorado-Startups/character-kit/\\.github/workflows/multiline\\.yml@${SHA_NEW} # v1\\.0\\.0`));
   assert.match(
     out,
     new RegExp(`inline_job: \\{ uses: "Colorado-Startups/character-kit/\\.github/workflows/inline\\.yml@${SHA_NEW}", secrets: inherit \\}`)

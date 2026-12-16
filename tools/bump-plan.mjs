@@ -18,7 +18,7 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 const KIT_CRATES = new Set(['character-kit-core', 'tauri-plugin-character-kit']);
 const KIT_REPO_RE = /\bgit\s*=\s*["']https:\/\/github\.com\/colorado-startups\/character-kit(?:\.git)?["']/i;
 const WORKFLOW_PIN_RE =
-  /(^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)(uses:[ \t]*)((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@(?:[0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\4)(?:(?<=["'])|(?=[ \t#,}\r\n]|$))([ \t]*#[^\r\n]*)?([ \t]*(?:\r?\n|$))?/gm;
+  /(^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)((?:uses|"uses"|'uses')[ \t]*:[ \t]*(?:\r?\n[ \t]+)?)((["']?)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml)@(?:[0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\4)(?:(?<=["'])|(?=[ \t#,}\r\n]|$))([ \t]*#[^\r\n]*)?([ \t]*(?:\r?\n|$))?/gm;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'target', 'dist', 'gen']);
 const NPM_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
 const NPM_PACKAGE = '@colorado-startups/character-kit';
