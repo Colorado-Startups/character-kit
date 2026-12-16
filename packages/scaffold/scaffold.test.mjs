@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runGameConformance } from '../../conformance/index.mjs';
 import { validateProductLock } from '../../pin/index.mjs';
 import { DEFAULT_OSS_MODEL_IDS } from '../../registry/index.mjs';
+import { WORKERS_AI_REGISTRY } from '../../registry/workers-ai.mjs';
 import { validateStoreApp } from '../../store/policy-check.mjs';
 import { assertStrictCspHtml, buildMinimalGlb } from '../game/index.mjs';
 import { buildServerJson } from '../pack/index.mjs';
@@ -71,6 +72,13 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
   assert.equal(good.blueprint.assetPipelines.ossFirst, true);
   assert.deepEqual([...good.blueprint.assetPipelines.models], [...DEFAULT_OSS_MODEL_IDS]);
   assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.meshy3d, false);
+  assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.briaFibo2, false);
+  assert.equal(good.blueprint.workersAi.enabled, false);
+  assert.equal(good.blueprint.workersAi.binding, 'AI');
+  assert.equal(good.blueprint.workersAi.textModel, WORKERS_AI_REGISTRY.defaultModelIds.text);
+  assert.equal(good.blueprint.workersAi.embeddingModel, WORKERS_AI_REGISTRY.defaultModelIds.embedding);
+  assert.equal(good.blueprint.workersAi.imageModel, WORKERS_AI_REGISTRY.defaultModelIds.image);
+  assert.equal(good.blueprint.workersAi.asrModel, WORKERS_AI_REGISTRY.defaultModelIds.speech);
   assert.equal(good.blueprint.distribution.storePriceUsd, 99);
 
   const validSha = 'a'.repeat(40);
@@ -198,13 +206,29 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.equal(res.engineFiles['game/public/approve.html'], res.storeAppFiles['app/src/approve.html']);
     assert.equal(res.engineFiles['game/public/approve.js'], res.storeAppFiles['app/src/approve.js']);
     assert.equal(res.engineFiles['game/public/app.mjs'].includes('@colorado-startups/'), false);
+    assert.ok(Buffer.byteLength(res.engineFiles['game/public/app.mjs'], 'utf8') < 15_360);
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('bootCharacterApp'));
     assert.ok(res.engineFiles['game/public/app.mjs'].includes('AudioContext'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="loadStageBtn"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="themeToggle"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="audioCueSelect"'));
+    assert.ok(res.engineFiles['game/public/index.html'].includes('id="waxSeal"'));
+    assert.ok(res.engineFiles['scripts/blender-export-glb.py'].includes('SPDX-License-Identifier: Apache-2.0'));
+    assert.ok(res.engineFiles['scripts/blender-export-glb.py'].includes('export_draco_mesh_compression_enable=False'));
+    assert.equal(Object.hasOwn(wranglerCfg, 'ai'), false);
+    assert.equal(res.engineFiles['worker/src/index.mjs'].includes('createWorkersAiClient'), false);
     assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.3.0'));
     assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.3.0'));
     const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
     assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(linuxConf.app.security.csp.includes("connect-src 'self' ipc: http://ipc.localhost"));
+    assert.ok(linuxConf.app.security.csp.includes("img-src 'self' data: blob:"));
+    assert.ok(linuxConf.app.security.csp.includes("media-src 'self'"));
+    assert.ok(linuxConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
+    const storeConf = JSON.parse(res.storeAppFiles['app/src-tauri/tauri.conf.json']);
+    assert.ok(storeConf.app.security.csp.includes("img-src 'self' data: blob:"));
+    assert.ok(storeConf.app.security.csp.includes("media-src 'self'"));
+    assert.ok(storeConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
     assert.deepEqual(linuxConf.bundle.icon, ['icons/icon.png']);
     assert.equal(
       res.engineFiles['desktop-linux/src-tauri/capabilities/main.json'],
@@ -274,9 +298,12 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles['desktop-linux/src-tauri/src/main.rs']);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
 
-    // Zero em dashes anywhere in generated files
+    // Zero em dashes, spaced en dashes, or forbidden words anywhere in generated files
+    const forbiddenWordRe = new RegExp(`\\b${['rit', 'uals?'].join('')}\\b`, 'i');
     for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeAppFiles })) {
       assert.equal(content.includes('\u2014'), false, `${path} contains forbidden em dash`);
+      assert.equal(content.includes(' \u2013 '), false, `${path} contains forbidden spaced en dash`);
+      assert.equal(forbiddenWordRe.test(content), false, `${path} contains forbidden terminology`);
     }
   }
 });
@@ -681,5 +708,793 @@ test('offline temp-dir E2E: scaffolded engine passes conformance, CSP, stage boo
     assert.equal(desktopCheck.ok, true, desktopCheck.errors.join('; '));
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and PRC/catalog guards', () => {
+  const optedIn = validateBlueprint({
+    id: 'ai-fibo-app',
+    name: 'AI Fibo App',
+    tagline: 'Tests briaFibo2 and Workers AI opt-in.',
+    disclosure: 'AI Fibo App is an open-source AI agent character app.',
+    assetPipelines: {
+      optionalPaidAdapters: { briaFibo2: true },
+    },
+    workersAi: {
+      enabled: true,
+      binding: 'CUSTOM_AI_2',
+      textModel: '@cf/meta/llama-4-scout-17b-16e-instruct',
+      embeddingModel: '@cf/google/embeddinggemma-2',
+      imageModel: '@cf/black-forest-labs/flux-2-klein-4b',
+      asrModel: '@cf/openai/whisper-large-v3-turbo',
+    },
+  });
+  assert.equal(optedIn.ok, true, optedIn.errors.join('; '));
+  assert.equal(optedIn.blueprint.assetPipelines.optionalPaidAdapters.briaFibo2, true);
+  assert.equal(optedIn.blueprint.workersAi.enabled, true);
+  assert.equal(optedIn.blueprint.workersAi.binding, 'CUSTOM_AI_2');
+  assert.equal(optedIn.blueprint.workersAi.textModel, '@cf/meta/llama-4-scout-17b-16e-instruct');
+
+  const yamlWithAi = scaffoldCharacterApp({
+    id: 'ai-fibo-app',
+    name: 'AI Fibo App',
+    tagline: 'Tests briaFibo2 and Workers AI opt-in.',
+    disclosure: 'AI Fibo App is an open-source AI agent character app.',
+    assetPipelines: { optionalPaidAdapters: { briaFibo2: true } },
+    workersAi: { enabled: true, binding: 'CUSTOM_AI_2' },
+  }).engineFiles['blueprints/ai-fibo-app.yaml'];
+  assert.ok(yamlWithAi.includes('bria_fibo2: true'));
+  assert.ok(yamlWithAi.includes('workers_ai:'));
+  assert.ok(yamlWithAi.includes('binding: "CUSTOM_AI_2"'));
+
+  const defaultYaml = scaffoldCharacterApp({
+    id: 'default-yaml-app',
+    name: 'Default YAML App',
+    tagline: 'Default blueprint omits workers_ai block.',
+    disclosure: 'Default YAML App is an open-source AI agent app.',
+  }).engineFiles['blueprints/default-yaml-app.yaml'];
+  assert.ok(defaultYaml.includes('bria_fibo2: false'));
+  assert.equal(defaultYaml.includes('workers_ai:'), false);
+
+  for (const badWorkersAi of [
+    null,
+    [],
+    'AI',
+    JSON.parse('{"__proto__":{"enabled":true}}'),
+    { enabled: 'yes' },
+    { binding: 'bad_lower' },
+    { binding: '1INVALID' },
+    { binding: '' },
+    { binding: `AI\u202E` },
+    { textModel: '@cf/qwen/qwen2.5-coder-32b-instruct' },
+    { textModel: '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b' },
+    { embeddingModel: '@cf/baai/bge-base-en-v1.5' },
+    { textModel: '@cf/unknown/model' },
+    { embeddingModel: '@cf/openai/gpt-oss-20b' },
+    { imageModel: '@cf/openai/gpt-oss-20b' },
+    { asrModel: '@cf/openai/gpt-oss-20b' },
+    { textModel: '@cf/openai/gpt-oss-20b\u0007' },
+  ]) {
+    const badRes = validateBlueprint({
+      id: 'bad-ai-app',
+      name: 'Bad AI App',
+      tagline: 'Rejects invalid Workers AI config.',
+      disclosure: 'Bad AI App is an open-source AI agent app.',
+      workersAi: badWorkersAi,
+    });
+    assert.equal(badRes.ok, false, `expected failure for ${JSON.stringify(badWorkersAi)}`);
+  }
+
+  const aiToolWithoutOptIn = validateBlueprint({
+    id: 'ai-tool-disabled',
+    name: 'AI Tool Disabled',
+    tagline: 'Allows ai_assist domain tool when Workers AI is off.',
+    disclosure: 'AI Tool Disabled is an open-source AI agent app.',
+    domainTools: ['ai_assist'],
+  });
+  assert.equal(aiToolWithoutOptIn.ok, true, aiToolWithoutOptIn.errors.join('; '));
+
+  const aiToolCollision = validateBlueprint({
+    id: 'ai-tool-collision',
+    name: 'AI Tool Collision',
+    tagline: 'Rejects ai_assist domain tool when Workers AI is enabled.',
+    disclosure: 'AI Tool Collision is an open-source AI agent app.',
+    domainTools: ['ai_assist'],
+    workersAi: { enabled: true },
+  });
+  assert.equal(aiToolCollision.ok, false);
+  assert.ok(aiToolCollision.errors.some((e) => e.includes('ai_assist') && e.includes('collides')));
+});
+
+test('workersAi opt-in emits strict JSON binding and auth-guards env.AI calls', async () => {
+  const res = scaffoldCharacterApp({
+    id: 'guarded-ai-app',
+    name: 'Guarded AI App',
+    tagline: 'Auth-guards Cloudflare Workers AI binding.',
+    disclosure: 'Guarded AI App is an open-source AI agent app.',
+    workersAi: {
+      enabled: true,
+      binding: 'EDGE_AI',
+    },
+  });
+
+  const wranglerCfg = JSON.parse(res.engineFiles['worker/wrangler.jsonc']);
+  assert.deepEqual(wranglerCfg.ai, { binding: 'EDGE_AI' });
+  assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createWorkersAiClient'));
+
+  const mod = await loadScaffoldedWorker(res);
+  let aiRunCalls = 0;
+  const fakeEnv = {
+    EDGE_AI: {
+      async run(modelId, payload) {
+        aiRunCalls += 1;
+        return { response: `ok:${modelId}:${payload.messages?.at(-1)?.content}` };
+      },
+    },
+  };
+
+  // Sample mode (auth: none) must NEVER invoke env.EDGE_AI.run on /api/ai or ai_assist.
+  const sampleHttpRes = await mod.default.fetch(
+    new Request('https://example.com/api/ai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Hello' }),
+    }),
+    fakeEnv,
+    {},
+  );
+  assert.equal(sampleHttpRes.status, 403);
+  const sampleHttpJson = await sampleHttpRes.json();
+  assert.equal(sampleHttpJson.reason, 'auth_required');
+  assert.equal(aiRunCalls, 0);
+
+  const sampleMcpRes = await mod.default.fetch(
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ai-sample-1',
+        method: 'tools/call',
+        params: { name: 'ai_assist', arguments: { prompt: 'Hello' } },
+      }),
+    }),
+    fakeEnv,
+    {},
+  );
+  assert.equal(sampleMcpRes.status, 200);
+  const sampleMcpJson = await sampleMcpRes.json();
+  assert.equal(sampleMcpJson.result.isError, true);
+  assert.equal(sampleMcpJson.result.structuredContent.ok, false);
+  assert.equal(sampleMcpJson.result.structuredContent.reason, 'auth_required');
+  assert.equal(aiRunCalls, 0);
+
+  // Configured bearer auth invokes env.EDGE_AI.run cleanly when authenticated.
+  const authHandler = mod.createWorkerHandler({
+    auth: { mode: 'bearer', bearerSecret: 'bearer-test-fixture-value' },
+  });
+  const unauthRes = await authHandler(
+    new Request('https://example.com/api/ai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Hello' }),
+    }),
+    { env: fakeEnv, ctx: {} },
+  );
+  assert.equal(unauthRes.status, 401);
+  assert.equal(aiRunCalls, 0);
+
+  const authHttpRes = await authHandler(
+    new Request('https://example.com/api/ai', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer bearer-test-fixture-value',
+      },
+      body: JSON.stringify({ prompt: 'Verify stage' }),
+    }),
+    { env: fakeEnv, ctx: {} },
+  );
+  assert.equal(authHttpRes.status, 200);
+  const authHttpJson = await authHttpRes.json();
+  assert.equal(authHttpJson.ok, true);
+  assert.equal(authHttpJson.model, WORKERS_AI_REGISTRY.defaultModelIds.text);
+  assert.equal(aiRunCalls, 1);
+
+  const authMcpRes = await authHandler(
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'Bearer bearer-test-fixture-value',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ai-auth-1',
+        method: 'tools/call',
+        params: { name: 'ai_assist', arguments: { prompt: 'Check quest' } },
+      }),
+    }),
+    { env: fakeEnv, ctx: {} },
+  );
+  assert.equal(authMcpRes.status, 200);
+  const authMcpJson = await authMcpRes.json();
+  assert.equal(authMcpJson.result.isError, undefined);
+  assert.equal(authMcpJson.result.structuredContent.ok, true);
+  assert.equal(aiRunCalls, 2);
+
+  // Quota 429 from env.EDGE_AI.run surfaces isError: true in MCP ai_assist result.
+  const quotaMcpRes = await authHandler(
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'Bearer bearer-test-fixture-value',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ai-auth-quota',
+        method: 'tools/call',
+        params: { name: 'ai_assist', arguments: { prompt: 'Check quota' } },
+      }),
+    }),
+    {
+      env: {
+        EDGE_AI: {
+          async run() {
+            const err = new Error('Daily free allocation of 10,000 neurons exceeded');
+            err.status = 429;
+            throw err;
+          },
+        },
+      },
+      ctx: {},
+    },
+  );
+  assert.equal(quotaMcpRes.status, 200);
+  const quotaMcpJson = await quotaMcpRes.json();
+  assert.equal(quotaMcpJson.result.isError, true);
+  assert.equal(quotaMcpJson.result.structuredContent.ok, false);
+  assert.equal(quotaMcpJson.result.structuredContent.rateLimited, true);
+});
+
+test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, wax seal), Workers AI worker, and Store app policy', async () => {
+  const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'character-kit-v14-e2e-'));
+  try {
+    const engineDir = join(tmpRoot, 'engine');
+    const storeDir = join(tmpRoot, 'store-app');
+    const res = scaffoldCharacterApp({
+      id: 'stage-v14-e2e',
+      name: 'Stage V14 E2E',
+      tagline: 'Offline V1.4 E2E stage, Workers AI, and Store validation.',
+      disclosure: 'Stage V14 E2E is an open-source AI agent character app.',
+      archetype: 'workflow',
+      workersAi: { enabled: true },
+    });
+
+    for (const [relPath, content] of Object.entries(res.engineFiles)) {
+      const dest = join(engineDir, relPath);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, 'utf8');
+    }
+    for (const [relPath, content] of Object.entries(res.storeAppFiles)) {
+      const dest = join(storeDir, relPath);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, 'utf8');
+    }
+
+    const scopeDir = join(engineDir, 'node_modules', '@colorado-startups');
+    mkdirSync(scopeDir, { recursive: true });
+    symlinkSync(repoRoot, join(scopeDir, 'character-kit'), 'junction');
+
+    const workerMod = await import(pathToFileURL(join(engineDir, 'worker', 'src', 'index.mjs')).href);
+    const conformance = await runGameConformance({
+      handler: workerMod.default.fetch,
+      mcpPath: '/mcp',
+      serverCardPath: '/mcp/server-card',
+      expectServerCard: true,
+      authMode: 'none',
+      html: res.engineFiles['game/public/index.html'],
+      glbBytes: buildMinimalGlb({ name: res.blueprint.name }),
+      stageViewer: true,
+      arena: true,
+    });
+    assert.equal(conformance.passed, true);
+
+    const appJsBytes = Buffer.byteLength(res.engineFiles['game/public/app.mjs'], 'utf8');
+    assert.ok(appJsBytes < 15_360, `game/public/app.mjs (${appJsBytes} bytes) must stay under 15 KB`);
+
+    const stageMod = await import(pathToFileURL(join(engineDir, 'game', 'public', 'app.mjs')).href);
+    const makeEl = (tag = 'div') => {
+      const listeners = new Map();
+      const attrs = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        textContent: '',
+        value: '',
+        disabled: false,
+        className: '',
+        dataset: {},
+        children: [],
+        appendChild(child) { el.children.push(child); return child; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        addEventListener(type, fn) { listeners.set(type, fn); },
+        trigger(type) { listeners.get(type)?.({ type, target: el }); },
+      };
+      return el;
+    };
+    const rootEl = makeEl('html');
+    const bodyEl = makeEl('body');
+    const glbBytes = buildMinimalGlb({ name: res.blueprint.name });
+    const ctxRequests = [];
+    const fbCtxRequests = [];
+    let glClearCalls = 0;
+    let glDrawCalls = 0;
+    let uploadedPositions = null;
+    const uploadedMatrices = [];
+    let fbClearRectCalls = 0;
+    const mockCanvas = Object.assign(makeEl('canvas'), {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        ctxRequests.push(kind);
+        if (kind === 'webgl2') {
+          return {
+            COLOR_BUFFER_BIT: 0x4000,
+            VERTEX_SHADER: 0x8b31,
+            FRAGMENT_SHADER: 0x8b30,
+            ARRAY_BUFFER: 0x8892,
+            ELEMENT_ARRAY_BUFFER: 0x8893,
+            STATIC_DRAW: 0x88e4,
+            FLOAT: 0x1406,
+            TRIANGLES: 0x0004,
+            UNSIGNED_SHORT: 0x1403,
+            UNSIGNED_INT: 0x1405,
+            clearColor() {},
+            clear() { glClearCalls += 1; },
+            createShader() { return {}; },
+            shaderSource() {},
+            compileShader() {},
+            createProgram() { return {}; },
+            attachShader() {},
+            linkProgram() {},
+            useProgram() {},
+            createBuffer() { return {}; },
+            bindBuffer() {},
+            bufferData(target, data) {
+              if (target === 0x8892 && data instanceof Float32Array) {
+                uploadedPositions = data;
+              }
+            },
+            getAttribLocation() { return 0; },
+            enableVertexAttribArray() {},
+            vertexAttribPointer() {},
+            getUniformLocation(_p, name) { return name; },
+            uniform1f() {},
+            uniformMatrix4fv(_loc, _trans, mat) { uploadedMatrices.push(new Float32Array(mat)); },
+            drawArrays() { glDrawCalls += 1; },
+            drawElements() { glDrawCalls += 1; },
+          };
+        }
+        return null;
+      },
+    });
+    const mockFbCanvas = Object.assign(makeEl('canvas'), {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        fbCtxRequests.push(kind);
+        if (kind === '2d') {
+          return {
+            clearRect() { fbClearRectCalls += 1; },
+            beginPath() {},
+            moveTo() {},
+            lineTo() {},
+            stroke() {},
+            arc() {},
+            fill() {},
+          };
+        }
+        return null;
+      },
+    });
+    const els = {
+      wizard: makeEl('section'),
+      bosses: makeEl('section'),
+      ossStack: makeEl('section'),
+      stageCanvas: mockCanvas,
+      stageFallbackCanvas: mockFbCanvas,
+      loadStageBtn: makeEl('button'),
+      stageLoadStatus: makeEl('span'),
+      themeToggle: makeEl('button'),
+      audioCueSelect: Object.assign(makeEl('select'), { value: 'questComplete' }),
+      audioCueBtn: makeEl('button'),
+      audioBusStatus: makeEl('span'),
+      waxSealPayload: makeEl('pre'),
+      waxSealStatus: makeEl('p'),
+      waxSealPreviewBtn: makeEl('button'),
+      waxSealRecallBtn: Object.assign(makeEl('button'), { disabled: true }),
+    };
+    const mockDoc = {
+      documentElement: rootEl,
+      body: bodyEl,
+      getElementById: (id) => els[id] ?? null,
+      querySelectorAll: () => [],
+      createElement: (tag) => makeEl(tag),
+    };
+
+    const prevAudioCtx = globalThis.AudioContext;
+    const prevFetch = globalThis.fetch;
+    let fetchUrl = '';
+    globalThis.fetch = async (url) => {
+      fetchUrl = String(url);
+      return new Response(glbBytes, { status: 200 });
+    };
+    let playedOscs = 0;
+    globalThis.AudioContext = class MockAudioContext {
+      constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+      createOscillator() {
+        playedOscs += 1;
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+          connect() {},
+          start() {},
+          stop() {},
+        };
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} };
+      }
+    };
+    try {
+      const ui = stageMod.bootCharacterApp(mockDoc);
+      assert.equal(ui.stageLoaded, false);
+      assert.equal(ui.stageStatus, 'idle');
+      assert.equal(ui.theme, 'light');
+      assert.deepEqual(ctxRequests, [], 'must not lock canvas to 2D while idle');
+
+      await ui.loadStage();
+      assert.equal(fetchUrl, './stage-v14-e2e.glb');
+      assert.equal(ui.stageLoaded, true);
+      assert.equal(ui.stageStatus, 'active');
+      assert.equal(ui.renderMode, 'webgl');
+      assert.equal(ui.glbBytes, glbBytes.byteLength);
+      assert.ok(glClearCalls >= 1);
+      assert.ok(uploadedPositions instanceof Float32Array && uploadedPositions.length >= 9);
+      assert.ok(glDrawCalls >= 1);
+      assert.equal(mockCanvas.hidden, false);
+      assert.equal(mockFbCanvas.hidden, true);
+      assert.equal(ctxRequests.includes('2d'), false, 'must not fall back to 2d when GLB + WebGL succeed');
+      assert.equal(els.loadStageBtn.getAttribute('aria-pressed'), 'true');
+
+      const clearsBeforeUnload = glClearCalls;
+      ui.unloadStage();
+      assert.equal(ui.stageLoaded, false);
+      assert.equal(ui.stageStatus, 'idle');
+      assert.equal(mockCanvas.hidden, true, 'must hide WebGL canvas on unload');
+      assert.equal(mockFbCanvas.hidden, true, 'must hide 2D fallback canvas on unload');
+      assert.ok(glClearCalls > clearsBeforeUnload, 'must clear WebGL framebuffer on unload');
+
+      // Missing GLB activates Canvas 2D fallback cleanly on separate fallback canvas.
+      globalThis.fetch = async () => new Response(null, { status: 404 });
+      await ui.loadStage();
+      assert.equal(ui.stageLoaded, true);
+      assert.equal(ui.stageStatus, 'fallback');
+      assert.equal(ui.renderMode, 'canvas2d');
+      assert.equal(mockCanvas.hidden, true);
+      assert.equal(mockFbCanvas.hidden, false);
+      assert.equal(ctxRequests.includes('2d'), false, 'must never request 2d on the WebGL canvas');
+      assert.ok(fbCtxRequests.includes('2d'));
+
+      const clears2dBeforeUnload = fbClearRectCalls;
+      ui.unloadStage();
+      assert.ok(fbClearRectCalls > clears2dBeforeUnload);
+      assert.equal(mockFbCanvas.hidden, true);
+      assert.equal(ui.renderMode, 'none');
+
+      els.themeToggle.trigger('click');
+      assert.equal(ui.theme, 'dark');
+      assert.equal(rootEl.getAttribute('data-theme'), 'dark');
+      assert.equal(els.themeToggle.getAttribute('aria-pressed'), 'true');
+
+      const oscBeforeCue = playedOscs;
+      els.audioCueBtn.trigger('click');
+      assert.equal(ui.activeCue, 'questComplete');
+      assert.ok(playedOscs > oscBeforeCue);
+      assert.ok(els.audioBusStatus.textContent.includes('questComplete'));
+
+      const sealRes = await ui.previewWaxSeal();
+      assert.equal(sealRes.status, 'pending');
+      assert.match(sealRes.digest, /^[0-9a-f]{64}$/);
+      assert.equal(els.waxSealRecallBtn.disabled, false);
+
+      els.waxSealRecallBtn.trigger('click');
+      assert.equal(ui.waxSeal.status, 'recalled');
+      assert.equal(els.waxSealRecallBtn.disabled, true);
+
+      // When crypto.subtle is unavailable, Wax Seal refuses fake SHA-256 and marks unavailable.
+      const prevCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+      Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
+      try {
+        const noSubtleSeal = await ui.previewWaxSeal();
+        assert.equal(noSubtleSeal.status, 'unavailable');
+        assert.equal(noSubtleSeal.digest, '');
+        assert.equal(els.waxSealPayload.textContent.includes('SHA-256:'), false);
+        assert.equal(els.waxSealRecallBtn.disabled, true);
+      } finally {
+        if (prevCryptoDesc) Object.defineProperty(globalThis, 'crypto', prevCryptoDesc);
+      }
+    } finally {
+      globalThis.AudioContext = prevAudioCtx;
+      globalThis.fetch = prevFetch;
+    }
+
+    const storeCheck = validateStoreApp(join(storeDir, 'app'), {
+      requireStoreTargets: false,
+      requireEntitlements: true,
+      requireMsix: false,
+    });
+    const nonIconErrors = storeCheck.errors.filter(
+      (err) => !err.startsWith('Missing or empty icon referenced by tauri.conf.json: icons/'),
+    );
+    assert.equal(nonIconErrors.length, 0, nonIconErrors.join('; '));
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+function buildCustomGlb(doc, binBytes) {
+  const jsonBytes = Buffer.from(JSON.stringify(doc), 'utf8');
+  const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+  const binPad = (4 - (binBytes.length % 4)) % 4;
+  const jsonChunkLen = jsonBytes.length + jsonPad;
+  const binChunkLen = binBytes.length + binPad;
+  const totalLen = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+  const out = Buffer.alloc(totalLen);
+  out.writeUInt32LE(0x46546c67, 0);
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(totalLen, 8);
+  out.writeUInt32LE(jsonChunkLen, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jsonBytes.copy(out, 20);
+  out.fill(0x20, 20 + jsonBytes.length, 20 + jsonChunkLen);
+  const binOff = 20 + jsonChunkLen;
+  out.writeUInt32LE(binChunkLen, binOff);
+  out.writeUInt32LE(0x004e4942, binOff + 4);
+  binBytes.copy(out, binOff + 8);
+  return new Uint8Array(out);
+}
+
+test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, and WebGL1 32-bit index fallback', async () => {
+  const res = scaffoldCharacterApp({
+    id: 'stage-gl-advanced',
+    name: 'Stage GL Advanced',
+    tagline: 'Verifies scene graph transforms, multi-primitive meshes, and 32-bit indices.',
+    disclosure: 'Stage GL Advanced is an open-source AI agent app.',
+  });
+  const glUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(res.engineFiles['game/public/stage-gl.mjs'])}`;
+  const { parseGlb, setupStageGl, drawStageGl } = await import(glUrl);
+
+  const pos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const idx32 = new Uint32Array([0, 1, 2]);
+  const idx16 = new Uint16Array([0, 1, 2]);
+  const bin = Buffer.concat([Buffer.from(pos.buffer), Buffer.from(idx32.buffer), Buffer.from(idx16.buffer)]);
+
+  const glb = buildCustomGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { translation: [1, 2, 3], scale: [0.5, 0.5, 0.5], mesh: 0, children: [1] },
+      { translation: [4, 0, 0], mesh: 1 },
+    ],
+    meshes: [
+      { primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] },
+      {
+        primitives: [
+          { attributes: { POSITION: 0 }, indices: 2 },
+          { attributes: { POSITION: 0 } },
+        ],
+      },
+    ],
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: pos.byteLength },
+      { buffer: 0, byteOffset: pos.byteLength, byteLength: idx32.byteLength },
+      { buffer: 0, byteOffset: pos.byteLength + idx32.byteLength, byteLength: idx16.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5125, count: 3, type: 'SCALAR' },
+      { bufferView: 2, componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+  }, bin);
+
+  const parsed = parseGlb(glb);
+  assert.ok(parsed);
+  assert.equal(parsed.has32Bit, true);
+  assert.equal(parsed.prims.length, 3);
+  assert.deepEqual([...parsed.prims[0].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 1, 2, 3, 1]);
+  // Child node inherits parent scale (0.5) * translation (4) + parent translation (1) = 3.
+  assert.deepEqual([...parsed.prims[1].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 3, 2, 3, 1]);
+  assert.deepEqual([...parsed.prims[2].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 3, 2, 3, 1]);
+
+  const drawnMatrices = [];
+  const uniform3fCalls = [];
+  const uniform1fCalls = [];
+  let drawElementsCalls = 0;
+  let drawArraysCalls = 0;
+  const mockGl = {
+    COLOR_BUFFER_BIT: 0x4000,
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    ARRAY_BUFFER: 0x8892,
+    ELEMENT_ARRAY_BUFFER: 0x8893,
+    STATIC_DRAW: 0x88e4,
+    FLOAT: 0x1406,
+    TRIANGLES: 0x0004,
+    UNSIGNED_SHORT: 0x1403,
+    UNSIGNED_INT: 0x1405,
+    clearColor() {},
+    clear() {},
+    createShader() { return {}; },
+    shaderSource() {},
+    compileShader() {},
+    createProgram() { return {}; },
+    attachShader() {},
+    linkProgram() {},
+    useProgram() {},
+    createBuffer() { return {}; },
+    bindBuffer() {},
+    bufferData() {},
+    getAttribLocation() { return 0; },
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    getUniformLocation(_p, name) { return name; },
+    uniform1f(loc, val) { uniform1fCalls.push([loc, val]); },
+    uniform3f(loc, x, y, z) { uniform3fCalls.push([loc, x, y, z]); },
+    uniformMatrix4fv(_loc, _trans, mat) { drawnMatrices.push([...mat]); },
+    drawArrays() { drawArraysCalls += 1; },
+    drawElements() { drawElementsCalls += 1; },
+  };
+  const sg = setupStageGl(mockGl, parsed);
+  drawStageGl(sg, { theme: 'light', cameraAngleDeg: 0, cameraPitchDeg: 12, cameraZoom: 1 });
+  assert.equal(drawnMatrices.length, 3);
+  assert.equal(drawElementsCalls, 2);
+  assert.equal(drawArraysCalls, 1);
+
+  // Verify off-origin GLB centering and fitScale uniform upload + hidden CSS specificity.
+  assert.match(res.engineFiles['game/public/styles.css'], /#stageCanvas\[hidden\],\s*#stageFallbackCanvas\[hidden\]\s*\{[\s\S]*display:\s*none/);
+  const offsetGlb = buildCustomGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ translation: [0, 20, 0], mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    buffers: [{ byteLength: pos.byteLength }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: pos.byteLength }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' }],
+  }, Buffer.from(pos.buffer));
+  const parsedOffset = parseGlb(offsetGlb);
+  assert.ok(parsedOffset);
+  assert.deepEqual(parsedOffset.bounds.center, [0.5, 20.5, 0]);
+  assert.equal(parsedOffset.bounds.extent, 1);
+  assert.equal(parsedOffset.bounds.fitScale, 1.35);
+  uniform3fCalls.length = 0;
+  uniform1fCalls.length = 0;
+  drawStageGl(setupStageGl(mockGl, parsedOffset), { theme: 'light', cameraAngleDeg: 0, cameraPitchDeg: 12, cameraZoom: 1 });
+  assert.deepEqual(uniform3fCalls.find(([loc]) => loc === 'c'), ['c', 0.5, 20.5, 0]);
+  assert.deepEqual(uniform1fCalls.find(([loc]) => loc === 's'), ['s', 1.35]);
+
+  // Indexed GLB with a distant unused vertex must frame only the visible indexed triangle.
+  const posWithUnused = new Float32Array([-1, 0, 0, 1, 0, 0, 0, 1, 0, 100, 100, 100]);
+  const binUnused = Buffer.concat([Buffer.from(posWithUnused.buffer), Buffer.from(idx16.buffer)]);
+  const unusedVertGlb = buildCustomGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: binUnused.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posWithUnused.byteLength },
+      { buffer: 0, byteOffset: posWithUnused.byteLength, byteLength: idx16.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+  }, binUnused);
+  const parsedUnused = parseGlb(unusedVertGlb);
+  assert.ok(parsedUnused);
+  assert.deepEqual(parsedUnused.bounds.center, [0, 0.5, 0]);
+  assert.equal(parsedUnused.bounds.extent, 2);
+  assert.equal(parsedUnused.bounds.fitScale, 0.675);
+
+  // Verify WebGL1 OES_element_index_uint check via bootCharacterApp with separate fallback canvas.
+  const tmpDir = mkdtempSync(join(tmpdir(), 'character-kit-gl1-'));
+  try {
+    for (const [p, c] of Object.entries(res.engineFiles)) {
+      if (p.startsWith('game/public/')) {
+        const dest = join(tmpDir, p);
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, c, 'utf8');
+      }
+    }
+    const appMod = await import(pathToFileURL(join(tmpDir, 'game', 'public', 'app.mjs')).href);
+    const gl1Reqs = [];
+    const fbReqs = [];
+    let extRequested = '';
+    const gl1Canvas = {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        gl1Reqs.push(kind);
+        if (kind === 'webgl') {
+          return {
+            getExtension(name) {
+              extRequested = name;
+              return null;
+            },
+          };
+        }
+        return null;
+      },
+    };
+    let fbStrokes = 0;
+    const fbCanvas = {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        fbReqs.push(kind);
+        return kind === '2d'
+          ? { clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { fbStrokes += 1; }, arc() {}, fill() {} }
+          : null;
+      },
+    };
+    const ui = appMod.bootCharacterApp({
+      getElementById: (id) => (id === 'stageCanvas' ? gl1Canvas : id === 'stageFallbackCanvas' ? fbCanvas : null),
+      querySelectorAll: () => [],
+    });
+    await ui.loadStage({ glbBytes: glb });
+    assert.equal(extRequested, 'OES_element_index_uint');
+    assert.equal(ui.stageStatus, 'fallback');
+    assert.equal(ui.renderMode, 'canvas2d');
+    assert.equal(gl1Reqs.includes('2d'), false);
+    assert.equal(fbReqs.includes('2d'), true);
+    assert.equal(gl1Canvas.hidden, true);
+    assert.equal(fbCanvas.hidden, false);
+    assert.ok(fbStrokes > 0);
+
+    // Offline / blocked stage-gl.mjs import on a fresh boot must still fall back to Canvas 2D cleanly.
+    const uiOffline = appMod.bootCharacterApp({
+      getElementById: (id) => (id === 'stageCanvas' ? gl1Canvas : id === 'stageFallbackCanvas' ? fbCanvas : null),
+      querySelectorAll: () => [],
+    });
+    const strokesBeforeOffline = fbStrokes;
+    await uiOffline.loadStage({
+      glbBytes: glb,
+      importGl: () => Promise.reject(new Error('offline 3D bundle')),
+    });
+    assert.equal(uiOffline.stageStatus, 'fallback');
+    assert.equal(uiOffline.renderMode, 'canvas2d');
+    assert.equal(uiOffline.fallbackReason, '3D module unavailable');
+    assert.equal(gl1Canvas.hidden, true);
+    assert.equal(fbCanvas.hidden, false);
+    assert.ok(fbStrokes > strokesBeforeOffline);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
