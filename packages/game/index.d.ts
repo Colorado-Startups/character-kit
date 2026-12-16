@@ -346,6 +346,7 @@ export interface TriageDeck {
     skippedCount: number;
     score: number;
     committedQuests: Array<{ questId: string; newlyCompleted: boolean; xp: number; level: number }>;
+    questErrors: Array<{ itemId: string; questId: string; error: string }>;
   };
   handleKey(key: string): Record<string, unknown>;
   snapshot(): TriageDeckSnapshot;

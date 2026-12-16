@@ -1230,4 +1230,44 @@ test('createTriageDeck and createApprovalSeal enforce streaks, deferred quest co
   await assert.rejects(() => confirmPromise, /disposed/);
   await new Promise((r) => setTimeout(r, 30));
   assert.deepEqual(raceCommits, []);
+
+  // Regression: duplicate confirm() without explicit id for a single prepared digest is rejected while pending.
+  const dupGate = createApprovalSeal({ deferMs: 10_000 });
+  const dupPrep = await dupGate.prepare({ id: 'publish', payload: 'release-1' });
+  const firstConfirm = await dupGate.confirm({ digest: dupPrep.digest, payload: dupPrep.payload });
+  assert.equal(firstConfirm.id, 'publish');
+  await assert.rejects(
+    () => dupGate.confirm({ digest: dupPrep.digest, payload: dupPrep.payload }),
+    /already pending/,
+  );
+  assert.equal(dupGate.snapshot().pendingCount, 1);
+  dupGate.dispose();
+
+  // Regression: unknown questId between valid quests in finalize() still awards later valid XP and reports questErrors.
+  const errSession = createGameSession({
+    quests: [
+      { id: 'q-ok-1', title: 'Valid 1', xp: 10 },
+      { id: 'q-ok-2', title: 'Valid 2', xp: 20 },
+    ],
+  });
+  const errDeck = createTriageDeck({
+    session: errSession,
+    items: [
+      { id: 'd1', questId: 'q-ok-1', xp: 10 },
+      { id: 'd2', questId: 'q-removed', xp: 10 },
+      { id: 'd3', questId: 'q-ok-2', xp: 20 },
+    ],
+  });
+  errDeck.act('approve');
+  errDeck.act('approve');
+  errDeck.act('approve');
+  const errFin = errDeck.finalize();
+  assert.equal(errFin.ok, false);
+  assert.equal(errFin.questErrors.length, 1);
+  assert.equal(errFin.questErrors[0].questId, 'q-removed');
+  assert.equal(errSession.snapshot().xp, 30);
+  const errFinRepeat = errDeck.finalize();
+  assert.equal(errFinRepeat.ok, false);
+  assert.equal(errFinRepeat.alreadyFinalized, true);
+  assert.equal(errFinRepeat.questErrors.length, 1);
 });

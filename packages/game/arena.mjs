@@ -152,6 +152,7 @@ export function createTriageDeck(options = {}) {
   const skipped = [];
   const history = [];
   const committedQuests = [];
+  const questErrors = [];
 
   const comboFromStreak = (streak) => {
     if (streak <= 1) return 1;
@@ -372,13 +373,14 @@ export function createTriageDeck(options = {}) {
   const finalize = () => {
     if (finalized) {
       return {
-        ok: true,
+        ok: questErrors.length === 0,
         alreadyFinalized: true,
         finalized: true,
         reviewedCount: decisions.length,
         skippedCount: skipped.length,
         score,
         committedQuests: committedQuests.map((q) => ({ ...q })),
+        questErrors: questErrors.map((e) => ({ ...e })),
       };
     }
 
@@ -388,20 +390,29 @@ export function createTriageDeck(options = {}) {
     if (session && typeof session.completeQuest === 'function') {
       for (const decision of decisions) {
         if (decision.questId && decision.questEvidence) {
-          const res = session.completeQuest(decision.questId, decision.questEvidence);
-          committedQuests.push({ ...res });
+          try {
+            const res = session.completeQuest(decision.questId, decision.questEvidence);
+            committedQuests.push({ ...res });
+          } catch (err) {
+            questErrors.push({
+              itemId: decision.itemId,
+              questId: decision.questId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
       }
     }
 
     return {
-      ok: true,
+      ok: questErrors.length === 0,
       alreadyFinalized: false,
       finalized: true,
       reviewedCount: decisions.length,
       skippedCount: skipped.length,
       score,
       committedQuests: committedQuests.map((q) => ({ ...q })),
+      questErrors: questErrors.map((e) => ({ ...e })),
     };
   };
 
@@ -724,6 +735,14 @@ export function createApprovalSeal(options = {}) {
           id = preparedId;
           preparedEntry = preparedById.get(preparedId) ?? null;
         } else {
+          const existingPending = [...pendingById.values()].find(
+            (entry) => entry.digest === verification.computedHex,
+          );
+          if (existingPending) {
+            throw new TypeError(
+              `Approval Seal digest is already pending under id "${existingPending.id}"`,
+            );
+          }
           id = nextGeneratedId();
         }
       }
