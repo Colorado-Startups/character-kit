@@ -784,6 +784,26 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
     });
     assert.equal(badRes.ok, false, `expected failure for ${JSON.stringify(badWorkersAi)}`);
   }
+
+  const aiToolWithoutOptIn = validateBlueprint({
+    id: 'ai-tool-disabled',
+    name: 'AI Tool Disabled',
+    tagline: 'Allows ai_assist domain tool when Workers AI is off.',
+    disclosure: 'AI Tool Disabled is an open-source AI agent app.',
+    domainTools: ['ai_assist'],
+  });
+  assert.equal(aiToolWithoutOptIn.ok, true, aiToolWithoutOptIn.errors.join('; '));
+
+  const aiToolCollision = validateBlueprint({
+    id: 'ai-tool-collision',
+    name: 'AI Tool Collision',
+    tagline: 'Rejects ai_assist domain tool when Workers AI is enabled.',
+    disclosure: 'AI Tool Collision is an open-source AI agent app.',
+    domainTools: ['ai_assist'],
+    workersAi: { enabled: true },
+  });
+  assert.equal(aiToolCollision.ok, false);
+  assert.ok(aiToolCollision.errors.some((e) => e.includes('ai_assist') && e.includes('collides')));
 });
 
 test('workersAi opt-in emits strict JSON binding and auth-guards env.AI calls', async () => {
@@ -847,6 +867,7 @@ test('workersAi opt-in emits strict JSON binding and auth-guards env.AI calls', 
   );
   assert.equal(sampleMcpRes.status, 200);
   const sampleMcpJson = await sampleMcpRes.json();
+  assert.equal(sampleMcpJson.result.isError, true);
   assert.equal(sampleMcpJson.result.structuredContent.ok, false);
   assert.equal(sampleMcpJson.result.structuredContent.reason, 'auth_required');
   assert.equal(aiRunCalls, 0);
@@ -902,8 +923,44 @@ test('workersAi opt-in emits strict JSON binding and auth-guards env.AI calls', 
   );
   assert.equal(authMcpRes.status, 200);
   const authMcpJson = await authMcpRes.json();
+  assert.equal(authMcpJson.result.isError, undefined);
   assert.equal(authMcpJson.result.structuredContent.ok, true);
   assert.equal(aiRunCalls, 2);
+
+  // Quota 429 from env.EDGE_AI.run surfaces isError: true in MCP ai_assist result.
+  const quotaMcpRes = await authHandler(
+    new Request('https://example.com/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: 'Bearer bearer-test-fixture-value',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'ai-auth-quota',
+        method: 'tools/call',
+        params: { name: 'ai_assist', arguments: { prompt: 'Check quota' } },
+      }),
+    }),
+    {
+      env: {
+        EDGE_AI: {
+          async run() {
+            const err = new Error('Daily free allocation of 10,000 neurons exceeded');
+            err.status = 429;
+            throw err;
+          },
+        },
+      },
+      ctx: {},
+    },
+  );
+  assert.equal(quotaMcpRes.status, 200);
+  const quotaMcpJson = await quotaMcpRes.json();
+  assert.equal(quotaMcpJson.result.isError, true);
+  assert.equal(quotaMcpJson.result.structuredContent.ok, false);
+  assert.equal(quotaMcpJson.result.structuredContent.rateLimited, true);
 });
 
 test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, wax seal), Workers AI worker, and Store app policy', async () => {
@@ -975,10 +1032,29 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
     };
     const rootEl = makeEl('html');
     const bodyEl = makeEl('body');
+    const glbBytes = buildMinimalGlb({ name: res.blueprint.name });
+    const ctxRequests = [];
+    let glClearCalls = 0;
+    const mockCanvas = Object.assign(makeEl('canvas'), {
+      width: 480,
+      height: 240,
+      getContext(kind) {
+        ctxRequests.push(kind);
+        if (kind === 'webgl2') {
+          return {
+            COLOR_BUFFER_BIT: 0x4000,
+            clearColor() {},
+            clear() { glClearCalls += 1; },
+          };
+        }
+        return null;
+      },
+    });
     const els = {
       wizard: makeEl('section'),
       bosses: makeEl('section'),
       ossStack: makeEl('section'),
+      stageCanvas: mockCanvas,
       loadStageBtn: makeEl('button'),
       stageLoadStatus: makeEl('span'),
       themeToggle: makeEl('button'),
@@ -999,6 +1075,12 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
     };
 
     const prevAudioCtx = globalThis.AudioContext;
+    const prevFetch = globalThis.fetch;
+    let fetchUrl = '';
+    globalThis.fetch = async (url) => {
+      fetchUrl = String(url);
+      return new Response(glbBytes, { status: 200 });
+    };
     let playedOscs = 0;
     globalThis.AudioContext = class MockAudioContext {
       constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
@@ -1021,16 +1103,28 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
       assert.equal(ui.stageLoaded, false);
       assert.equal(ui.stageStatus, 'idle');
       assert.equal(ui.theme, 'light');
+      assert.deepEqual(ctxRequests, [], 'must not lock canvas to 2D while idle');
 
-      els.loadStageBtn.trigger('click');
+      await ui.loadStage();
+      assert.equal(fetchUrl, './stage-v14-e2e.glb');
+      assert.equal(ui.stageLoaded, true);
+      assert.equal(ui.stageStatus, 'active');
+      assert.equal(ui.renderMode, 'webgl');
+      assert.equal(ui.glbBytes, glbBytes.byteLength);
+      assert.ok(glClearCalls >= 1);
+      assert.equal(ctxRequests.includes('2d'), false, 'must not fall back to 2d when GLB + WebGL succeed');
+      assert.equal(els.loadStageBtn.getAttribute('aria-pressed'), 'true');
+
+      ui.unloadStage();
+      assert.equal(ui.stageLoaded, false);
+      assert.equal(ui.stageStatus, 'idle');
+
+      // Missing GLB activates Canvas 2D fallback cleanly.
+      globalThis.fetch = async () => new Response(null, { status: 404 });
+      await ui.loadStage();
       assert.equal(ui.stageLoaded, true);
       assert.equal(ui.stageStatus, 'fallback');
       assert.equal(ui.renderMode, 'canvas2d');
-      assert.equal(els.loadStageBtn.getAttribute('aria-pressed'), 'true');
-
-      els.loadStageBtn.trigger('click');
-      assert.equal(ui.stageLoaded, false);
-      assert.equal(ui.stageStatus, 'idle');
 
       els.themeToggle.trigger('click');
       assert.equal(ui.theme, 'dark');
@@ -1051,8 +1145,22 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
       els.waxSealRecallBtn.trigger('click');
       assert.equal(ui.waxSeal.status, 'recalled');
       assert.equal(els.waxSealRecallBtn.disabled, true);
+
+      // When crypto.subtle is unavailable, Wax Seal refuses fake SHA-256 and marks unavailable.
+      const prevCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+      Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
+      try {
+        const noSubtleSeal = await ui.previewWaxSeal();
+        assert.equal(noSubtleSeal.status, 'unavailable');
+        assert.equal(noSubtleSeal.digest, '');
+        assert.equal(els.waxSealPayload.textContent.includes('SHA-256:'), false);
+        assert.equal(els.waxSealRecallBtn.disabled, true);
+      } finally {
+        if (prevCryptoDesc) Object.defineProperty(globalThis, 'crypto', prevCryptoDesc);
+      }
     } finally {
       globalThis.AudioContext = prevAudioCtx;
+      globalThis.fetch = prevFetch;
     }
 
     const storeCheck = validateStoreApp(join(storeDir, 'app'), {

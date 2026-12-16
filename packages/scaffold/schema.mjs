@@ -19,6 +19,8 @@ const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
 const WORKERS_AI_BINDING_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
 const RESERVED_GAME_TOOLS = new Set(['game_state', 'game_quests', 'game_guide', 'game_act']);
+export const WORKERS_AI_TOOL_NAME = 'ai_assist';
+const RESERVED_WORKERS_AI_TOOLS = new Set([WORKERS_AI_TOOL_NAME]);
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const EXPLICIT_WORKERS_AI_BLUEPRINTS = new WeakSet();
 
@@ -436,6 +438,8 @@ export function validateBlueprint(input) {
           errors.push(`domainTool "${String(rawTool)}" must match ^[a-z][a-z0-9_]{1,47}$`);
         } else if (RESERVED_GAME_TOOLS.has(toolName)) {
           errors.push(`domainTool "${toolName}" collides with shared /game MCP tools`);
+        } else if (workersAiResult.config.enabled && RESERVED_WORKERS_AI_TOOLS.has(toolName)) {
+          errors.push(`domainTool "${toolName}" collides with built-in Workers AI tool when workersAi.enabled is true`);
         } else if (seenTools.has(toolName)) {
           errors.push(`duplicate domainTool "${toolName}"`);
         } else {

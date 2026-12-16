@@ -4,7 +4,7 @@
 import { WORKERS_AI_REGISTRY } from '../../registry/workers-ai.mjs';
 import { formatProductLock } from '../../pin/index.mjs';
 import { escapeHtml } from '../worker/headers.mjs';
-import { hasExplicitWorkersAiBlueprint } from './schema.mjs';
+import { hasExplicitWorkersAiBlueprint, WORKERS_AI_TOOL_NAME } from './schema.mjs';
 
 function yamlQuote(value) {
   return JSON.stringify(String(value));
@@ -203,7 +203,7 @@ function buildWorkerModule(bp) {
   const aiMcpToolBlock = workersAiEnabled
     ? `,
     {
-      name: 'ai_assist',
+      name: ${JSON.stringify(WORKERS_AI_TOOL_NAME)},
       description: ${JSON.stringify(`${bp.name} guarded Cloudflare Workers AI text helper (requires configured auth).`)},
       inputSchema: {
         type: 'object',
@@ -224,20 +224,33 @@ function buildWorkerModule(bp) {
       },
       handler: async (args, ctx) => {
         if (!ctx?.auth?.ok || ctx.auth.via === 'none' || ctx.auth.via === 'public_discovery') {
-          return {
+          const denied = {
             ok: false,
             fallback: true,
             rateLimited: false,
             reason: 'auth_required',
             error: 'Workers AI requires configured auth; unauthenticated sample mode never invokes env.AI.',
           };
+          return {
+            isError: true,
+            content: [{ type: 'text', text: JSON.stringify(denied) }],
+            structuredContent: denied,
+          };
         }
         const ai = createAiForRequest(ctx);
-        return ai.runText({
+        const outcome = await ai.runText({
           prompt: args.prompt,
           ...(args.system !== undefined ? { system: args.system } : {}),
           ...(args.maxTokens !== undefined ? { maxTokens: args.maxTokens } : {}),
         });
+        if (!outcome.ok) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: JSON.stringify(outcome) }],
+            structuredContent: outcome,
+          };
+        }
+        return outcome;
       },
     }`
     : '';
@@ -654,8 +667,9 @@ button[aria-pressed="true"] {
 
 function buildStageAppJs(bp) {
   return `// SPDX-License-Identifier: Apache-2.0
-// Web Standards stage: click-to-load 3D fallback, theme toggle, Audio Bus, and Wax Seal preview.
+// Pure Web Standards stage: click-to-load GLB/WebGL with 2D fallback, theme, Audio Bus, Wax Seal preview.
 const APP_ID = ${JSON.stringify(bp.id)};
+const GLB_URL = ${JSON.stringify(`./${bp.id}.glb`)};
 const STEPS = ['1 Connect AI', '2 GitHub', '3 Cloudflare', '4 Pairing Check', '5 Play'];
 const PRESETS = {
   hero: { cameraAngleDeg: 0, cameraZoom: 1, cameraPitchDeg: 12 },
@@ -678,15 +692,18 @@ const OSS_MODELS = ${JSON.stringify(bp.assetPipelines.models)};
 const OSS_FIRST = ${Boolean(bp.assetPipelines.ossFirst)};
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+function isValidGlb(raw) {
+  const b = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : null;
+  if (!b || b.byteLength < 20 || b.byteLength > 8 * 1024 * 1024) return 0;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  return v.getUint32(0, true) === 0x46546c67 && v.getUint32(4, true) === 2 && v.getUint32(8, true) === b.byteLength ? b.byteLength : 0;
+}
+
 async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(String(text));
-  if (globalThis.crypto?.subtle?.digest) {
-    const buf = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  let h = 0x811c9dc5;
-  for (const b of bytes) h = Math.imul(h ^ b, 0x01000193) >>> 0;
-  return h.toString(16).padStart(8, '0').repeat(8);
+  if (!globalThis.crypto?.subtle?.digest) return null;
+  const buf = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function makeAudio(isMuted) {
@@ -702,10 +719,7 @@ function makeAudio(isMuted) {
       if (ctx.state === 'suspended') Promise.resolve(ctx.resume?.()).catch(() => {});
       const base = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
       for (const [type, f0, f1, d, dur, gVal] of steps) {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        const t0 = base + d;
-        const t1 = t0 + dur;
+        const osc = ctx.createOscillator(), g = ctx.createGain(), t0 = base + d, t1 = t0 + dur;
         osc.type = type;
         osc.frequency?.setValueAtTime?.(f0, t0);
         if (f1 > 0) osc.frequency?.exponentialRampToValueAtTime?.(f1, t1);
@@ -718,68 +732,45 @@ function makeAudio(isMuted) {
         osc.stop(t1 + 0.01);
       }
       return true;
-    } catch {
-      return false;
-    }
+    } catch { return false; }
   };
 }
 
-function drawStage(canvas, s) {
+function drawStage2d(canvas, s) {
+  if (!s.stageLoaded || s.renderMode !== 'canvas2d') return;
   const ctx = canvas?.getContext?.('2d');
   if (!ctx) return;
   const { width: w, height: h } = canvas;
   ctx.clearRect(0, 0, w, h);
-  if (!s.stageLoaded) {
-    ctx.strokeStyle = s.theme === 'dark' ? '#60a5fa' : '#93c5fd';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(w / 2 - 48, h / 2 - 24, 96, 48);
-    return;
-  }
-  const y = (s.cameraAngleDeg * Math.PI) / 180;
-  const p = (s.cameraPitchDeg * Math.PI) / 180;
-  const [cY, sY, cP, sP] = [Math.cos(y), Math.sin(y), Math.cos(p), Math.sin(p)];
-  const scale = 64 * s.cameraZoom;
+  const y = (s.cameraAngleDeg * Math.PI) / 180, p = (s.cameraPitchDeg * Math.PI) / 180;
+  const [cY, sY, cP, sP] = [Math.cos(y), Math.sin(y), Math.cos(p), Math.sin(p)], scale = 64 * s.cameraZoom;
   const pts = VERTS.map(([vx, vy, vz]) => {
-    const rx = vx * cY - vz * sY;
-    const rz = vx * sY + vz * cY;
-    const ry = vy * cP - rz * sP;
+    const rx = vx * cY - vz * sY, rz = vx * sY + vz * cY, ry = vy * cP - rz * sP;
     const f = scale / Math.max(1.2, (vy * sP + rz * cP + 4) * 0.35);
     return [w / 2 + rx * f, h / 2 - ry * f];
   });
   ctx.strokeStyle = '#fbbf24';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  for (const [a, b] of EDGES) {
-    ctx.moveTo(pts[a][0], pts[a][1]);
-    ctx.lineTo(pts[b][0], pts[b][1]);
-  }
+  for (const [a, b] of EDGES) { ctx.moveTo(pts[a][0], pts[a][1]); ctx.lineTo(pts[b][0], pts[b][1]); }
   ctx.stroke();
   ctx.fillStyle = '#93c5fd';
-  for (const [px, py] of pts) {
-    ctx.beginPath();
-    ctx.arc(px, py, 3, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  for (const [px, py] of pts) { ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fill(); }
+}
+
+function drawStageGl(gl, s) {
+  if (!gl) return;
+  const d = s.theme === 'dark';
+  gl.clearColor?.(0.04, d ? 0.09 : 0.1, d ? 0.23 : 0.44, 1);
+  if (typeof gl.clear === 'function' && Number.isFinite(gl.COLOR_BUFFER_BIT)) gl.clear(gl.COLOR_BUFFER_BIT);
 }
 
 export function bootCharacterApp(doc = globalThis.document) {
   const s = {
-    mode: 'sample',
-    theme: 'light',
-    motionPaused: false,
-    muted: false,
-    activeCue: 'chime',
-    stageLoaded: false,
-    stageStatus: 'idle',
-    renderMode: 'none',
-    stepIndex: 0,
-    cameraPreset: 'hero',
-    ...PRESETS.hero,
-    steps: STEPS,
-    quests: QUEST_DEFS,
-    bosses: BOSS_DEFS,
-    ossModels: OSS_MODELS,
-    ossFirst: OSS_FIRST,
+    mode: 'sample', theme: 'light', motionPaused: false, muted: false, activeCue: 'chime',
+    stageLoaded: false, stageStatus: 'idle', renderMode: 'none', glbUrl: GLB_URL, glbBytes: 0,
+    fallbackReason: null, stepIndex: 0, cameraPreset: 'hero', ...PRESETS.hero,
+    steps: STEPS, quests: QUEST_DEFS, bosses: BOSS_DEFS, ossModels: OSS_MODELS, ossFirst: OSS_FIRST,
     waxSeal: { status: 'preview', digest: '', payload: '' },
   };
   s.playCue = makeAudio(() => s.muted);
@@ -789,37 +780,48 @@ export function bootCharacterApp(doc = globalThis.document) {
     doc?.body?.setAttribute?.('data-theme', s.theme);
     return s.theme;
   };
-  const setStage = (loaded) => {
-    s.stageLoaded = loaded;
-    s.stageStatus = loaded ? 'fallback' : 'idle';
-    s.renderMode = loaded ? 'canvas2d' : 'none';
-    return s.stageStatus;
+  const $ = (id) => (doc && typeof doc.getElementById === 'function' ? doc.getElementById(id) : null);
+  const canvas = $('stageCanvas');
+  let glCtx = null;
+  let sync = () => {};
+
+  const enterFallback = (reason) => {
+    s.stageLoaded = true; s.stageStatus = 'fallback'; s.renderMode = 'canvas2d';
+    s.fallbackReason = String(reason || 'Canvas 2D fallback'); sync(); return s.stageStatus;
   };
-  s.loadStage = () => setStage(true);
-  s.unloadStage = () => setStage(false);
+  s.unloadStage = () => {
+    s.stageLoaded = false; s.stageStatus = 'idle'; s.renderMode = 'none';
+    s.glbBytes = 0; s.fallbackReason = null; glCtx = null; sync(); return s.stageStatus;
+  };
+  s.loadStage = async (opts = {}) => {
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return enterFallback('reduced-motion');
+    let raw = opts.glbBytes ?? null;
+    if (!raw) {
+      const fetchFn = opts.fetchGlb ?? globalThis.fetch;
+      if (typeof fetchFn !== 'function') return enterFallback('fetch unavailable');
+      try {
+        const res = await fetchFn(s.glbUrl);
+        if (res instanceof Uint8Array || res instanceof ArrayBuffer) raw = res;
+        else if (res && res.ok !== false && typeof res.arrayBuffer === 'function') raw = await res.arrayBuffer();
+        else return enterFallback(\`GLB unavailable (\${res?.status ?? 'error'})\`);
+      } catch { return enterFallback('GLB fetch failed'); }
+    }
+    const len = isValidGlb(raw);
+    if (!len) return enterFallback('invalid GLB');
+    const gl = canvas?.getContext?.('webgl2') || canvas?.getContext?.('webgl');
+    if (!gl) return enterFallback('WebGL unavailable');
+    glCtx = gl; s.stageLoaded = true; s.stageStatus = 'active'; s.renderMode = 'webgl';
+    s.glbBytes = len; s.fallbackReason = null; sync(); return s.stageStatus;
+  };
   if (!doc || typeof doc.getElementById !== 'function') return s;
 
-  const $ = (id) => doc.getElementById(id);
   const fill = (id, title, tag, items, note, cls) => {
-    const el = $(id);
-    if (!el) return;
+    const el = $(id); if (!el) return;
     el.textContent = '';
-    const h2 = doc.createElement('h2');
-    h2.textContent = title;
-    el.appendChild(h2);
-    if (note) {
-      const p = doc.createElement('p');
-      p.className = 'meta';
-      p.textContent = note;
-      el.appendChild(p);
-    }
-    const ul = doc.createElement(tag);
-    if (cls) ul.className = cls;
-    for (const txt of items) {
-      const li = doc.createElement('li');
-      li.textContent = txt;
-      ul.appendChild(li);
-    }
+    const h2 = doc.createElement('h2'); h2.textContent = title; el.appendChild(h2);
+    if (note) { const p = doc.createElement('p'); p.className = 'meta'; p.textContent = note; el.appendChild(p); }
+    const ul = doc.createElement(tag); if (cls) ul.className = cls;
+    for (const txt of items) { const li = doc.createElement('li'); li.textContent = txt; ul.appendChild(li); }
     el.appendChild(ul);
   };
   fill('wizard', '5-Step Guided Setup', 'ol', s.steps.map((v, i) => (i === 0 ? \`\${v} (Active)\` : v)));
@@ -827,102 +829,57 @@ export function bootCharacterApp(doc = globalThis.document) {
   fill('ossStack', s.ossFirst ? 'OSS Creative Stack ($0 First)' : 'Creative Stack', 'ul', s.ossModels,
     \`\${s.ossModels.length} non-PRC permissive tools active; optional paid adapters off by default.\`, 'oss-badges');
 
-  const canvas = $('stageCanvas');
-  const loadBtn = $('loadStageBtn');
-  const loadStatus = $('stageLoadStatus');
-  const zIn = $('cameraZoom');
-  const zOut = $('cameraZoomValue');
-  const pIn = $('cameraPitch');
-  const pOut = $('cameraPitchValue');
-  const camStatus = $('cameraStatus');
-  const presetBtns = typeof doc.querySelectorAll === 'function' ? Array.from(doc.querySelectorAll('[data-camera-preset]')) : [];
+  const loadBtn = $('loadStageBtn'), loadStatus = $('stageLoadStatus');
+  const zIn = $('cameraZoom'), zOut = $('cameraZoomValue'), pIn = $('cameraPitch'), pOut = $('cameraPitchValue'), camStatus = $('cameraStatus');
+  const presetBtns = typeof doc.querySelectorAll === 'function' ? [...doc.querySelectorAll('[data-camera-preset]')] : [];
 
-  const sync = () => {
+  sync = () => {
     if (zIn) zIn.value = String(s.cameraZoom);
     if (zOut) zOut.textContent = \`\${s.cameraZoom.toFixed(2)}x\`;
     if (pIn) pIn.value = String(s.cameraPitchDeg);
     if (pOut) pOut.textContent = \`\${Math.round(s.cameraPitchDeg)} deg\`;
     if (camStatus) camStatus.textContent = \`Preset: \${s.cameraPreset} | Angle: \${Math.round(s.cameraAngleDeg)} deg | Zoom: \${s.cameraZoom.toFixed(2)}x | Pitch: \${Math.round(s.cameraPitchDeg)} deg\`;
-    for (const b of presetBtns) b.setAttribute('aria-pressed', b.dataset?.cameraPreset === s.cameraPreset ? 'true' : 'false');
-    if (loadBtn) {
-      loadBtn.setAttribute('aria-pressed', s.stageLoaded ? 'true' : 'false');
-      loadBtn.textContent = s.stageLoaded ? 'Unload Stage' : 'Load 3D Stage';
-    }
+    for (const b of presetBtns) b.setAttribute('aria-pressed', String(b.dataset?.cameraPreset === s.cameraPreset));
+    if (loadBtn) { loadBtn.setAttribute('aria-pressed', String(s.stageLoaded)); loadBtn.textContent = s.stageLoaded ? 'Unload Stage' : 'Load 3D Stage'; }
     if (loadStatus) {
-      loadStatus.textContent = s.stageLoaded ? \`3D stage active (\${s.renderMode} fallback ready)\` : '3D stage idle (click to load; Canvas 2D fallback ready)';
+      loadStatus.textContent = !s.stageLoaded ? '3D stage idle (click to load; Canvas 2D fallback ready)'
+        : s.renderMode === 'webgl' ? \`3D stage active (webgl, \${s.glbBytes} B GLB)\` : \`3D stage fallback (canvas2d: \${s.fallbackReason})\`;
     }
-    drawStage(canvas, s);
+    if (s.renderMode === 'webgl') drawStageGl(glCtx, s); else drawStage2d(canvas, s);
   };
-  s.loadStage = () => { const r = setStage(true); sync(); return r; };
-  s.unloadStage = () => { const r = setStage(false); sync(); return r; };
-  loadBtn?.addEventListener('click', () => { if (s.stageLoaded) s.unloadStage(); else s.loadStage(); s.playCue('click'); });
 
+  loadBtn?.addEventListener('click', () => { s.playCue('click'); if (s.stageLoaded) s.unloadStage(); else void s.loadStage(); });
   for (const b of presetBtns) {
     b.addEventListener('click', () => {
-      const k = b.dataset?.cameraPreset;
-      const p = k && Object.hasOwn(PRESETS, k) ? PRESETS[k] : null;
+      const k = b.dataset?.cameraPreset, p = k && Object.hasOwn(PRESETS, k) ? PRESETS[k] : null;
       if (!p) return;
-      s.cameraPreset = k;
-      Object.assign(s, p);
-      sync();
-      s.playCue('click');
+      s.cameraPreset = k; Object.assign(s, p); sync(); s.playCue('click');
     });
   }
-  zIn?.addEventListener('input', () => {
-    const v = Number(zIn.value);
-    if (Number.isFinite(v)) { s.cameraZoom = clamp(v, 0.5, 3); s.cameraPreset = 'custom'; sync(); }
-  });
-  pIn?.addEventListener('input', () => {
-    const v = Number(pIn.value);
-    if (Number.isFinite(v)) { s.cameraPitchDeg = clamp(v, -45, 60); s.cameraPreset = 'custom'; sync(); }
-  });
+  zIn?.addEventListener('input', () => { const v = Number(zIn.value); if (Number.isFinite(v)) { s.cameraZoom = clamp(v, 0.5, 3); s.cameraPreset = 'custom'; sync(); } });
+  pIn?.addEventListener('input', () => { const v = Number(pIn.value); if (Number.isFinite(v)) { s.cameraPitchDeg = clamp(v, -45, 60); s.cameraPreset = 'custom'; sync(); } });
 
-  const sampleBtn = $('sampleToggle');
-  sampleBtn?.addEventListener('click', () => {
-    s.mode = s.mode === 'sample' ? 'live' : 'sample';
-    sampleBtn.textContent = s.mode === 'sample' ? 'Sample Mode: On' : 'Sample Mode: Live';
-    s.playCue('click');
-  });
-  const themeBtn = $('themeToggle');
-  themeBtn?.addEventListener('click', () => {
-    const next = s.setTheme(s.theme === 'light' ? 'dark' : 'light');
-    themeBtn.textContent = next === 'dark' ? 'Theme: Dark' : 'Theme: Light';
-    themeBtn.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
-    s.playCue('click');
-  });
-  const motionBtn = $('motionToggle');
-  motionBtn?.addEventListener('click', () => {
-    s.motionPaused = !s.motionPaused;
-    motionBtn.textContent = s.motionPaused ? 'Resume motion' : 'Pause motion';
-    s.playCue('click');
-  });
-  const muteBtn = $('muteToggle');
-  const busStatus = $('audioBusStatus');
-  muteBtn?.addEventListener('click', () => {
-    s.muted = !s.muted;
-    muteBtn.textContent = s.muted ? 'Unmute audio' : 'Mute audio';
-    if (busStatus) busStatus.textContent = s.muted ? 'Audio Bus: muted' : \`Audio Bus: \${s.activeCue}\`;
-    if (!s.muted) s.playCue('click');
-  });
-  const cueSel = $('audioCueSelect');
-  cueSel?.addEventListener('change', () => {
-    if (cueSel.value && Object.hasOwn(CUES, cueSel.value)) s.activeCue = cueSel.value;
-  });
-  $('audioCueBtn')?.addEventListener('click', () => {
-    const cue = cueSel?.value && Object.hasOwn(CUES, cueSel.value) ? cueSel.value : s.activeCue;
-    s.activeCue = cue;
-    const ok = s.playCue(cue);
-    if (busStatus) busStatus.textContent = s.muted ? 'Audio Bus: muted' : \`Audio Bus: \${cue} (\${ok ? 'played' : 'headless'})\`;
-  });
+  const sampleBtn = $('sampleToggle'), themeBtn = $('themeToggle'), motionBtn = $('motionToggle'), muteBtn = $('muteToggle'), busStatus = $('audioBusStatus'), cueSel = $('audioCueSelect');
+  sampleBtn?.addEventListener('click', () => { s.mode = s.mode === 'sample' ? 'live' : 'sample'; sampleBtn.textContent = s.mode === 'sample' ? 'Sample Mode: On' : 'Sample Mode: Live'; s.playCue('click'); });
+  themeBtn?.addEventListener('click', () => { const next = s.setTheme(s.theme === 'light' ? 'dark' : 'light'); themeBtn.textContent = next === 'dark' ? 'Theme: Dark' : 'Theme: Light'; themeBtn.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false'); s.playCue('click'); });
+  motionBtn?.addEventListener('click', () => { s.motionPaused = !s.motionPaused; motionBtn.textContent = s.motionPaused ? 'Resume motion' : 'Pause motion'; s.playCue('click'); });
+  muteBtn?.addEventListener('click', () => { s.muted = !s.muted; muteBtn.textContent = s.muted ? 'Unmute audio' : 'Mute audio'; if (busStatus) busStatus.textContent = s.muted ? 'Audio Bus: muted' : \`Audio Bus: \${s.activeCue}\`; if (!s.muted) s.playCue('click'); });
+  cueSel?.addEventListener('change', () => { if (cueSel.value && Object.hasOwn(CUES, cueSel.value)) s.activeCue = cueSel.value; });
+  $('audioCueBtn')?.addEventListener('click', () => { const cue = cueSel?.value && Object.hasOwn(CUES, cueSel.value) ? cueSel.value : s.activeCue; s.activeCue = cue; const ok = s.playCue(cue); if (busStatus) busStatus.textContent = s.muted ? 'Audio Bus: muted' : \`Audio Bus: \${cue} (\${ok ? 'played' : 'headless'})\`; });
 
-  const sealOut = $('waxSealPayload');
-  const sealStatus = $('waxSealStatus');
-  const recallBtn = $('waxSealRecallBtn');
+  const sealOut = $('waxSealPayload'), sealStatus = $('waxSealStatus'), recallBtn = $('waxSealRecallBtn');
   s.previewWaxSeal = async () => {
     const payload = JSON.stringify({ character: APP_ID, mode: s.mode, action: 'stage-signoff' });
     const digest = await sha256Hex(payload);
+    if (!digest) {
+      s.waxSeal = { status: 'unavailable', digest: '', payload };
+      if (sealOut) sealOut.textContent = payload;
+      if (sealStatus) sealStatus.textContent = 'Seal status: unavailable (requires HTTPS or localhost Web Crypto SHA-256)';
+      if (recallBtn) recallBtn.disabled = true;
+      return s.waxSeal;
+    }
     s.waxSeal = { status: 'pending', digest, payload };
-    if (sealOut) sealOut.textContent = \`\${payload}\nSHA-256: \${digest}\`;
+    if (sealOut) sealOut.textContent = \`\${payload}\\nSHA-256: \${digest}\`;
     if (sealStatus) sealStatus.textContent = \`Seal status: pending (\${digest.slice(0, 12)}...)\`;
     if (recallBtn) recallBtn.disabled = false;
     s.playCue('questComplete');
@@ -944,7 +901,7 @@ export function bootCharacterApp(doc = globalThis.document) {
     const tick = () => {
       if (s.stageLoaded && !s.motionPaused) {
         s.cameraAngleDeg = (s.cameraAngleDeg + 0.5) % 360;
-        drawStage(canvas, s);
+        if (s.renderMode === 'canvas2d') drawStage2d(canvas, s);
       }
       globalThis.requestAnimationFrame(tick);
     };
