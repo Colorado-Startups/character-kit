@@ -393,6 +393,7 @@ export function assertStrictCspHtml(html) {
   // ASCII-only lowercase fold keeps UTF-16 indices identical to `html` (avoids Turkish dotted I offset drift).
   const lower = html.replace(/[A-Z]/g, (char) => char.toLowerCase());
   let pos = 0;
+  let svgDepth = 0;
 
   while (pos < lower.length) {
     const lt = lower.indexOf('<', pos);
@@ -440,8 +441,22 @@ export function assertStrictCspHtml(html) {
     if (/(?:^|[\s/])on[a-z]+\s*=/i.test(tagContent)) {
       errors.push('Inline on* event handler attributes are forbidden under strict CSP');
     }
-    const tagName = lower.slice(lt + 1, gt).trimStart().split(/[\s/>]/, 1)[0];
-    if (tagName === 'textarea' || tagName === 'title' || tagName === 'style') {
+    const lowerTag = lower.slice(lt + 1, gt).trimStart();
+    const isClosing = lowerTag.startsWith('/');
+    const isSelfClosing = tagContent.trimEnd().endsWith('/');
+    const tagName = (isClosing ? lowerTag.slice(1).trimStart() : lowerTag).split(/[\s/>]/, 1)[0];
+
+    if (tagName === 'svg') {
+      if (isClosing) {
+        svgDepth = Math.max(0, svgDepth - 1);
+      } else if (!isSelfClosing) {
+        svgDepth += 1;
+      }
+      pos = gt + 1;
+      continue;
+    }
+
+    if (!isClosing && !isSelfClosing && svgDepth === 0 && (tagName === 'textarea' || tagName === 'title' || tagName === 'style')) {
       const closeTag = `</${tagName}`;
       const rawCloseStart = lower.indexOf(closeTag, gt + 1);
       if (rawCloseStart === -1) {

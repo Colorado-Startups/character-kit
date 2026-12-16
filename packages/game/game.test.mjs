@@ -104,6 +104,9 @@ test('stage controller and strict CSP HTML checker enforce controls and no inlin
   const scriptOnloadHtml = '<!doctype html><html><body><script src="/a.js" onload="alert(1)"></script></body></html>';
   assert.equal(assertStrictCspHtml(scriptOnloadHtml).ok, false);
 
+  const svgControlHtml = '<!doctype html><html><body><svg><title/></svg><button onclick="go()">Go</button><svg><title>ok</title></svg></body></html>';
+  assert.equal(assertStrictCspHtml(svgControlHtml).ok, false);
+
   const inlineHandlerHtml = '<!doctype html><html><body><button onclick="go()">Go</button></body></html>';
   assert.equal(assertStrictCspHtml(inlineHandlerHtml).ok, false);
 });
@@ -163,7 +166,30 @@ test('createGameMcpTools integrates directly with createMcpWorkerHandler', async
   assert.equal(dryRes.status, 200);
   const dryJson = await dryRes.json();
   assert.equal(dryJson.result.structuredContent.dryRun, true);
+  assert.equal(dryJson.result.structuredContent.ok, false);
+  assert.equal(dryJson.result.structuredContent.previewUnavailable, true);
   assert.equal(quests.isCompleted('q1'), false, 'dryRun must not mutate quest state');
+
+  const previewTools = createGameMcpTools({
+    getState: () => ({ mode: 'sample', xp: 0, level: 1 }),
+    previewAction: (args) => ({ ok: true, dryRun: true, previewed: args.action }),
+  });
+  const previewHandler = createMcpWorkerHandler({
+    server: { name: 'game-kit-preview', version: '1.0.0' },
+    tools: previewTools,
+  });
+  const previewRes = await previewHandler(new Request('https://example.workers.dev/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'game_act', arguments: { action: 'complete_quest', dryRun: true } },
+    }),
+  }));
+  const previewJson = await previewRes.json();
+  assert.equal(previewJson.result.structuredContent.previewed, 'complete_quest');
 
   const actRes = await handler(new Request('https://example.workers.dev/mcp', {
     method: 'POST',

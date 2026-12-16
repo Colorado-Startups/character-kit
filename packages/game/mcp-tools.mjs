@@ -162,18 +162,11 @@ export function createGameMcpTools(options = {}) {
           if (typeof options.previewAction === 'function') {
             return options.previewAction(args, ctx);
           }
-          if (typeof options.performAction !== 'function') {
-            return {
-              ok: false,
-              dryRun: true,
-              error: 'game_act handler is not configured in read-only mode',
-              action: args.action,
-            };
-          }
           return {
-            ok: true,
+            ok: false,
             dryRun: true,
-            previewOnly: true,
+            previewUnavailable: true,
+            error: 'previewAction is not configured for dryRun',
             action: args.action,
             targetId: args.targetId ?? null,
           };
