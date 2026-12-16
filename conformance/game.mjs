@@ -18,19 +18,24 @@ function normalizePath(rawPath, fallback) {
   return clean.startsWith('/') ? clean : `/${clean}`;
 }
 
-async function callJsonRpc(handler, endpoint, method, params, id) {
-  const res = await handler(new Request(endpoint, {
+function buildRpcRequest(endpoint, method, params, id, headers = {}) {
+  return new Request(endpoint, {
     method: 'POST',
     headers: {
       accept: 'application/json, text/event-stream',
       'content-type': 'application/json',
+      ...headers,
     },
     body: JSON.stringify(
       params === undefined
         ? { jsonrpc: '2.0', id, method }
         : { jsonrpc: '2.0', id, method, params },
     ),
-  }));
+  });
+}
+
+async function callJsonRpc(handler, endpoint, method, params, id, headers = {}) {
+  const res = await handler(buildRpcRequest(endpoint, method, params, id, headers));
   assert.equal(res.status, 200, `expected 200 for ${method}, got ${res.status}`);
   const payload = await res.json();
   assert.equal(payload.jsonrpc, '2.0');
@@ -47,6 +52,14 @@ function extractToolData(result) {
   const textEntry = result.content.find((entry) => entry?.type === 'text' && typeof entry.text === 'string');
   assert.ok(textEntry, 'tools/call result missing structuredContent or text JSON content');
   return JSON.parse(textEntry.text);
+}
+
+function summarizeQuestItems(items) {
+  return items.map((item) => ({
+    id: item?.id ?? null,
+    completed: Boolean(item?.completed),
+    evidence: item?.evidence ?? null,
+  }));
 }
 
 /**
@@ -68,6 +81,11 @@ export async function runGameConformance(options = {}) {
   const baseCardPath = mcpPath.length > 1 ? stripTrailingSlashes(mcpPath) : '';
   const serverCardPath = normalizePath(options.serverCardPath, `${baseCardPath}/server-card`);
   const expectServerCard = Boolean(options.expectServerCard);
+  const authMode = options.authMode || 'none';
+  if (authMode !== 'none' && authMode !== 'bearer' && authMode !== 'oauth') {
+    throw new TypeError(`Invalid authMode: ${authMode}`);
+  }
+  const authHeaders = options.bearerToken ? { authorization: `Bearer ${options.bearerToken}` } : {};
   const endpoint = `${baseUrl}${mcpPath}`;
   const checks = [];
 
@@ -97,7 +115,7 @@ export async function runGameConformance(options = {}) {
   }
 
   // 3. Required MCP game tools.
-  const listed = await callJsonRpc(handler, endpoint, 'tools/list', undefined, 'game-tools-list');
+  const listed = await callJsonRpc(handler, endpoint, 'tools/list', undefined, 'game-tools-list', authHeaders);
   assert.ok(Array.isArray(listed.tools), 'tools/list must return tools array');
   const toolNames = new Set(listed.tools.map((t) => t.name));
   for (const requiredTool of ['game_state', 'game_quests', 'game_guide', 'game_act']) {
@@ -118,6 +136,7 @@ export async function runGameConformance(options = {}) {
     'tools/call',
     { name: 'game_state', arguments: {} },
     'game-state-1',
+    authHeaders,
   );
   assert.notEqual(stateResult.isError, true, 'game_state must not return isError: true');
   const state = extractToolData(stateResult);
@@ -137,10 +156,12 @@ export async function runGameConformance(options = {}) {
     'tools/call',
     { name: 'game_quests', arguments: {} },
     'game-quests-1',
+    authHeaders,
   );
   assert.notEqual(questsResult.isError, true, 'game_quests must not return isError: true');
   const questsData = extractToolData(questsResult);
   assert.ok(Array.isArray(questsData.items), 'game_quests must return items array');
+  const questStatusesBefore = summarizeQuestItems(questsData.items);
   checks.push('game:quests-tool');
 
   const guideResult = await callJsonRpc(
@@ -149,16 +170,18 @@ export async function runGameConformance(options = {}) {
     'tools/call',
     { name: 'game_guide', arguments: {} },
     'game-guide-1',
+    authHeaders,
   );
   assert.notEqual(guideResult.isError, true, 'game_guide must not return isError: true');
   const guideData = extractToolData(guideResult);
   assert.ok(guideData.guide && typeof guideData.guide === 'object', 'game_guide must return guide object');
   checks.push('game:guide-tool');
 
-  // 5. game_act dryRun non-mutation and unauthorized live mutation rejection (isError: true).
-  const targetId = typeof questsData.items[0]?.id === 'string' && questsData.items[0].id
-    ? questsData.items[0].id
-    : 'q1';
+  // 5. game_act dryRun non-mutation and unauthorized live mutation rejection.
+  const pendingQuest = questsData.items.find((item) => !item.completed);
+  const targetId = typeof pendingQuest?.id === 'string' && pendingQuest.id
+    ? pendingQuest.id
+    : (typeof questsData.items[0]?.id === 'string' && questsData.items[0].id ? questsData.items[0].id : 'q1');
 
   const dryResult = await callJsonRpc(
     handler,
@@ -174,6 +197,7 @@ export async function runGameConformance(options = {}) {
       },
     },
     'game-act-dry',
+    authHeaders,
   );
   assert.ok(Array.isArray(dryResult.content), 'game_act dryRun must return content array');
   const afterDryState = extractToolData(await callJsonRpc(
@@ -182,14 +206,27 @@ export async function runGameConformance(options = {}) {
     'tools/call',
     { name: 'game_state', arguments: {} },
     'game-state-after-dry',
+    authHeaders,
   ));
   assert.equal(afterDryState.xp, state.xp, 'game_act dryRun must not mutate XP');
   assert.equal(afterDryState.level, state.level, 'game_act dryRun must not mutate level');
   assert.equal(afterDryState.mode, state.mode, 'game_act dryRun must not mutate mode');
+  const afterDryQuests = extractToolData(await callJsonRpc(
+    handler,
+    endpoint,
+    'tools/call',
+    { name: 'game_quests', arguments: {} },
+    'game-quests-after-dry',
+    authHeaders,
+  ));
+  assert.deepEqual(
+    summarizeQuestItems(afterDryQuests.items),
+    questStatusesBefore,
+    'game_act dryRun must not mutate quest completion records',
+  );
   checks.push('game:act-dry-run');
 
-  const liveResult = await callJsonRpc(
-    handler,
+  const liveRes = await handler(buildRpcRequest(
     endpoint,
     'tools/call',
     {
@@ -202,17 +239,44 @@ export async function runGameConformance(options = {}) {
       },
     },
     'game-act-live-unauth',
-  );
-  assert.equal(liveResult.isError, true, 'unauthorized live game_act mutation must return isError: true');
+    {},
+  ));
+  if (authMode === 'bearer' || authMode === 'oauth') {
+    if (liveRes.status === 401) {
+      assert.ok(liveRes.headers.get('www-authenticate'), '401 response must include WWW-Authenticate');
+    } else {
+      assert.equal(liveRes.status, 200, 'protected MCP endpoint must return 401 or JSON-RPC isError: true');
+      const livePayload = await liveRes.json();
+      assert.equal(livePayload.result?.isError, true, 'unauthorized live game_act mutation must return isError: true');
+    }
+  } else {
+    assert.equal(liveRes.status, 200, 'expected 200 JSON-RPC response for open MCP game_act probe');
+    const livePayload = await liveRes.json();
+    assert.equal(livePayload.result?.isError, true, 'unauthorized live game_act mutation must return isError: true');
+  }
   const afterLiveState = extractToolData(await callJsonRpc(
     handler,
     endpoint,
     'tools/call',
     { name: 'game_state', arguments: {} },
     'game-state-after-live',
+    authHeaders,
   ));
   assert.equal(afterLiveState.xp, state.xp, 'rejected live game_act must not mutate XP');
   assert.equal(afterLiveState.level, state.level, 'rejected live game_act must not mutate level');
+  const afterLiveQuests = extractToolData(await callJsonRpc(
+    handler,
+    endpoint,
+    'tools/call',
+    { name: 'game_quests', arguments: {} },
+    'game-quests-after-live',
+    authHeaders,
+  ));
+  assert.deepEqual(
+    summarizeQuestItems(afterLiveQuests.items),
+    questStatusesBefore,
+    'rejected live game_act must not mutate quest completion records',
+  );
   checks.push('game:act-unauthorized-rejected');
 
   // 6. Optional strict CSP HTML verification.

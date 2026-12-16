@@ -214,7 +214,25 @@ export function createGameSession(options = {}) {
     throw new TypeError('xpPerLevel must be a positive number');
   }
 
-  // Validate definitions early via temporary construction if needed and capture normalized quest metadata.
+  // Reject reserved prototype keys on quest/boss definitions so definition, snapshot, and hydration IDs align.
+  if (Array.isArray(questDefs)) {
+    for (const def of questDefs) {
+      const id = typeof def?.id === 'string' ? def.id.trim() : '';
+      if (UNSAFE_KEYS.has(id)) {
+        throw new TypeError(`Quest id "${id}" is reserved`);
+      }
+    }
+  }
+  if (Array.isArray(bossDefs)) {
+    for (const def of bossDefs) {
+      const id = typeof def?.id === 'string' ? def.id.trim() : '';
+      if (UNSAFE_KEYS.has(id)) {
+        throw new TypeError(`Boss id "${id}" is reserved`);
+      }
+    }
+  }
+
+  // Capture normalized quest metadata.
   const normalizedQuestDefs = Array.isArray(questDefs)
     ? questDefs.map((def) => ({
         id: typeof def?.id === 'string' ? def.id.trim() : '',

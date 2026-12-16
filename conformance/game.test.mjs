@@ -23,9 +23,13 @@ function createTestGameHandler({
   breakHealth = false,
   mutateOnDryRun = false,
   breakCombinedXp = false,
+  bearerSecret = null,
 } = {}) {
   const activeSession = session || createGameSession({
-    quests: [{ id: 'q1', title: 'Connect AI', xp: 120 }],
+    quests: [
+      { id: 'q1', title: 'Connect AI', xp: 120 },
+      { id: 'q2', title: 'Explore Stage', xp: 0 },
+    ],
     bosses: [{ id: 'b1', title: 'CSP Guard', shield: 'Clean Hull', xp: 130 }],
   });
 
@@ -58,6 +62,7 @@ function createTestGameHandler({
     server: { name: 'game-conformance-demo', version: '1.0.0' },
     tools,
     rateLimit: false,
+    ...(bearerSecret ? { auth: { mode: 'bearer', bearerSecret } } : {}),
   });
 
   const serverCardHandler = includeServerCard
@@ -88,9 +93,12 @@ function createTestGameHandler({
   };
 }
 
-test('runGameConformance passes full game worker, server card, strict CSP HTML, and GLB checks', async () => {
+test('runGameConformance passes full game worker, server card, strict CSP HTML, GLB, and bearer-auth checks', async () => {
   const session = createGameSession({
-    quests: [{ id: 'q1', title: 'Connect AI', xp: 120 }],
+    quests: [
+      { id: 'q1', title: 'Connect AI', xp: 120 },
+      { id: 'q2', title: 'Zero XP Tutorial', xp: 0 },
+    ],
     bosses: [{ id: 'b1', title: 'CSP Guard', shield: 'Clean Hull', xp: 130 }],
   });
   session.completeQuest('q1', 'verified pairing');
@@ -122,6 +130,15 @@ test('runGameConformance passes full game worker, server card, strict CSP HTML, 
     'game:strict-csp-html',
     'game:glb-buffer',
   ]);
+
+  const bearerToken = 'fictional-game-bearer-token';
+  const bearerReport = await runGameConformance({
+    handler: createTestGameHandler({ bearerSecret: bearerToken, includeServerCard: false }),
+    baseUrl: BASE,
+    authMode: 'bearer',
+    bearerToken,
+  });
+  assert.equal(bearerReport.passed, true);
 });
 
 test('runGameConformance fails on broken health, missing server card, inconsistent XP, dryRun mutation, live leak, bad CSP, or bad GLB', async () => {
@@ -146,7 +163,20 @@ test('runGameConformance fails on broken health, missing server card, inconsiste
 
   await assert.rejects(
     () => runGameConformance({ handler: createTestGameHandler({ mutateOnDryRun: true }), baseUrl: BASE }),
-    /dryRun must not mutate XP/,
+    /dryRun must not mutate XP|dryRun must not mutate quest completion records/,
+  );
+
+  // Even a 0-XP pending quest completed during dryRun must be caught via completion record checks.
+  const zeroXpSession = createGameSession({
+    quests: [{ id: 'q0', title: 'Zero XP Quest', xp: 0 }],
+    bosses: [],
+  });
+  await assert.rejects(
+    () => runGameConformance({
+      handler: createTestGameHandler({ session: zeroXpSession, mutateOnDryRun: true }),
+      baseUrl: BASE,
+    }),
+    /dryRun must not mutate quest completion records/,
   );
 
   await assert.rejects(

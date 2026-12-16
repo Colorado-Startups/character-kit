@@ -574,6 +574,10 @@ test('createGameSession unifies quests, bosses, stage, combined XP/level, and sa
     assert.throws(() => roundTripped.fromJSON(badInput), TypeError);
   }
   assert.equal(roundTripped.snapshot().xp, 210, 'failed fromJSON must not corrupt existing session');
+
+  // Reserved prototype keys are rejected upfront at session definition time.
+  assert.throws(() => createGameSession({ quests: [{ id: 'constructor', xp: 10 }] }), /reserved/);
+  assert.throws(() => createGameSession({ bosses: [{ id: '__proto__', title: 'B', shield: 'S' }] }), /reserved/);
 });
 
 test('createProceduralSfx synthesizes WebAudio oscillator envelopes and is mute/headless safe', async () => {

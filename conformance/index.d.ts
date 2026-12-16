@@ -41,6 +41,8 @@ export interface GameConformanceOptions {
   mcpPath?: string;
   serverCardPath?: string;
   expectServerCard?: boolean;
+  authMode?: 'none' | 'bearer' | 'oauth';
+  bearerToken?: string;
   html?: string;
   glbBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
   xpPerLevel?: number;
