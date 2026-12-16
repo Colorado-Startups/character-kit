@@ -3,7 +3,15 @@
 
 import assert from 'node:assert/strict';
 
-import { assertStrictCspHtml, levelFromXp, validateGlbBuffer } from '../packages/game/index.mjs';
+import {
+  assertStrictCspHtml,
+  buildMinimalGlb,
+  createApprovalSeal,
+  createStageViewerAdapter,
+  createTriageDeck,
+  levelFromXp,
+  validateGlbBuffer,
+} from '../packages/game/index.mjs';
 
 function stripTrailingSlashes(value) {
   let end = value.length;
@@ -288,6 +296,102 @@ export async function runGameConformance(options = {}) {
     const glbReport = validateGlbBuffer(options.glbBytes);
     assert.equal(glbReport.ok, true, `GLB validation failed: ${glbReport.errors.join('; ')}`);
     checks.push('game:glb-buffer');
+  }
+
+  // 8. Optional click-to-load 3D stage viewer fallback verification.
+  if (options.stageViewer) {
+    const svOpts = typeof options.stageViewer === 'object' && !Array.isArray(options.stageViewer)
+      ? options.stageViewer
+      : {};
+    const factory = typeof svOpts.createAdapter === 'function'
+      ? svOpts.createAdapter
+      : createStageViewerAdapter;
+
+    let fetched = 0;
+    let rendererCalls = 0;
+    const reducedAdapter = factory({
+      prefersReducedMotion: true,
+      fetchGlb: () => {
+        fetched += 1;
+        return svOpts.glbBytes ?? buildMinimalGlb({ name: 'ConformanceStage' });
+      },
+      loadRenderer: () => {
+        rendererCalls += 1;
+        return { ok: true };
+      },
+    });
+    assert.equal(reducedAdapter.snapshot().state, 'idle', 'stage viewer must remain idle before load()');
+    assert.equal(fetched, 0, 'stage viewer must not fetch GLB before load()');
+    assert.equal(rendererCalls, 0, 'stage viewer must not initialize renderer before load()');
+
+    const reducedSnap = await reducedAdapter.load();
+    assert.equal(reducedSnap.state, 'fallback', 'prefersReducedMotion must enter fallback on load()');
+    assert.equal(reducedSnap.renderMode, 'canvas2d', 'fallback mode must select canvas2d');
+    assert.equal(rendererCalls, 0, 'prefersReducedMotion fallback must not initialize 3D renderer');
+    await reducedAdapter.dispose();
+    assert.equal(reducedAdapter.snapshot().disposed, true);
+
+    const failingAdapter = factory({
+      prefersReducedMotion: false,
+      fetchGlb: () => svOpts.glbBytes ?? options.glbBytes ?? buildMinimalGlb({ name: 'ConformanceStage' }),
+      loadRenderer: () => {
+        throw new Error('WebGL unavailable');
+      },
+    });
+    const failedSnap = await failingAdapter.load();
+    assert.equal(failedSnap.state, 'fallback', 'renderer init failure must enter fallback cleanly');
+    assert.equal(failedSnap.renderMode, 'canvas2d');
+    await failingAdapter.dispose();
+
+    checks.push('game:stage-viewer-fallback');
+  }
+
+  // 9. Optional headless arena (Triage Deck + Wax Seal Approval Gate) verification.
+  if (options.arena) {
+    const arenaOpts = typeof options.arena === 'object' && !Array.isArray(options.arena)
+      ? options.arena
+      : {};
+    const deck = createTriageDeck({
+      items: arenaOpts.items ?? [
+        { id: 't1', title: 'Review draft', xp: 10 },
+        { id: 't2', title: 'Verify export', xp: 10 },
+      ],
+      ...(arenaOpts.actions ? { actions: arenaOpts.actions } : {}),
+    });
+    assert.throws(() => createTriageDeck({ items: [{ id: '__proto__' }] }), /reserved|forbidden/i);
+    assert.equal(deck.current()?.id, 't1');
+    const firstAct = deck.act(deck.snapshot().actions[0].id);
+    assert.equal(firstAct.ok, true);
+    assert.equal(firstAct.clarityStreak, 1);
+    const undone = deck.undo();
+    assert.equal(undone.ok, true);
+    assert.equal(deck.current()?.id, 't1');
+    const skipped = deck.skip();
+    assert.equal(skipped.ok, true);
+    assert.equal(skipped.clarityStreak, 0);
+
+    const seal = createApprovalSeal({ deferMs: arenaOpts.deferMs ?? 5000 });
+    try {
+      const prepared = await seal.prepare(
+        arenaOpts.envelope ?? { id: 'seal-1', payload: 'conformance-seal-op' },
+        arenaOpts.summary ?? 'Conformance Sign-Off',
+      );
+      assert.equal(prepared.digest.length, 64);
+      await assert.rejects(
+        () => seal.confirm({ digest: '0'.repeat(64), payload: prepared.payload }),
+        /verification failed|mismatch/i,
+      );
+      const confirmed = await seal.confirm({ digest: prepared.digest, payload: prepared.payload });
+      assert.equal(confirmed.ok, true);
+      assert.equal(confirmed.status, 'pending');
+      const recalled = seal.recall(confirmed.id);
+      assert.equal(recalled.ok, true);
+      assert.equal(seal.snapshot().recalledCount, 1);
+    } finally {
+      seal.dispose();
+    }
+
+    checks.push('game:arena');
   }
 
   return {

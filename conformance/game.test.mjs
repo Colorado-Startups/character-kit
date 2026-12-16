@@ -221,3 +221,16 @@ test('runGameConformance fails on broken health, missing server card, inconsiste
     /GLB validation failed/,
   );
 });
+
+test('runGameConformance supports opt-in stageViewer fallback and arena conformance checks', async () => {
+  const report = await runGameConformance({
+    handler: createTestGameHandler({ includeServerCard: false }),
+    baseUrl: BASE,
+    stageViewer: true,
+    arena: true,
+  });
+
+  assert.equal(report.passed, true);
+  assert.ok(report.checks.includes('game:stage-viewer-fallback'));
+  assert.ok(report.checks.includes('game:arena'));
+});

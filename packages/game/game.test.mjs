@@ -6,15 +6,20 @@ import { createMcpWorkerHandler } from '../worker/index.mjs';
 import {
   assertStrictCspHtml,
   buildMinimalGlb,
+  createApprovalSeal,
   createBossAuditEngine,
+  createGameAudioBus,
   createGameMcpTools,
   createGameSession,
   createProceduralSfx,
   createQuestEngine,
   createStageController,
+  createStageViewerAdapter,
+  createTriageDeck,
   DEFAULT_GLB_LIMITS,
   DEFAULT_STAGE_CSP,
   inspectGlbSummary,
+  RECOMMENDED_GLB_MAX_BYTES,
   validateGlbBuffer,
 } from './index.mjs';
 
@@ -186,10 +191,17 @@ test('stage controller and strict CSP HTML checker enforce controls and no inlin
 });
 
 test('DEFAULT_STAGE_CSP and assertStrictCspHtml enforce strict store CSP and parser edge cases', () => {
+  assert.equal(
+    DEFAULT_STAGE_CSP,
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  );
   assert.equal(DEFAULT_STAGE_CSP.includes("'unsafe-inline'"), false);
   assert.equal(DEFAULT_STAGE_CSP.includes("'unsafe-eval'"), false);
+  assert.equal(DEFAULT_STAGE_CSP.includes('*'), false);
   assert.match(DEFAULT_STAGE_CSP, /default-src 'self'/);
   assert.match(DEFAULT_STAGE_CSP, /style-src 'self'/);
+  assert.match(DEFAULT_STAGE_CSP, /img-src 'self' data: blob:/);
+  assert.match(DEFAULT_STAGE_CSP, /media-src 'self'/);
   assert.match(DEFAULT_STAGE_CSP, /base-uri 'none'/);
   assert.match(DEFAULT_STAGE_CSP, /form-action 'none'/);
 
@@ -667,4 +679,421 @@ test('createProceduralSfx synthesizes WebAudio oscillator envelopes and is mute/
   await sfx.close();
   assert.equal(closedCount, 1);
   assert.equal(sfx.click(), false, 'closed SFX must no-op cleanly');
+});
+
+test('createStageViewerAdapter enforces click-to-load, GLB limits, reduced-motion, and WebGL/2D fallback', async () => {
+  assert.equal(RECOMMENDED_GLB_MAX_BYTES, 3.5 * 1024 * 1024);
+
+  // Rejects external / unsafe glbUrl values upfront.
+  for (const badUrl of [
+    'https://cdn.example.com/model.glb',
+    'http://cdn.example.com/model.glb',
+    '//cdn.example.com/model.glb',
+    'javascript:alert(1)',
+    'data:application/octet-stream,abc',
+    '../secret.glb',
+  ]) {
+    assert.throws(() => createStageViewerAdapter({ glbUrl: badUrl }), TypeError);
+  }
+
+  const stage = createStageController({ cameraAngleDeg: 30 });
+  const states = [];
+  const rendererEvents = [];
+  let fetchCalls = 0;
+  let rendererCalls = 0;
+  let disposedRenderer = 0;
+
+  const adapter = createStageViewerAdapter({
+    stage,
+    onStateChange: (snap) => states.push(snap.state),
+    fetchGlb: () => {
+      fetchCalls += 1;
+      return buildMinimalGlb({ name: 'StageBeacon' });
+    },
+    loadRenderer: ({ summary, theme, animation }) => {
+      rendererCalls += 1;
+      rendererEvents.push(`init:${theme}:${animation}:${summary.triangles}`);
+      return {
+        triggerAnimation: (anim) => rendererEvents.push(`anim:${anim}`),
+        setTheme: (nextTheme) => rendererEvents.push(`theme:${nextTheme}`),
+        dispose: () => {
+          disposedRenderer += 1;
+        },
+      };
+    },
+  });
+
+  // Never fetches or initializes 3D until load() is invoked.
+  assert.equal(adapter.snapshot().state, 'idle');
+  assert.equal(adapter.snapshot().renderMode, 'none');
+  assert.equal(fetchCalls, 0);
+  assert.equal(rendererCalls, 0);
+
+  const readySnap = await adapter.load();
+  assert.equal(readySnap.state, 'ready');
+  assert.equal(readySnap.renderMode, '3d');
+  assert.equal(readySnap.glbReport?.ok, true);
+  assert.equal(stage.snapshot().glbReport?.ok, true);
+  assert.deepEqual(states, ['loading', 'ready']);
+
+  adapter.triggerAnimation('questComplete');
+  adapter.triggerAnimation('shieldHit');
+  adapter.triggerAnimation('victory');
+  adapter.setTheme('light');
+  assert.equal(adapter.snapshot().animation, 'victory');
+  assert.equal(adapter.snapshot().theme, 'light');
+  assert.throws(() => adapter.triggerAnimation('dance'), TypeError);
+  assert.throws(() => adapter.setTheme('sepia'), TypeError);
+  assert.ok(rendererEvents.includes('anim:questComplete'));
+  assert.ok(rendererEvents.includes('anim:shieldHit'));
+  assert.ok(rendererEvents.includes('anim:victory'));
+  assert.ok(rendererEvents.includes('theme:light'));
+
+  await adapter.dispose();
+  assert.equal(disposedRenderer, 1);
+  assert.equal(adapter.snapshot().disposed, true);
+
+  // Reduced motion enters fallback (Canvas 2D mode) without fetching GLB or initializing 3D.
+  let rmFetched = 0;
+  let rmRendered = 0;
+  let fallbackDraws = 0;
+  const rmAdapter = createStageViewerAdapter({
+    prefersReducedMotion: true,
+    fetchGlb: () => {
+      rmFetched += 1;
+      return buildMinimalGlb();
+    },
+    loadRenderer: () => {
+      rmRendered += 1;
+      return { ok: true };
+    },
+    onFallbackRender: () => {
+      fallbackDraws += 1;
+    },
+  });
+  const rmSnap = await rmAdapter.load();
+  assert.equal(rmSnap.state, 'fallback');
+  assert.equal(rmSnap.renderMode, 'canvas2d');
+  assert.equal(rmSnap.fallbackReason, 'prefers-reduced-motion');
+  assert.equal(rmFetched, 0);
+  assert.equal(rmRendered, 0);
+  assert.equal(fallbackDraws, 1);
+  await rmAdapter.dispose();
+
+  // Invalid GLB or WebGL initialization failure transitions cleanly to fallback.
+  const badGlbAdapter = createStageViewerAdapter({
+    fetchGlb: () => new Uint8Array([1, 2, 3, 4]),
+    loadRenderer: () => ({ ok: true }),
+  });
+  const badGlbSnap = await badGlbAdapter.load();
+  assert.equal(badGlbSnap.state, 'fallback');
+  assert.equal(badGlbSnap.renderMode, 'canvas2d');
+  assert.match(badGlbSnap.fallbackReason, /GLB validation failed/);
+  await badGlbAdapter.dispose();
+
+  const failedRendererAdapter = createStageViewerAdapter({
+    fetchGlb: () => buildMinimalGlb(),
+    loadRenderer: () => {
+      throw new Error('WebGPU adapter missing');
+    },
+  });
+  const failedSnap = await failedRendererAdapter.load();
+  assert.equal(failedSnap.state, 'fallback');
+  assert.match(failedSnap.fallbackReason, /WebGPU adapter missing/);
+  await failedRendererAdapter.dispose();
+
+  // Exceeding 3.5 MiB recommended target adds a warning while remaining within 8 MiB hard limit.
+  const baseGlb = buildMinimalGlb({ name: 'LargeBeacon' });
+  const baseView = new DataView(baseGlb.buffer, baseGlb.byteOffset, baseGlb.byteLength);
+  const jsonLen = baseView.getUint32(12, true);
+  const jsonDoc = JSON.parse(new TextDecoder().decode(baseGlb.subarray(20, 20 + jsonLen)));
+  const bigBinLen = RECOMMENDED_GLB_MAX_BYTES + 128;
+  jsonDoc.buffers[0].byteLength = bigBinLen;
+  const rawJson = new TextEncoder().encode(JSON.stringify(jsonDoc));
+  const jsonPad = (4 - (rawJson.byteLength % 4)) % 4;
+  const newJsonLen = rawJson.byteLength + jsonPad;
+  const totalBigLen = 12 + 8 + newJsonLen + 8 + bigBinLen;
+  const bigGlb = new Uint8Array(totalBigLen);
+  const bigView = new DataView(bigGlb.buffer);
+  bigView.setUint32(0, 0x46546c67, true);
+  bigView.setUint32(4, 2, true);
+  bigView.setUint32(8, totalBigLen, true);
+  bigView.setUint32(12, newJsonLen, true);
+  bigView.setUint32(16, 0x4e4f534a, true);
+  bigGlb.set(rawJson, 20);
+  for (let i = 0; i < jsonPad; i += 1) bigGlb[20 + rawJson.byteLength + i] = 0x20;
+  const binHeaderAt = 20 + newJsonLen;
+  bigView.setUint32(binHeaderAt, bigBinLen, true);
+  bigView.setUint32(binHeaderAt + 4, 0x004e4942, true);
+  const origBinStart = 20 + jsonLen + 8;
+  bigGlb.set(baseGlb.subarray(origBinStart), binHeaderAt + 8);
+
+  const warnedAdapter = createStageViewerAdapter({
+    fetchGlb: () => bigGlb,
+    loadRenderer: () => ({ ok: true }),
+  });
+  const warnedSnap = await warnedAdapter.load();
+  assert.equal(warnedSnap.state, 'ready');
+  assert.equal(warnedSnap.warnings.length, 1);
+  assert.match(warnedSnap.warnings[0], /3\.5 MiB recommended target/);
+  await warnedAdapter.dispose();
+});
+
+test('createGameAudioBus enforces same-origin clips, ducking, master gain, and procedural fallback', async () => {
+  // Reject unsafe URLs and prototype-polluting cue IDs.
+  for (const badUrl of [
+    'http://evil.example/a.ogg',
+    'https://evil.example/a.ogg',
+    '//evil.example/a.ogg',
+    'javascript:alert(1)',
+    'data:audio/wav;base64,AAAA',
+    '../secret.ogg',
+    '/audio/%2e%2e/secret.ogg',
+  ]) {
+    assert.throws(() => createGameAudioBus({ clips: { ping: badUrl } }), TypeError);
+  }
+  assert.throws(
+    () => createGameAudioBus({ clips: JSON.parse('{"__proto__":"/a.ogg"}') }),
+    TypeError,
+  );
+
+  // Headless safety when AudioContext is absent.
+  const headlessBus = createGameAudioBus({
+    clips: { questComplete: '/audio/quest.ogg' },
+    audioContextFactory: () => null,
+  });
+  assert.equal(await headlessBus.unlock(), false);
+  assert.equal(await headlessBus.playCue('questComplete'), false);
+  await headlessBus.close();
+
+  // Mock WebAudio context tracking gain nodes, buffer decoding, voice ducking, and fallback.
+  const sources = [];
+  const gainNodes = [];
+  const oscCalls = [];
+  let ctxClosed = 0;
+  let resumeCalls = 0;
+
+  const mockCtx = {
+    currentTime: 2.0,
+    state: 'suspended',
+    destination: { id: 'dest' },
+    resume: async () => {
+      resumeCalls += 1;
+      mockCtx.state = 'running';
+    },
+    close: async () => {
+      ctxClosed += 1;
+    },
+    decodeAudioData: async (buf) => ({ byteLength: buf.byteLength, decoded: true }),
+    createBufferSource: () => {
+      const src = {
+        buffer: null,
+        connectedTo: null,
+        startedAt: null,
+        onended: null,
+        connect: (target) => {
+          src.connectedTo = target;
+        },
+        start: (t) => {
+          src.startedAt = t;
+        },
+      };
+      sources.push(src);
+      return src;
+    },
+    createOscillator: () => {
+      const osc = {
+        type: 'sine',
+        frequency: { setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+        connect: () => {},
+        start: () => {},
+        stop: () => {},
+      };
+      oscCalls.push(osc);
+      return osc;
+    },
+    createGain: () => {
+      const node = {
+        lastSet: null,
+        gain: {
+          value: 1,
+          setValueAtTime: (val) => {
+            node.lastSet = val;
+          },
+          exponentialRampToValueAtTime: () => {},
+        },
+        connect: () => {},
+      };
+      gainNodes.push(node);
+      return node;
+    },
+  };
+
+  const fetchedUrls = [];
+  const bus = createGameAudioBus({
+    clips: {
+      questComplete: '/audio/quest.ogg',
+      voiceBriefing: { url: 'audio/briefing.ogg', channel: 'voice', gain: 0.9 },
+      brokenClip: '/audio/missing.ogg',
+    },
+    duckGain: 0.2,
+    audioContextFactory: () => mockCtx,
+    fetchImpl: async (url) => {
+      fetchedUrls.push(url);
+      if (url === '/audio/missing.ogg') {
+        return { ok: false, status: 404 };
+      }
+      return {
+        ok: true,
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      };
+    },
+  });
+
+  assert.equal(await bus.unlock(), true);
+  assert.ok(resumeCalls >= 1);
+  assert.equal(bus.setMasterGain(0.6), 0.6);
+  assert.equal(bus.getMasterGain(), 0.6);
+  assert.throws(() => bus.setMasterGain(-0.5), TypeError);
+
+  // Configured clip plays via AudioBufferSourceNode.
+  assert.equal(await bus.playCue('questComplete'), true);
+  assert.equal(bus.snapshot().lastMode, 'clip');
+  assert.deepEqual(fetchedUrls, ['/audio/quest.ogg']);
+  assert.equal(sources.length, 1);
+
+  // Voice cue ducks SFX bus until source.onended fires.
+  assert.equal(await bus.playCue('voiceBriefing'), true);
+  assert.equal(bus.snapshot().ducked, true);
+  assert.equal(gainNodes[1].lastSet, 0.2);
+  sources[1].onended();
+  assert.equal(bus.snapshot().ducked, false);
+  assert.equal(gainNodes[1].lastSet, 1);
+
+  // Failed fetch and unconfigured cues automatically fall back to createProceduralSfx.
+  assert.equal(await bus.playCue('brokenClip'), true);
+  assert.equal(bus.snapshot().lastMode, 'procedural');
+  assert.equal(await bus.playCue('levelUp'), true);
+  assert.equal(bus.snapshot().lastMode, 'procedural');
+  assert.ok(oscCalls.length >= 4);
+
+  // Muted bus suppresses playback cleanly.
+  assert.equal(bus.setMuted(true), true);
+  assert.equal(bus.isMuted(), true);
+  assert.equal(await bus.playCue('questComplete'), false);
+
+  await bus.close();
+  assert.equal(ctxClosed, 1);
+  assert.equal(await bus.playCue('questComplete'), false);
+});
+
+test('createTriageDeck and createApprovalSeal enforce streaks, prototype safety, SHA-256 binding, and 10s recall', async () => {
+  assert.throws(
+    () => createTriageDeck({ items: [{ id: '__proto__', title: 'bad' }] }),
+    /reserved/,
+  );
+  assert.throws(
+    () => createTriageDeck({ actions: [{ id: 'constructor', label: 'bad' }] }),
+    /reserved/,
+  );
+  assert.throws(
+    () => createTriageDeck(JSON.parse('{"__proto__":{"polluted":true}}')),
+    /forbidden property/,
+  );
+
+  const session = createGameSession({
+    quests: [
+      { id: 'q-triage-1', title: 'First Triage', xp: 40 },
+      { id: 'q-triage-2', title: 'Second Triage', xp: 60 },
+    ],
+  });
+
+  const deck = createTriageDeck({
+    session,
+    items: [
+      { id: 'item-1', title: 'Approve invoice', questId: 'q-triage-1', xp: 20 },
+      { id: 'item-2', title: 'Review contract', questId: 'q-triage-2', xp: 20 },
+      { id: 'item-3', title: 'Archive note', xp: 20 },
+    ],
+  });
+
+  assert.equal(deck.current()?.id, 'item-1');
+  const act1 = deck.act('approve');
+  assert.equal(act1.ok, true);
+  assert.equal(act1.clarityStreak, 1);
+  assert.equal(act1.comboMultiplier, 1);
+  assert.equal(session.snapshot().xp, 40);
+
+  const act2 = deck.handleKey('a');
+  assert.equal(act2.ok, true);
+  assert.equal(act2.itemId, 'item-2');
+  assert.equal(act2.clarityStreak, 2);
+  assert.equal(act2.comboMultiplier, 1.25);
+  assert.equal(session.snapshot().xp, 100);
+
+  const undone = deck.undo();
+  assert.equal(undone.ok, true);
+  assert.equal(undone.restoredItemId, 'item-2');
+  assert.equal(undone.clarityStreak, 1);
+  assert.equal(deck.current()?.id, 'item-2');
+
+  const skipped = deck.skip();
+  assert.equal(skipped.ok, true);
+  assert.equal(skipped.clarityStreak, 0);
+  assert.equal(skipped.comboMultiplier, 1);
+  assert.equal(deck.current()?.id, 'item-3');
+
+  const act3 = deck.act('reject');
+  assert.equal(act3.done, true);
+  assert.equal(deck.current(), null);
+
+  // Wax Seal Approval Gate wrapping ../app/approve.mjs.
+  const committedSeals = [];
+  const recalledSeals = [];
+  const gate = createApprovalSeal({
+    deferMs: 10_000,
+    onCommit: (rec) => committedSeals.push(rec.id),
+    onRecall: (rec) => recalledSeals.push(rec.id),
+  });
+
+  const env1 = await gate.prepare({ id: 'op-1', payload: 'Publish release v1.4' }, 'Release Sign-Off');
+  assert.equal(env1.digest.length, 64);
+
+  // Tampered payload or mismatched digest is rejected.
+  await assert.rejects(
+    () => gate.confirm({ digest: env1.digest, payload: 'Publish release v1.4 --tampered' }),
+    /digest verification failed/,
+  );
+
+  // Confirm arms 10s recall queue; recall(id) cancels before commit.
+  const c1 = await gate.confirm({ digest: env1.digest, payload: env1.payload });
+  assert.equal(c1.status, 'pending');
+  assert.equal(c1.deferMs, 10_000);
+  assert.equal(gate.snapshot().pendingCount, 1);
+
+  const rec1 = gate.recall('op-1');
+  assert.equal(rec1.ok, true);
+  assert.equal(rec1.status, 'recalled');
+  assert.deepEqual(recalledSeals, ['op-1']);
+  assert.equal(gate.snapshot().pendingCount, 0);
+
+  // Confirm a second seal and flush() to commit immediately.
+  const env2 = await gate.prepare({ id: 'op-2', payload: 'Deploy worker' }, 'Deploy Sign-Off');
+  const c2 = await gate.confirm({ digest: env2.digest, payload: env2.payload });
+  assert.equal(c2.status, 'pending');
+  const flushed = gate.flush();
+  assert.equal(flushed.ok, true);
+  assert.deepEqual(flushed.committedIds, ['op-2']);
+  assert.deepEqual(committedSeals, ['op-2']);
+  assert.equal(gate.snapshot().committedCount, 1);
+
+  // Immediate commit when deferMs: 0.
+  const env3 = await gate.prepare({ id: 'op-3', payload: 'Immediate op' }, 'Immediate');
+  const c3 = await gate.confirm({ digest: env3.digest, payload: env3.payload, deferMs: 0 });
+  assert.equal(c3.status, 'committed');
+  assert.equal(c3.deferMs, 0);
+  assert.deepEqual(committedSeals, ['op-2', 'op-3']);
+
+  gate.dispose();
+  assert.equal(gate.snapshot().disposed, true);
 });
