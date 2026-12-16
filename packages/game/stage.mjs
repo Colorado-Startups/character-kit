@@ -79,6 +79,7 @@ export function validateGlbBuffer(input, customLimits = {}) {
   }
 
   let offset = 12;
+  let chunkIndex = 0;
   let doc = null;
   let binLength = 0;
   let hasBin = false;
@@ -102,16 +103,27 @@ export function validateGlbBuffer(input, customLimits = {}) {
     }
 
     if (chunkType === CHUNK_JSON) {
-      try {
-        const jsonText = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(bodyStart, bodyEnd));
-        doc = JSON.parse(jsonText);
-      } catch (err) {
-        errors.push(`Invalid JSON chunk: ${err instanceof Error ? err.message : String(err)}`);
+      if (chunkIndex !== 0 || doc !== null) {
+        errors.push('JSON chunk must appear first and only once in GLB 2.0');
+      } else {
+        try {
+          const jsonText = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(bodyStart, bodyEnd));
+          doc = JSON.parse(jsonText);
+        } catch (err) {
+          errors.push(`Invalid JSON chunk: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
     } else if (chunkType === CHUNK_BIN) {
-      hasBin = true;
-      binLength = chunkLen;
+      if (chunkIndex !== 1 || hasBin) {
+        errors.push('BIN chunk must appear second and at most once in GLB 2.0');
+      } else {
+        hasBin = true;
+        binLength = chunkLen;
+      }
+    } else if (chunkIndex === 0) {
+      errors.push('First chunk in GLB 2.0 must be JSON');
     }
+    chunkIndex += 1;
     offset = bodyEnd;
   }
 
@@ -123,6 +135,20 @@ export function validateGlbBuffer(input, customLimits = {}) {
   if (String(doc.asset?.version) !== '2.0') {
     errors.push('asset.version must be "2.0"');
   }
+
+  const buffers = Array.isArray(doc.buffers) ? doc.buffers : [];
+  const declaredBuf0Len = (() => {
+    const b0 = buffers[0];
+    if (!b0 || typeof b0 !== 'object' || Array.isArray(b0) || !Number.isInteger(b0.byteLength) || b0.byteLength < 0) {
+      if (hasBin) errors.push('buffer 0 must declare a valid non-negative integer byteLength');
+      return 0;
+    }
+    if (b0.byteLength > binLength) {
+      errors.push(`buffer 0 byteLength ${b0.byteLength} exceeds BIN chunk length ${binLength}`);
+      return binLength;
+    }
+    return b0.byteLength;
+  })();
 
   const bufferViews = Array.isArray(doc.bufferViews) ? doc.bufferViews : [];
   for (let i = 0; i < bufferViews.length; i += 1) {
@@ -141,9 +167,9 @@ export function validateGlbBuffer(input, customLimits = {}) {
       || !Number.isInteger(bvLen)
       || bvOffset < 0
       || bvLen < 0
-      || bvOffset + bvLen > binLength
+      || bvOffset + bvLen > declaredBuf0Len
     ) {
-      errors.push(`bufferView ${i} lies outside binary chunk`);
+      errors.push(`bufferView ${i} lies outside declared buffer 0`);
     }
   }
 
@@ -364,7 +390,8 @@ export function assertStrictCspHtml(html) {
     throw new TypeError('assertStrictCspHtml expects an HTML string');
   }
   const errors = [];
-  const lower = html.toLowerCase();
+  // ASCII-only lowercase fold keeps UTF-16 indices identical to `html` (avoids Turkish dotted I offset drift).
+  const lower = html.replace(/[A-Z]/g, (char) => char.toLowerCase());
   let pos = 0;
 
   while (pos < lower.length) {
@@ -412,6 +439,18 @@ export function assertStrictCspHtml(html) {
     const tagContent = html.slice(lt + 1, gt);
     if (/(?:^|[\s/])on[a-z]+\s*=/i.test(tagContent)) {
       errors.push('Inline on* event handler attributes are forbidden under strict CSP');
+    }
+    const tagName = lower.slice(lt + 1, gt).trimStart().split(/[\s/>]/, 1)[0];
+    if (tagName === 'textarea' || tagName === 'title' || tagName === 'style') {
+      const closeTag = `</${tagName}`;
+      const rawCloseStart = lower.indexOf(closeTag, gt + 1);
+      if (rawCloseStart === -1) {
+        pos = gt + 1;
+      } else {
+        const rawCloseEnd = lower.indexOf('>', rawCloseStart + closeTag.length);
+        pos = rawCloseEnd === -1 ? lower.length : rawCloseEnd + 1;
+      }
+      continue;
     }
     pos = gt + 1;
   }

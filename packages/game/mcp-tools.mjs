@@ -158,6 +158,18 @@ export function createGameMcpTools(options = {}) {
         openWorldHint: false,
       },
       handler: async (args, ctx) => {
+        if (args?.dryRun === true) {
+          if (typeof options.previewAction === 'function') {
+            return options.previewAction(args, ctx);
+          }
+          return {
+            ok: true,
+            dryRun: true,
+            previewOnly: true,
+            action: args.action,
+            targetId: args.targetId ?? null,
+          };
+        }
         if (typeof options.performAction !== 'function') {
           return {
             ok: false,

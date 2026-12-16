@@ -64,6 +64,17 @@ test('validateGlbBuffer accepts valid minimal GLB and rejects corrupt or over-bu
   const badMagicReport = validateGlbBuffer(badMagic);
   assert.equal(badMagicReport.ok, false);
   assert.match(badMagicReport.errors.join(' '), /missing glTF magic/);
+
+  // Swapped chunk order (BIN before JSON) must fail
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  const jsonLen = view.getUint32(12, true);
+  const jsonChunk = glb.slice(12, 20 + jsonLen);
+  const binChunk = glb.slice(20 + jsonLen);
+  const swapped = new Uint8Array(glb.byteLength);
+  swapped.set(glb.slice(0, 12), 0);
+  swapped.set(binChunk, 12);
+  swapped.set(jsonChunk, 12 + binChunk.byteLength);
+  assert.equal(validateGlbBuffer(swapped).ok, false);
 });
 
 test('stage controller and strict CSP HTML checker enforce controls and no inline scripts', () => {
@@ -75,7 +86,7 @@ test('stage controller and strict CSP HTML checker enforce controls and no inlin
   assert.equal(stage.setMode('live'), 'live');
   assert.equal(stage.setCameraAngle(450), 90);
 
-  const cleanHtml = '<!doctype html><html><body><script type="module" src="/app.js"></script></body></html>';
+  const cleanHtml = '<!doctype html><html><body><p>İstanbul</p><textarea>Example: <script src="/x.js"></textarea><script type="module" src="/app.js"></script></body></html>';
   assert.equal(assertStrictCspHtml(cleanHtml).ok, true);
 
   const inlineScriptHtml = '<!doctype html><html><body><script>alert(1)</script></body></html>';
@@ -135,6 +146,24 @@ test('createGameMcpTools integrates directly with createMcpWorkerHandler', async
   assert.equal(listRes.status, 200);
   const listJson = await listRes.json();
   assert.deepEqual(listJson.result.tools.map((t) => t.name), ['game_state', 'game_quests', 'game_guide', 'game_act']);
+
+  const dryRes = await handler(new Request('https://example.workers.dev/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'game_act',
+        arguments: { action: 'complete_quest', targetId: 'q1', evidence: 'dry test', dryRun: true },
+      },
+    }),
+  }));
+  assert.equal(dryRes.status, 200);
+  const dryJson = await dryRes.json();
+  assert.equal(dryJson.result.structuredContent.dryRun, true);
+  assert.equal(quests.isCompleted('q1'), false, 'dryRun must not mutate quest state');
 
   const actRes = await handler(new Request('https://example.workers.dev/mcp', {
     method: 'POST',
