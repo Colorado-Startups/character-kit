@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   AI_CLIENTS,
   CHECKED_AT,
+  DEFAULT_OSS_MODEL_IDS,
+  EXCLUDED_OSS_MODEL_TOKENS,
   filterClientsForApp,
   getClient,
+  getOssTool,
   isAllowedAiClient,
   isBlockedPrcHost,
+  listOssToolsByDomain,
+  OPTIONAL_PAID_ADAPTERS,
+  OSS_CREATIVE_STACK,
+  OSS_STACK_DOMAINS,
   PRC_BLOCKED_DOMAINS,
   REGISTRY_VERSION,
   renderClientRecipe,
   resolveClientId,
+  validateOssModelList,
+  validateOssStackRegistry,
   validateRegistry,
 } from './index.mjs';
 
@@ -210,4 +220,215 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
     }),
     TypeError,
   );
+});
+
+test('registry/oss-stack.json validates cleanly across all 8 non-PRC $0 creative domains', () => {
+  const summary = validateOssStackRegistry();
+  assert.equal(summary.domainCount, 8);
+  assert.equal(summary.toolCount, 21);
+  assert.equal(summary.communityCappedCount, 2);
+  assert.equal(summary.paidAdapterCount, 4);
+  assert.equal(summary.checkedAt, '2026-12-16');
+  assert.equal(OSS_CREATIVE_STACK.schemaVersion, '1.0.0');
+
+  const expectedByDomain = {
+    'game-design': ['godot-mcp', 'bevy', 'rapier-physics'],
+    'character-3d': ['blender-3d', 'shap-e-mit', 'gltf-transform', 'meshoptimizer', 'ktx2-basis'],
+    'rigging-animation': ['blender-rigify'],
+    'images-pbr': ['comfyui-flux-schnell', 'material-maker'],
+    'videos-cutscenes': ['comfyui-mochi-1', 'ffmpeg-webcodecs'],
+    'web-3d-interactivity': ['threejs-webgl', 'babylonjs-webgpu', 'playcanvas-engine'],
+    'vector-2d-ui': ['pixijs-2d', 'rive-oss-runtime', 'thorvg-lottie'],
+    'audio-voice-sfx': ['kokoro-webaudio', 'chatterbox-tts'],
+  };
+
+  assert.deepEqual(OSS_STACK_DOMAINS.map((d) => d.id), Object.keys(expectedByDomain));
+  for (const [domainId, expectedIds] of Object.entries(expectedByDomain)) {
+    const tools = listOssToolsByDomain(domainId);
+    assert.deepEqual(tools.map((t) => t.id), expectedIds);
+    for (const tool of tools) {
+      assert.equal(tool.costUsd, 0);
+      assert.equal(tool.commercialUse, true);
+      assert.equal(tool.checkedAt, '2026-12-16');
+      assert.ok(tool.docUrl.startsWith('https://'));
+      assert.equal(isAllowedAiClient(tool.id), true);
+    }
+  }
+});
+
+test('OSS stack exports are deeply frozen and package.json exports oss-stack.json', () => {
+  assert.equal(Object.isFrozen(OSS_CREATIVE_STACK), true);
+  assert.equal(Object.isFrozen(OSS_STACK_DOMAINS), true);
+  assert.equal(Object.isFrozen(DEFAULT_OSS_MODEL_IDS), true);
+  assert.equal(Object.isFrozen(OPTIONAL_PAID_ADAPTERS), true);
+  assert.equal(Object.isFrozen(EXCLUDED_OSS_MODEL_TOKENS), true);
+  assert.equal(Object.isFrozen(OSS_CREATIVE_STACK.communityCappedOptional), true);
+
+  for (const domain of OSS_STACK_DOMAINS) {
+    assert.equal(Object.isFrozen(domain), true);
+    assert.equal(Object.isFrozen(domain.tools), true);
+    for (const tool of domain.tools) {
+      assert.equal(Object.isFrozen(tool), true);
+    }
+  }
+  for (const adapter of Object.values(OPTIONAL_PAID_ADAPTERS)) {
+    assert.equal(Object.isFrozen(adapter), true);
+    assert.equal(Object.isFrozen(adapter.ossDefaultIds), true);
+  }
+  for (const entry of OSS_CREATIVE_STACK.communityCappedOptional) {
+    assert.equal(Object.isFrozen(entry), true);
+  }
+
+  assert.throws(() => {
+    DEFAULT_OSS_MODEL_IDS.push('extra');
+  }, TypeError);
+  assert.throws(() => {
+    OPTIONAL_PAID_ADAPTERS.meshy3d.enabledByDefault = true;
+  }, TypeError);
+
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.exports['./registry/oss-stack.json'], './registry/oss-stack.json');
+});
+
+test('DEFAULT_OSS_MODEL_IDS, communityCappedOptional, and optionalPaidAdapters enforce OSS-first defaults', () => {
+  assert.deepEqual([...DEFAULT_OSS_MODEL_IDS], [
+    'blender-3d',
+    'blender-rigify',
+    'comfyui-flux-schnell',
+    'shap-e-mit',
+    'comfyui-mochi-1',
+    'threejs-webgl',
+    'pixijs-2d',
+    'godot-mcp',
+    'kokoro-webaudio',
+  ]);
+  const validatedDefaults = validateOssModelList(DEFAULT_OSS_MODEL_IDS);
+  assert.equal(validatedDefaults.length, 9);
+
+  assert.deepEqual(
+    OSS_CREATIVE_STACK.communityCappedOptional.map((entry) => entry.id),
+    ['ltx-video', 'ltx-2'],
+  );
+  for (const entry of OSS_CREATIVE_STACK.communityCappedOptional) {
+    assert.equal(entry.enabledByDefault, false);
+    assert.equal(entry.revenueCapLabel, '<$10M');
+    assert.equal(entry.revenueCapUsd, 10000000);
+    assert.equal(entry.costUsd, 0);
+  }
+  assert.equal(getOssTool('ltx-video')?.revenueCapLabel, '<$10M');
+  assert.equal(getOssTool('ltx-2')?.enabledByDefault, false);
+
+  assert.deepEqual(Object.keys(OPTIONAL_PAID_ADAPTERS), [
+    'meshy3d',
+    'riveEditor',
+    'elevenLabs',
+    'suno',
+  ]);
+  for (const adapter of Object.values(OPTIONAL_PAID_ADAPTERS)) {
+    assert.equal(adapter.enabledByDefault, false);
+    assert.ok(adapter.ossDefaultIds.length > 0);
+    for (const ossId of adapter.ossDefaultIds) {
+      const tool = getOssTool(ossId);
+      assert.ok(tool, `expected OSS default ${ossId} to exist`);
+      assert.equal(tool.costUsd, 0);
+    }
+  }
+});
+
+test('getOssTool, listOssToolsByDomain, and validateOssModelList handle edge cases and reject excluded models', () => {
+  assert.equal(getOssTool(' Blender-3D ')?.id, 'blender-3d');
+  assert.equal(getOssTool('unknown-tool'), null);
+  assert.equal(getOssTool(123), null);
+  assert.equal(getOssTool('bad\uD800id'), null);
+
+  assert.deepEqual(listOssToolsByDomain('unknown-domain'), []);
+  assert.equal(Object.isFrozen(listOssToolsByDomain('unknown-domain')), true);
+  assert.deepEqual(listOssToolsByDomain(null), []);
+
+  const deduped = validateOssModelList(['blender-3d', 'BLENDER-3D', 'godot-mcp']);
+  assert.deepEqual(deduped.map((t) => t.id), ['blender-3d', 'godot-mcp']);
+
+  assert.deepEqual(validateOssModelList(['ltx-video', 'ltx-2']).map((t) => t.id), ['ltx-video', 'ltx-2']);
+  assert.throws(
+    () => validateOssModelList(['ltx-video'], { allowCommunityCapped: false }),
+    TypeError,
+  );
+
+  for (const badList of [[], null, 'blender-3d', [''], ['   '], [123], ['bad\x00id'], ['bad\uD800id'], ['bad\uDC00id']]) {
+    assert.throws(() => validateOssModelList(badList), TypeError);
+  }
+
+  for (const excluded of [
+    'trellis',
+    'comfyui-trellis-mit',
+    'unirig',
+    'omnigen2',
+    'hunyuan3d',
+    'triposf',
+    'kling',
+    'hailuo',
+    'vidu',
+    'wan2.1',
+    'wan-2.1',
+    'deepseek',
+    'qwen',
+    'example.cn',
+    'https://chat.deepseek.com/model',
+    'flux-1-dev',
+    'FLUX.1 [dev]',
+    'flux-dev',
+    'piper1-gpl',
+  ]) {
+    assert.ok(EXCLUDED_OSS_MODEL_TOKENS.length > 0);
+    assert.throws(
+      () => validateOssModelList([excluded]),
+      /Excluded PRC or non-commercial/,
+      `expected ${excluded} to be rejected`,
+    );
+  }
+
+  assert.throws(() => validateOssModelList(['unknown-oss-tool']), /Unknown OSS creative stack tool ID/);
+});
+
+test('validateOssStackRegistry rejects malformed entries, http:// docUrls, PRC hosts, and enabledByDefault overrides', () => {
+  const clone = () => structuredClone(OSS_CREATIVE_STACK);
+
+  const badHttp = clone();
+  badHttp.domains[0].tools[0].docUrl = 'http://docs.godotengine.org';
+  assert.throws(() => validateOssStackRegistry(badHttp), TypeError);
+
+  const badPrc = clone();
+  badPrc.domains[0].tools[0].docUrl = 'https://docs.example.cn';
+  assert.throws(() => validateOssStackRegistry(badPrc), TypeError);
+
+  const badCapped = clone();
+  badCapped.communityCappedOptional[0].enabledByDefault = true;
+  assert.throws(() => validateOssStackRegistry(badCapped), TypeError);
+
+  const badPaid = clone();
+  badPaid.optionalPaidAdapters.meshy3d.enabledByDefault = true;
+  assert.throws(() => validateOssStackRegistry(badPaid), TypeError);
+
+  const badCost = clone();
+  badCost.domains[1].tools[0].costUsd = 10;
+  assert.throws(() => validateOssStackRegistry(badCost), TypeError);
+
+  const badCappedCommercial = clone();
+  badCappedCommercial.communityCappedOptional[0].commercialUse = false;
+  assert.throws(() => validateOssStackRegistry(badCappedCommercial), TypeError);
+
+  const missingPaidAdapter = clone();
+  delete missingPaidAdapter.optionalPaidAdapters.suno;
+  assert.throws(() => validateOssStackRegistry(missingPaidAdapter), TypeError);
+
+  for (const mutateDate of [
+    (s) => { s.checkedAt = ['2026-12-16']; },
+    (s) => { s.domains[0].tools[0].checkedAt = ['2026-12-16']; },
+    (s) => { s.communityCappedOptional[0].checkedAt = ['2026-12-16']; },
+    (s) => { s.optionalPaidAdapters.suno.checkedAt = ['2026-12-16']; },
+  ]) {
+    const badDate = clone();
+    mutateDate(badDate);
+    assert.throws(() => validateOssStackRegistry(badDate), TypeError);
+  }
 });
