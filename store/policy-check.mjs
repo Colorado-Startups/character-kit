@@ -334,7 +334,7 @@ export function validateStoreApp(appDir, opts = {}) {
         errors.push('AppxManifest.xml retains unsubstituted {{...}} placeholder');
       }
       if (existsSync(cargoPath)) {
-        const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri, windowsArch);
+        const validExes = cargoExecutableNames(readFileSync(cargoPath, 'utf8'), srcTauri);
         const FOUNDATION_NS = 'http://schemas.microsoft.com/appx/manifest/foundation/windows10';
         const appElements = xmlElements.filter(
           (el) =>
@@ -578,7 +578,7 @@ export function evalWindowsCfgKv(key, val, windowsArch = 'x64') {
   return false;
 }
 
-function isWindowsTargetClause(rawClause, windowsArch = 'x64') {
+export function isWindowsTargetClause(rawClause, windowsArch = 'x64') {
   const clause = unquoteTomlKeyPart(rawClause);
   if (!clause.startsWith('cfg(') || !clause.endsWith(')')) {
     if (!/windows/i.test(clause) || /(?:unix|linux|macos|darwin|apple|wasm)/i.test(clause)) {
@@ -631,23 +631,23 @@ function isWindowsTargetClause(rawClause, windowsArch = 'x64') {
   return res === true && pos === tokens.length;
 }
 
-function classifyDepsSection(section, windowsArch = 'x64') {
-  if (section === '[dependencies]') return { isWinDeps: true, depName: '' };
+function classifyOptionalDepSection(section) {
+  if (section === '[dependencies]') return { isDeps: true, depName: '' };
   const depSub = /^\[dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
-  if (depSub) return { isWinDeps: true, depName: depSub[1] };
+  if (depSub) return { isDeps: true, depName: depSub[1] };
   const targetDeps = /^\[target\.(.+)\.dependencies\]$/.exec(section);
-  if (targetDeps && isWindowsTargetClause(targetDeps[1], windowsArch)) return { isWinDeps: true, depName: '' };
+  if (targetDeps) return { isDeps: true, depName: '' };
   const targetSub = /^\[target\.(.+)\.dependencies\.([A-Za-z0-9_-]+)\]$/.exec(section);
-  if (targetSub && isWindowsTargetClause(targetSub[1], windowsArch)) return { isWinDeps: true, depName: targetSub[2] };
-  return { isWinDeps: false, depName: '' };
+  if (targetSub) return { isDeps: true, depName: targetSub[2] };
+  return { isDeps: false, depName: '' };
 }
 
-function cargoExecutableNames(cargoToml, srcTauriDir = '', windowsArch = 'x64') {
+function cargoExecutableNames(cargoToml, srcTauriDir = '') {
   let section = '';
   let pkgName = '';
   let autobins = true;
   const featureMap = new Map();
-  const windowsOptionalDeps = new Set();
+  const optionalDeps = new Set();
   const suppressedImplicit = new Set();
   const bins = [];
   let currentBin = null;
@@ -674,11 +674,11 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '', windowsArch = 'x64') 
         currentBin.requiredFeatures = parseTomlStringArray(rawVal);
       }
     } else {
-      const { isWinDeps, depName } = classifyDepsSection(section, windowsArch);
-      if (isWinDeps && !depName && /\boptional\s*=\s*true\b/.test(rawVal)) {
-        windowsOptionalDeps.add(key);
-      } else if (isWinDeps && depName && key === 'optional' && rawVal.trim() === 'true') {
-        windowsOptionalDeps.add(depName);
+      const { isDeps, depName } = classifyOptionalDepSection(section);
+      if (isDeps && !depName && /\boptional\s*=\s*true\b/.test(rawVal)) {
+        optionalDeps.add(key);
+      } else if (isDeps && depName && key === 'optional' && rawVal.trim() === 'true') {
+        optionalDeps.add(depName);
       }
     }
   };
@@ -724,7 +724,7 @@ function cargoExecutableNames(cargoToml, srcTauriDir = '', windowsArch = 'x64') 
   }
 
   const implicitOptionalFeatures = new Set(
-    [...windowsOptionalDeps].filter((d) => !suppressedImplicit.has(d))
+    [...optionalDeps].filter((d) => !suppressedImplicit.has(d))
   );
   const enabledFeatures = new Set();
   const queue = featureMap.has('default') ? ['default'] : [];
