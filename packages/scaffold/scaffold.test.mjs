@@ -86,14 +86,16 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles['package.json']);
     assert.ok(res.engineFiles[`blueprints/sample-${archetype}.yaml`]);
     assert.ok(res.engineFiles['worker/src/index.mjs']);
-    assert.ok(res.engineFiles['worker/src/index.mjs'].includes('DUAL_SPEC_PROTOCOL_VERSIONS'));
+    assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createMcpWorkerHandler'));
+    assert.equal(res.engineFiles['worker/src/index.mjs'].includes('protocolVersions'), false);
     assert.ok(res.engineFiles['game/public/index.html']);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/Cargo.toml']);
     assert.ok(res.storeProFiles['product.lock']);
     assert.ok(res.storeProFiles['app/src-tauri/tauri.conf.json']);
-    assert.ok(res.storeProFiles['app/src/approve.html']);
-    assert.ok(res.storeProFiles['app/src/approve.js']);
-    assert.ok(res.storeProFiles['scripts/prepare-bundle.mjs']);
+    assert.ok(res.storeProFiles['app/src/approve.html'].includes('http://ipc.localhost'));
+    assert.ok(res.storeProFiles['app/src/approve.js'].includes('plugin:character-kit|approve_ready'));
+    assert.ok(res.storeProFiles['app/src/approve.js'].includes('plugin:character-kit|approve_answer'));
+    assert.ok(res.storeProFiles['scripts/prepare-bundle.mjs'].includes('--source'));
     assert.ok(res.storeProFiles['app/test/store.test.mjs'].includes('validateStoreApp'));
 
     const mainCap = JSON.parse(res.storeProFiles['app/src-tauri/capabilities/main.json']);
