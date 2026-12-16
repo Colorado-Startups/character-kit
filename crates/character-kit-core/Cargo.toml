@@ -1,7 +1,7 @@
 [package]
 name = "character-kit-core"
 version = "0.1.0"
-description = "Shared native logic for the Colorado Startups character apps: sign-in, with Cloudflare, GitHub and deploy to follow"
+description = "Shared native logic for the Colorado Startups character apps: OAuth, Cloudflare deploy, GitHub device flow, secrets, approval gate, and client registry"
 publish = false
 edition.workspace = true
 rust-version.workspace = true

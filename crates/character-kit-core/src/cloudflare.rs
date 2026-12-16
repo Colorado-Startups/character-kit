@@ -261,6 +261,23 @@ pub fn validate_secret_name(name: &str) -> Result<&str, DeployError> {
     Ok(trimmed)
 }
 
+/// Validates an optional relative Worker health-check path, defaulting `None` or blank to `/api/health`.
+pub fn validate_health_path(raw: Option<&str>) -> Result<String, DeployError> {
+    let Some(path) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Ok(String::from("/api/health"));
+    };
+    if !path.starts_with('/')
+        || path.contains("//")
+        || path.contains("..")
+        || path
+            .chars()
+            .any(|c| matches!(c, '@' | '?' | '#' | '\\') || c.is_whitespace() || c.is_control())
+    {
+        return Err(DeployError::Local(String::from("Invalid Worker health path")));
+    }
+    Ok(path.to_owned())
+}
+
 /// First 32 lowercase hex characters of SHA-256 over raw asset bytes.
 pub fn asset_hash_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
@@ -342,7 +359,8 @@ fn random_boundary(prefix: &str) -> Result<String, DeployError> {
     Ok(out)
 }
 
-/// Polls `{url}{path}` until it returns HTTP 2xx JSON (and matches `expected_issuer` if provided).
+/// Polls `{url}{path}` with unauthenticated GETs until it returns HTTP 2xx JSON (and matches
+/// `expected_issuer` if provided).
 pub async fn wait_for_health(
     http: &reqwest::Client,
     url: &str,
@@ -352,7 +370,7 @@ pub async fn wait_for_health(
     gap: Duration,
 ) -> Result<Value, String> {
     let clean_url = url.trim_end_matches('/');
-    let clean_path = if path.starts_with('/') { path.to_owned() } else { format!("/{path}") };
+    let clean_path = validate_health_path(Some(path)).map_err(|e| e.to_string())?;
     let target = format!("{clean_url}{clean_path}");
     let mut last_reason = String::from("no try was made");
     for attempt in 0..tries {
@@ -1758,6 +1776,56 @@ mod tests {
             .unwrap();
             assert_eq!(got["ok"], json!(true));
             handle.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn validate_health_path_defaults_and_rejects_unsafe_paths() {
+        assert_eq!(validate_health_path(None).unwrap(), "/api/health");
+        assert_eq!(validate_health_path(Some("")).unwrap(), "/api/health");
+        assert_eq!(validate_health_path(Some("   \t\n ")).unwrap(), "/api/health");
+        assert_eq!(validate_health_path(Some("/healthz")).unwrap(), "/healthz");
+        assert_eq!(
+            validate_health_path(Some("/.well-known/oauth-authorization-server")).unwrap(),
+            "/.well-known/oauth-authorization-server"
+        );
+
+        for bad in [
+            "api/health",
+            "//evil.example/health",
+            "/api//health",
+            "/@evil",
+            "/api/health?token=secret",
+            "/api/health#frag",
+            "/../secret",
+            "/api/..",
+            "/api\\health",
+            "/api/health check",
+            " /api/health",
+            "/api/health\n",
+            "/api/health\x00",
+            "/api/health\x1f",
+            "/api/health\x7f",
+        ] {
+            assert!(validate_health_path(Some(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn wait_for_health_rejects_invalid_path_before_request() {
+        run(async {
+            let http = reqwest::Client::new();
+            let err = wait_for_health(
+                &http,
+                "https://demo.co.workers.dev",
+                "//evil.example/health",
+                None,
+                1,
+                Duration::from_millis(1),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err, "Invalid Worker health path");
         });
     }
 

@@ -57,6 +57,8 @@ pub struct CfDeployRequest {
     #[serde(default)]
     pub d1_name: Option<String>,
     #[serde(default)]
+    pub health_path: Option<String>,
+    #[serde(default)]
     pub secret_keys: Vec<String>,
     #[serde(default)]
     pub adding_crons: usize,
@@ -237,6 +239,8 @@ pub async fn cf_deploy<R: Runtime>(
     let bundle = Bundle::from_json(bundle_raw).map_err(|e| e.to_string())?;
     let clean_script =
         cloudflare::validate_script_name(&req.script_name).map_err(|e| e.to_string())?;
+    let health_path =
+        cloudflare::validate_health_path(req.health_path.as_deref()).map_err(|e| e.to_string())?;
 
     let mut secret_pairs: Vec<(String, String)> = Vec::new();
     for key in &req.secret_keys {
@@ -291,6 +295,7 @@ pub async fn cf_deploy<R: Runtime>(
         "d1BindingName": clean_d1_name.as_ref().map(|_| bundle.d1_binding_name()),
         "reusesExistingD1": existing_d1.is_some(),
         "migrationCount": bundle.migrations.len(),
+        "healthPath": health_path,
         "secretNames": secret_names,
         "warnings": limits.warnings,
     });
@@ -336,7 +341,7 @@ pub async fn cf_deploy<R: Runtime>(
     cloudflare::wait_for_health(
         &state.http,
         &worker_url,
-        "/api/health",
+        &health_path,
         None,
         HEALTH_WAIT_TRIES,
         HEALTH_WAIT_GAP,
