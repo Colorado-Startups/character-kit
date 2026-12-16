@@ -392,6 +392,8 @@ jobs:
           $xml = Get-Content (Join-Path $env:APP $env:MANIFEST) -Raw
           foreach ($key in $values.Keys) { $xml = $xml.Replace($key, [Security.SecurityElement]::Escape($values[$key])) }
           if ($xml -match '\{\{[A-Z_]+\}\}') { throw "AppxManifest.xml still has a placeholder: $($Matches[0])" }
+          $xml = $xml -creplace 'ProcessorArchitecture\s*=\s*(["''])arm64\1', 'ProcessorArchitecture="x64"'
+          if ($xml -cnotmatch 'ProcessorArchitecture\s*=\s*(["''])x64\1') { throw 'AppxManifest.xml must declare ProcessorArchitecture="x64" or "arm64" for x64 MSIX' }
           Set-Content (Join-Path $layout 'AppxManifest.xml') $xml -Encoding utf8NoBOM
           $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Where-Object { $_.Directory.Parent.Name -as [version] } | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
           if (-not $makeappx) { throw 'makeappx.exe is not on this runner' }
