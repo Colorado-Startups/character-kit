@@ -258,13 +258,22 @@ export function validateBlueprint(input) {
     errors.push('assetPipelines.ossFirst must remain true');
   }
   const paidRaw = isPlainObject(rawPipelines.optionalPaidAdapters) ? rawPipelines.optionalPaidAdapters : {};
+  const excludedTokens = ['trellis', 'unirig', 'omnigen2', 'hunyuan3d', 'triposf', 'flux.1-dev', 'flux-dev', 'piper1-gpl'];
+  const requestedModels =
+    Array.isArray(rawPipelines.models) && rawPipelines.models.length > 0
+      ? rawPipelines.models.map((m) => String(m))
+      : ['blender-3d', 'blender-rigify', 'comfyui-flux-schnell', 'shap-e-mit', 'threejs-webgl', 'kokoro-webaudio'];
+  for (const modelId of requestedModels) {
+    const lower = modelId.toLowerCase();
+    for (const token of excludedTokens) {
+      if (lower.includes(token)) {
+        errors.push(`assetPipelines.models entry "${modelId}" uses excluded non-commercial or PRC-origin model "${token}"`);
+      }
+    }
+  }
   const assetPipelines = Object.freeze({
     ossFirst: true,
-    models: Object.freeze(
-      Array.isArray(rawPipelines.models) && rawPipelines.models.length > 0
-        ? rawPipelines.models.map((m) => String(m))
-        : ['blender-3d', 'comfyui-trellis-mit', 'threejs-webgl', 'stable-audio-open'],
-    ),
+    models: Object.freeze(requestedModels),
     optionalPaidAdapters: Object.freeze({
       meshy3d: Boolean(paidRaw.meshy3d),
       riveEditor: Boolean(paidRaw.riveEditor),

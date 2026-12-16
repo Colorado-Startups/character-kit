@@ -51,8 +51,26 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
   });
   assert.equal(good.ok, true, good.errors.join('; '));
   assert.equal(good.blueprint.assetPipelines.ossFirst, true);
+  assert.deepEqual(good.blueprint.assetPipelines.models, [
+    'blender-3d',
+    'blender-rigify',
+    'comfyui-flux-schnell',
+    'shap-e-mit',
+    'threejs-webgl',
+    'kokoro-webaudio',
+  ]);
   assert.equal(good.blueprint.assetPipelines.optionalPaidAdapters.meshy3d, false);
   assert.equal(good.blueprint.distribution.storePriceUsd, 99);
+
+  const badModel = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    assetPipelines: { models: ['comfyui-trellis-mit'] },
+  });
+  assert.equal(badModel.ok, false);
+  assert.ok(badModel.errors.some((e) => e.includes('excluded non-commercial or PRC-origin')));
 });
 
 test('scaffoldCharacterApp emits deterministic files across all 5 starter archetypes', () => {
@@ -68,14 +86,30 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles['package.json']);
     assert.ok(res.engineFiles[`blueprints/sample-${archetype}.yaml`]);
     assert.ok(res.engineFiles['worker/src/index.mjs']);
+    assert.ok(res.engineFiles['worker/src/index.mjs'].includes('DUAL_SPEC_PROTOCOL_VERSIONS'));
     assert.ok(res.engineFiles['game/public/index.html']);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/Cargo.toml']);
     assert.ok(res.storeProFiles['product.lock']);
     assert.ok(res.storeProFiles['app/src-tauri/tauri.conf.json']);
+    assert.ok(res.storeProFiles['app/src/approve.html']);
+    assert.ok(res.storeProFiles['app/src/approve.js']);
+    assert.ok(res.storeProFiles['scripts/prepare-bundle.mjs']);
+    assert.ok(res.storeProFiles['app/test/store.test.mjs'].includes('validateStoreApp'));
+
+    const mainCap = JSON.parse(res.storeProFiles['app/src-tauri/capabilities/main.json']);
+    assert.deepEqual(mainCap.permissions, ['core:default', 'character-kit:default']);
+    const approveCap = JSON.parse(res.storeProFiles['app/src-tauri/capabilities/approve.json']);
+    assert.deepEqual(approveCap.permissions, [
+      'core:event:allow-listen',
+      'core:event:allow-unlisten',
+      'character-kit:approve',
+    ]);
 
     // Generated HTML passes strict CSP (zero inline scripts or handlers)
     const csp = assertStrictCspHtml(res.engineFiles['game/public/index.html']);
     assert.equal(csp.ok, true, csp.errors.join('; '));
+    const approveCsp = assertStrictCspHtml(res.storeProFiles['app/src/approve.html']);
+    assert.equal(approveCsp.ok, true, approveCsp.errors.join('; '));
 
     // Generated product.lock passes pin validator with deterministic updated_at
     const parsedLock = JSON.parse(res.storeProFiles['product.lock']);
