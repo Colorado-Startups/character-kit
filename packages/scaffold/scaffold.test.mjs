@@ -71,6 +71,16 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
   });
   assert.equal(badModel.ok, false);
   assert.ok(badModel.errors.some((e) => e.includes('excluded non-commercial or PRC-origin')));
+
+  const badBracketModel = validateBlueprint({
+    id: 'forgemint',
+    name: 'Forgemint',
+    tagline: 'Builds verified startup playbooks.',
+    disclosure: 'Forgemint is an open-source AI agent helper.',
+    assetPipelines: { models: ['FLUX.1 [dev]'] },
+  });
+  assert.equal(badBracketModel.ok, false);
+  assert.ok(badBracketModel.errors.some((e) => e.includes('flux-1-dev')));
 });
 
 test('scaffoldCharacterApp emits deterministic files across all 5 starter archetypes', () => {
@@ -87,15 +97,22 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles[`blueprints/sample-${archetype}.yaml`]);
     assert.ok(res.engineFiles['worker/src/index.mjs']);
     assert.ok(res.engineFiles['worker/src/index.mjs'].includes('createMcpWorkerHandler'));
+    assert.ok(res.engineFiles['worker/src/index.mjs'].includes("ctx?.auth?.via === 'none'"));
     assert.equal(res.engineFiles['worker/src/index.mjs'].includes('protocolVersions'), false);
     assert.ok(res.engineFiles['game/public/index.html']);
+    assert.equal(res.engineFiles['game/public/app.mjs'].includes('@colorado-startups/'), false);
+    assert.ok(res.engineFiles['game/public/app.mjs'].includes('bootCharacterApp'));
+    const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
+    assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/Cargo.toml']);
     assert.ok(res.storeProFiles['product.lock']);
     assert.ok(res.storeProFiles['app/src-tauri/tauri.conf.json']);
-    assert.ok(res.storeProFiles['app/src/approve.html'].includes('http://ipc.localhost'));
+    assert.match(res.storeProFiles['app/src/approve.html'], /http-equiv="Content-Security-Policy"/);
+    assert.ok(res.storeProFiles['app/src/approve.html'].includes("default-src 'self' ipc:"));
     assert.ok(res.storeProFiles['app/src/approve.js'].includes('plugin:character-kit|approve_ready'));
     assert.ok(res.storeProFiles['app/src/approve.js'].includes('plugin:character-kit|approve_answer'));
     assert.ok(res.storeProFiles['scripts/prepare-bundle.mjs'].includes('--source'));
+    assert.ok(res.storeProFiles['.github/workflows/store-build.yml'].includes('bundle-script: ""'));
     assert.ok(res.storeProFiles['app/test/store.test.mjs'].includes('validateStoreApp'));
 
     const mainCap = JSON.parse(res.storeProFiles['app/src-tauri/capabilities/main.json']);

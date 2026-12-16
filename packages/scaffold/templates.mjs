@@ -164,7 +164,7 @@ export function createAppState() {
   };
 }
 
-export function createWorkerHandler() {
+export function createWorkerHandler(opts = {}) {
   const state = createAppState();
   const gameTools = createGameMcpTools({
     getState: () => state.snapshot(),
@@ -174,7 +174,13 @@ export function createWorkerHandler() {
       action: args.action,
       targetId: args.targetId ?? null,
     }),
-    performAction: (args) => {
+    performAction: (args, ctx) => {
+      if (ctx?.auth?.via === 'none') {
+        return {
+          ok: false,
+          error: 'Live mutations require configured auth; use dryRun: true in public sample mode.',
+        };
+      }
       if (args.action === 'complete_quest' && args.targetId && args.evidence) {
         return { ok: true, result: state.quests.completeQuest(String(args.targetId), String(args.evidence)) };
       }
@@ -197,7 +203,7 @@ ${customToolBlock}
       version: '0.1.0',
     },
     tools: [...gameTools, ...domainTools],
-    auth: { mode: 'none' },
+    auth: opts.auth ?? { mode: 'none' },
   });
 }
 
@@ -288,21 +294,85 @@ body {
 
 function buildStageAppJs(bp) {
   return `// SPDX-License-Identifier: Apache-2.0
-import { createWizardState, WIZARD_STEPS } from '@colorado-startups/character-kit/app';
-import { createBossAuditEngine, createQuestEngine, createStageController } from '@colorado-startups/character-kit/game';
+// Browser-safe setup stage & Boss Audit controller (zero bare module imports).
 
-export function bootCharacterApp() {
-  const wizard = createWizardState();
-  const quests = createQuestEngine(${JSON.stringify(bp.quests)});
-  const bosses = createBossAuditEngine(${JSON.stringify(bp.bossAudits)});
-  const stage = createStageController({ mode: 'sample' });
-  return {
-    steps: WIZARD_STEPS,
-    wizard,
-    quests,
-    bosses,
-    stage,
+const DEFAULT_STEPS = [
+  '1 Connect AI',
+  '2 GitHub',
+  '3 Cloudflare',
+  '4 Pairing Check',
+  '5 Play',
+];
+const QUEST_DEFS = ${JSON.stringify(bp.quests)};
+const BOSS_DEFS = ${JSON.stringify(bp.bossAudits)};
+
+export function bootCharacterApp(doc = globalThis.document) {
+  const state = {
+    mode: 'sample',
+    motionPaused: false,
+    muted: false,
+    stepIndex: 0,
+    steps: DEFAULT_STEPS,
+    quests: QUEST_DEFS,
+    bosses: BOSS_DEFS,
   };
+  if (!doc || typeof doc.getElementById !== 'function') {
+    return state;
+  }
+
+  const wizardEl = doc.getElementById('wizard');
+  if (wizardEl) {
+    wizardEl.textContent = '';
+    const heading = doc.createElement('h2');
+    heading.textContent = '5-Step Guided Setup';
+    wizardEl.appendChild(heading);
+    const list = doc.createElement('ol');
+    for (let i = 0; i < state.steps.length; i += 1) {
+      const li = doc.createElement('li');
+      li.textContent = i === 0 ? \`\${state.steps[i]} (Active)\` : state.steps[i];
+      list.appendChild(li);
+    }
+    wizardEl.appendChild(list);
+  }
+
+  const bossesEl = doc.getElementById('bosses');
+  if (bossesEl) {
+    bossesEl.textContent = '';
+    const heading = doc.createElement('h2');
+    heading.textContent = 'Boss Audits & Quests';
+    bossesEl.appendChild(heading);
+    const list = doc.createElement('ul');
+    for (const boss of state.bosses) {
+      const li = doc.createElement('li');
+      li.textContent = \`[\${boss.shield}] \${boss.title} (+\${boss.xp} XP)\`;
+      list.appendChild(li);
+    }
+    bossesEl.appendChild(list);
+  }
+
+  const sampleBtn = doc.getElementById('sampleToggle');
+  sampleBtn?.addEventListener('click', () => {
+    state.mode = state.mode === 'sample' ? 'live' : 'sample';
+    sampleBtn.textContent = state.mode === 'sample' ? 'Sample Mode: On' : 'Sample Mode: Live';
+  });
+
+  const motionBtn = doc.getElementById('motionToggle');
+  motionBtn?.addEventListener('click', () => {
+    state.motionPaused = !state.motionPaused;
+    motionBtn.textContent = state.motionPaused ? 'Resume motion' : 'Pause motion';
+  });
+
+  const muteBtn = doc.getElementById('muteToggle');
+  muteBtn?.addEventListener('click', () => {
+    state.muted = !state.muted;
+    muteBtn.textContent = state.muted ? 'Unmute audio' : 'Mute audio';
+  });
+
+  return state;
+}
+
+if (typeof globalThis.document !== 'undefined') {
+  bootCharacterApp(globalThis.document);
 }
 `;
 }
@@ -367,8 +437,8 @@ export function generateEngineFiles(bp) {
         clientIds: [...bp.aiClients],
         serverJson: {
           name: `io.github.${bp.repoOwner}/${bp.id}`,
-          title: bp.name,
-          description: bp.tagline,
+          title: bp.name.slice(0, 100),
+          description: bp.tagline.slice(0, 100),
           version: '0.1.0',
           websiteUrl: `https://github.com/${bp.repoOwner}/${bp.id}`,
           repository: {
@@ -472,6 +542,15 @@ export function generateEngineFiles(bp) {
         },
         app: {
           withGlobalTauri: true,
+          windows: [
+            {
+              label: 'main',
+              title: bp.name,
+              width: 1080,
+              height: 760,
+              resizable: true,
+            },
+          ],
           security: {
             csp: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'",
           },
@@ -502,7 +581,7 @@ export function generateEngineFiles(bp) {
       '      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1',
       '        with:',
       '          node-version: "26"',
-      '      - run: npm ci',
+      '      - run: if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi',
       '      - run: npm test',
       '',
     ].join('\n'),
@@ -900,6 +979,7 @@ export function generateStoreProFiles(bp) {
       `    uses: Colorado-Startups/character-kit/.github/workflows/store-build.yml@v${bp.kitVersion}`,
       '    with:',
       '      app-dir: app',
+      '      bundle-script: ""',
       '',
     ].join('\n'),
   };
