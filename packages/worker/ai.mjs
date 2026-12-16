@@ -383,17 +383,17 @@ function validateAudioInput(audio, maxAudioBytes) {
       end -= 1;
     }
 
-    const head = audio.slice(start, Math.min(end, start + 128));
-    if (head.slice(0, 5).toLowerCase() === 'data:') {
-      const markerIdx = head.toLowerCase().indexOf(';base64,');
-      if (markerIdx === -1) {
+    if (audio.slice(start, start + 5).toLowerCase() === 'data:') {
+      const metaWindow = audio.slice(start, Math.min(end, start + 2048));
+      const relCommaIdx = metaWindow.indexOf(',');
+      if (relCommaIdx === -1) {
+        throw new TypeError('audio data URL must include valid metadata ending with ;base64,');
+      }
+      const meta = metaWindow.slice(0, relCommaIdx);
+      if (!meta.toLowerCase().endsWith(';base64') || hasDisallowedControlChars(meta, false)) {
         throw new TypeError('audio data URL must use ;base64, encoding');
       }
-      const prefix = head.slice(0, markerIdx + 8);
-      if (hasDisallowedControlChars(prefix, false)) {
-        throw new TypeError('audio string prefix contains disallowed control characters');
-      }
-      start += prefix.length;
+      start += relCommaIdx + 1;
     }
 
     const cleanLen = end - start;

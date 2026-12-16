@@ -1016,6 +1016,7 @@ test('createWorkersAiClient runs text, json, embed, image, transcribe, and listM
     [1, 2, 3, 4],
     'AQIDBA==',
     'data:audio/wav;base64,AQIDBA==',
+    `data:audio/wav;name=${'x'.repeat(160)};base64,AQIDBA==`,
   ]) {
     const speechRes = await client.transcribe({ audio: audioInput });
     assert.deepEqual(speechRes, {
@@ -1073,6 +1074,7 @@ test('createWorkersAiClient enforces allowlist, PRC exclusions, task matching, b
   await assert.rejects(() => smallAudioClient.transcribe({ audio: 'A'.repeat(100_000) }), RangeError);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: new Uint8Array([1, 2, 3, 4, 5]) }), RangeError);
   await assert.rejects(() => client.transcribe({ audio: 'data:text/plain,hello' }), TypeError);
+  await assert.rejects(() => client.transcribe({ audio: 'data:text/plain,notes;base64,AQID' }), TypeError);
   await assert.rejects(() => client.transcribe({ audio: 'not-base64!' }), TypeError);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: 'ab$d' }), TypeError);
   await assert.rejects(() => smallAudioClient.transcribe({ audio: '====' }), TypeError);
