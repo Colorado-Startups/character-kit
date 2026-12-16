@@ -441,7 +441,7 @@ pub fn validate_branch_name(branch: &str) -> Result<String, GitHubError> {
         || branch.chars().any(|c| {
             c.is_whitespace()
                 || c.is_control()
-                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | '"' | '\'')
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
         })
     {
         return Err(GitHubError::BadInput(String::from("Invalid Git branch name")));
@@ -1126,6 +1126,23 @@ mod tests {
     }
 
     #[test]
+    fn quoted_branch_names_validate_and_serialize_as_workflow_filters() {
+        let quoted = "release/it's-\"quoted\"";
+        assert_eq!(validate_branch_name(quoted).unwrap(), quoted);
+        assert_eq!(validate_branch_name("main\"evil").unwrap(), "main\"evil");
+        assert_eq!(validate_branch_name("it's-main").unwrap(), "it's-main");
+        assert_eq!(
+            format_workflow_branch_filter(&[quoted]).unwrap(),
+            r#"["release/it's-\"quoted\""]"#
+        );
+        assert_eq!(
+            format_workflow_branch_filter(&["main\"evil", "it's-main"]).unwrap(),
+            r#"["main\"evil", "it's-main"]"#
+        );
+        assert_eq!(encode_ref_path(quoted), "release/it's-%22quoted%22");
+    }
+
+    #[test]
     fn validators_enforce_length_traversal_and_branch_safety() {
         assert_eq!(validate_repo_name("my-site-1").unwrap(), "my-site-1");
         let max63 = "a".repeat(63);
@@ -1169,7 +1186,6 @@ mod tests {
         assert_eq!(encode_ref_path("main%23"), "main%2523");
         for bad in [
             "main\nevil",
-            "main\"evil",
             "branch space",
             "-flag",
             "a..b",
@@ -1453,6 +1469,61 @@ mod tests {
                 "PUT /repos/viewer-1/site-one/actions/permissions/workflow"
             );
             assert!(reqs[10].body.contains(r#""can_approve_pull_request_reviews":true"#));
+        });
+    }
+
+    #[test]
+    fn returned_quoted_nested_default_branch_reaches_one_nonforced_ref_update() {
+        run(async {
+            let quoted_branch = "release/it's-\"quoted\"";
+            let encoded_branch = "release/it's-%22quoted%22";
+            let repo_body = format!(
+                r#"{{"full_name":"viewer-1/site-one","html_url":"https://example.invalid/viewer-1/site-one","default_branch":{},"private":true}}"#,
+                serde_json::to_string(quoted_branch).unwrap()
+            );
+            let (base, seen) = serve_mock(vec![
+                MockReply::json("201 Created", &repo_body),
+                MockReply::json("200 OK", r#"{"object":{"sha":"basecommit111"}}"#),
+                MockReply::json("200 OK", r#"{"tree":{"sha":"basetree222"}}"#),
+                MockReply::json("201 Created", r#"{"sha":"newtree333"}"#),
+                MockReply::json("201 Created", r#"{"sha":"newcommit444"}"#),
+                MockReply::json("200 OK", r#"{"object":{"sha":"newcommit444"}}"#),
+            ])
+            .await;
+            let http = reqwest::Client::new();
+            let api = Api::with_base(&http, &base, "tok-1");
+
+            let info = api.ensure_private_repo(None, "site-one", "desc").await.unwrap();
+            assert_eq!(info.default_branch, quoted_branch);
+            let sha = api
+                .seed_files_single_commit(
+                    "viewer-1",
+                    "site-one",
+                    &info.default_branch,
+                    "Seed project",
+                    &[SeedFile { path: String::from("README.md"), content: String::from("# Hi") }],
+                )
+                .await
+                .unwrap();
+            assert_eq!(sha, "newcommit444");
+
+            let reqs = seen.lock().unwrap();
+            assert_eq!(reqs.len(), 6);
+            assert_eq!(reqs[0].method_path, "POST /user/repos");
+            assert_eq!(
+                reqs[1].method_path,
+                format!("GET /repos/viewer-1/site-one/git/ref/heads/{encoded_branch}")
+            );
+            assert_eq!(
+                reqs[5].method_path,
+                format!("PATCH /repos/viewer-1/site-one/git/refs/heads/{encoded_branch}")
+            );
+            let patch_reqs: Vec<_> =
+                reqs.iter().filter(|req| req.method_path.starts_with("PATCH ")).collect();
+            assert_eq!(patch_reqs.len(), 1);
+            let patch_body: Value = serde_json::from_str(&patch_reqs[0].body).unwrap();
+            assert_eq!(patch_body["sha"].as_str(), Some("newcommit444"));
+            assert!(patch_body.get("force").is_none());
         });
     }
 
