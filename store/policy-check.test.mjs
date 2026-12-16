@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { validateStoreApp } from './policy-check.mjs';
+import { evalWindowsCfgKv, validateStoreApp } from './policy-check.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -470,6 +470,68 @@ test('validateStoreApp enforces wildcard window isolation, prefixed approve perm
     assert.ok(bad.errors.some((e) => e.includes('target only approve-* windows')));
     assert.ok(bad.errors.some((e) => e.includes('unsafe-inline')));
     assert.ok(bad.errors.some((e) => e.includes('non-empty Executable')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('evalWindowsCfgKv and validateStoreApp evaluate x64 and arm64 (aarch64) Windows cfg targets', () => {
+  assert.equal(evalWindowsCfgKv('target_arch', 'x86_64'), true);
+  assert.equal(evalWindowsCfgKv('target_arch', 'aarch64'), false);
+  assert.equal(evalWindowsCfgKv('target_arch', 'aarch64', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_arch', 'x86_64', 'arm64'), false);
+  assert.equal(evalWindowsCfgKv('target_feature', 'sse2', 'x64'), true);
+  assert.equal(evalWindowsCfgKv('target_feature', 'neon', 'x64'), false);
+  assert.equal(evalWindowsCfgKv('target_feature', 'neon', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_feature', 'sse2', 'arm64'), false);
+  assert.equal(evalWindowsCfgKv('target_os', 'windows', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_env', 'msvc', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_pointer_width', '64', 'arm64'), true);
+  assert.equal(evalWindowsCfgKv('target_has_atomic', '128', 'arm64'), true);
+  assert.throws(() => evalWindowsCfgKv('target_arch', 'aarch64', 'x86'), RangeError);
+
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-arm64-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    const origCargo = readFileSync(cargoPath, 'utf8');
+    const xmlPath = join(srcTauri, 'windows', 'AppxManifest.xml');
+    const origXml = readFileSync(xmlPath, 'utf8');
+
+    rmSync(join(srcTauri, 'src', 'main.rs'));
+    mkdirSync(join(srcTauri, 'src', 'bin'), { recursive: true });
+    writeFileSync(join(srcTauri, 'src', 'bin', 'helper.rs'), 'fn main() {}\n');
+    writeFileSync(xmlPath, origXml.replace('sample-character.exe', 'viewer.exe'));
+
+    // aarch64 + neon cfg dependencies enable feature-gated Windows ARM64 binary only under windowsArch: 'arm64'.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(all(windows, target_arch = "aarch64", target_feature = "neon"))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir).ok, false);
+    assert.equal(validateStoreApp(dir, { windowsArch: 'x64' }).ok, false);
+    assert.equal(validateStoreApp(dir, { windowsArch: 'arm64' }).ok, true);
+
+    // x86_64 + sse2 cfg dependencies enable feature-gated binary under x64, not arm64.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.'cfg(all(windows, target_arch = "x86_64", target_feature = "sse2"))'.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir, { windowsArch: 'x64' }).ok, true);
+    assert.equal(validateStoreApp(dir, { windowsArch: 'arm64' }).ok, false);
+
+    // Explicit target triple sections follow windowsArch as well.
+    writeFileSync(
+      cargoPath,
+      `${origCargo}\n[target.aarch64-pc-windows-msvc.dependencies]\ngif = { version = "0.13", optional = true }\n\n[features]\ndefault = ["gif"]\n\n[[bin]]\nname = "viewer"\npath = "src/bin/helper.rs"\nrequired-features = ["gif"]\n`
+    );
+    assert.equal(validateStoreApp(dir, { windowsArch: 'x64' }).ok, false);
+    assert.equal(validateStoreApp(dir, { windowsArch: 'arm64' }).ok, true);
+
+    const badArch = validateStoreApp(dir, { windowsArch: 'x86' });
+    assert.equal(badArch.ok, false);
+    assert.ok(badArch.errors.some((e) => e.includes('Invalid windowsArch')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

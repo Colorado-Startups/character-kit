@@ -1,7 +1,7 @@
 name: store-build
 
-# Reusable macOS (.app / signed .pkg) and Windows (unsigned MSIX) Tauri 2 store build.
-# Unsigned runs (`mac`, `windows`) use no secrets; `mac-signed` binds the protected `release`
+# Reusable macOS (.app / signed .pkg) and Windows (unsigned MSIX, x64 and arm64) Tauri 2 store build.
+# Unsigned runs (`mac`, `windows`, `windows-arm64`) use no secrets; `mac-signed` binds the protected `release`
 # environment on `refs/heads/main` to build the signed `.pkg`. Windows produces an unsigned MSIX
 # from `tauri build --no-bundle` + `makeappx.exe` (Microsoft Store re-signs it). Sidecar binaries
 # are signed with `<app-dir>/src-tauri/Sidecar.entitlements` when present.
@@ -12,6 +12,10 @@ on:
         description: Comma-separated with no spaces, from mac and windows
         type: string
         default: mac,windows
+      windows-archs:
+        description: Comma-separated Windows architectures with no spaces (x64, arm64, or x64,arm64)
+        type: string
+        default: "x64"
       signed:
         description: When true, run mac-signed in the protected release environment (main only)
         type: boolean
@@ -83,6 +87,7 @@ jobs:
     env:
       SIGNED: ${{ inputs.signed }}
       PLATFORMS: ${{ inputs.platforms }}
+      WINDOWS_ARCHS: ${{ inputs.windows-archs }}
       GITHUB_CLIENT_ID_ENV: ${{ inputs.github-client-id-env }}
       GITHUB_CLIENT_ID: ${{ inputs.github-client-id }}
     steps:
@@ -99,6 +104,13 @@ jobs:
             exit 1
           fi
           shopt -u nocasematch
+          case "$WINDOWS_ARCHS" in
+            x64|arm64|x64,arm64) ;;
+            *)
+              echo "::error::windows-archs must be x64, arm64, or x64,arm64 (got '$WINDOWS_ARCHS')"
+              exit 1
+              ;;
+          esac
           if [ -n "$GITHUB_CLIENT_ID_ENV" ] && [[ ! "$GITHUB_CLIENT_ID_ENV" =~ ^[A-Z][A-Z0-9_]*_GH_CLIENT_ID$ ]]; then
             echo "::error::github-client-id-env must match ^[A-Z][A-Z0-9_]*_GH_CLIENT_ID\$ (got '$GITHUB_CLIENT_ID_ENV')"
             exit 1
@@ -305,7 +317,7 @@ jobs:
 
   windows:
     needs: validate
-    if: contains(format(',{0},', inputs.platforms), ',windows,')
+    if: contains(format(',{0},', inputs.platforms), ',windows,') && contains(format(',{0},', inputs.windows-archs), ',x64,')
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -392,5 +404,104 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+
+  windows-arm64:
+    needs: validate
+    if: contains(format(',{0},', inputs.platforms), ',windows,') && contains(format(',{0},', inputs.windows-archs), ',arm64,')
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      APP: ${{ inputs.app-dir }}
+      TAURI_CLI: ${{ inputs.tauri-cli }}
+      BUNDLE_SCRIPT: ${{ inputs.bundle-script }}
+      MANIFEST: ${{ inputs.msix-manifest }}
+      IDENTITY_NAME: ${{ inputs.msix-identity-name }}
+      PUBLISHER: ${{ inputs.msix-publisher }}
+      PUBLISHER_DISPLAY_NAME: ${{ inputs.msix-publisher-display-name }}
+      GITHUB_CLIENT_ID_ENV: ${{ inputs.github-client-id-env }}
+      GITHUB_CLIENT_ID: ${{ inputs.github-client-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('package-lock.json') != ''
+        with:
+          node-version: "26"
+          cache: npm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: hashFiles('package-lock.json') == ''
+        with:
+          node-version: "26"
+      - name: Prepare Worker bundle if configured
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:BUNDLE_SCRIPT -and (Test-Path $env:BUNDLE_SCRIPT)) {
+            if (Test-Path 'package-lock.json') {
+              npm ci --ignore-scripts
+              if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+            }
+            node $env:BUNDLE_SCRIPT
+            if ($LASTEXITCODE -ne 0) { throw "$env:BUNDLE_SCRIPT failed with exit code $LASTEXITCODE" }
+          }
+      - name: Export GitHub App client ID for Cargo if provided
+        if: inputs.github-client-id-env != '' && inputs.github-client-id != ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Content -Path $env:GITHUB_ENV -Value "$($env:GITHUB_CLIENT_ID_ENV)=$($env:GITHUB_CLIENT_ID)"
+      - name: Build app with no installer
+        working-directory: ${{ inputs.app-dir }}
+        run: npx --yes "@tauri-apps/cli@$env:TAURI_CLI" build --no-bundle -- --locked
+      - name: Pack MSIX with makeappx and checksums
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $conf = Get-Content "$env:APP/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $parts = $conf.version -split '\.'
+          if ($parts.Count -ne 3 -or ($parts | Where-Object { $_ -notmatch '^\d+$' -or [int]$_ -gt 65535 }) -or [int]$parts[0] -lt 1) {
+            throw "tauri.conf.json version $($conf.version) cannot become a Store version: use x.y.z with x >= 1 and each part <= 65535"
+          }
+          $version = "$($conf.version).0"
+          $unsigned = -not $env:IDENTITY_NAME
+          $values = @{
+            '{{IDENTITY_NAME}}' = $(if ($unsigned) { 'Placeholder.Unregistered' } else { $env:IDENTITY_NAME })
+            '{{PUBLISHER}}' = $(if ($unsigned) { 'CN=Unregistered' } else { $env:PUBLISHER })
+            '{{PUBLISHER_DISPLAY_NAME}}' = $(if ($unsigned) { 'Unregistered' } else { $env:PUBLISHER_DISPLAY_NAME })
+            '{{VERSION}}' = $version
+          }
+          $layout = Join-Path $env:RUNNER_TEMP 'msix'
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          New-Item -ItemType Directory -Force (Join-Path $layout 'Assets'), $out | Out-Null
+          Copy-Item "$env:APP/src-tauri/target/release/*.exe" $layout
+          if (Test-Path "$env:APP/src-tauri/target/release/resources") { Copy-Item -Recurse "$env:APP/src-tauri/target/release/resources" $layout }
+          foreach ($logo in 'Square44x44Logo.png', 'Square150x150Logo.png', 'StoreLogo.png') {
+            Copy-Item "$env:APP/src-tauri/icons/$logo" (Join-Path $layout 'Assets')
+          }
+          $xml = Get-Content (Join-Path $env:APP $env:MANIFEST) -Raw
+          foreach ($key in $values.Keys) { $xml = $xml.Replace($key, [Security.SecurityElement]::Escape($values[$key])) }
+          if ($xml -match '\{\{[A-Z_]+\}\}') { throw "AppxManifest.xml still has a placeholder: $($Matches[0])" }
+          $xml = $xml -creplace 'ProcessorArchitecture\s*=\s*(["''])x64\1', 'ProcessorArchitecture="arm64"'
+          if ($xml -cnotmatch 'ProcessorArchitecture\s*=\s*(["''])arm64\1') { throw 'AppxManifest.xml must declare ProcessorArchitecture="x64" or "arm64" for arm64 MSIX' }
+          Set-Content (Join-Path $layout 'AppxManifest.xml') $xml -Encoding utf8NoBOM
+          $makeappx = @('arm64', 'x64') | ForEach-Object {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$_\makeappx.exe" -ErrorAction SilentlyContinue |
+              Where-Object { $_.Directory.Parent.Name -as [version] } |
+              Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+              Select-Object -First 1
+          } | Select-Object -First 1
+          if (-not $makeappx) { throw 'makeappx.exe is not on this runner' }
+          $name = "$($conf.productName) $($conf.version) arm64$(if ($unsigned) { ' unsigned' }).msix"
+          & $makeappx.FullName pack /d $layout /p (Join-Path $out $name) /o
+          if ($LASTEXITCODE) { throw "makeappx failed: $LASTEXITCODE" }
+          $sums = @(Get-ChildItem $out -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" })
+          Set-Content (Join-Path $out 'SHA256SUMS') $sums -Encoding utf8NoBOM
+          Get-Content (Join-Path $out 'SHA256SUMS')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64
           path: ${{ runner.temp }}/out/
           if-no-files-found: error
