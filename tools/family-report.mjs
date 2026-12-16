@@ -2,7 +2,7 @@
 /**
  * family-report.mjs: the counts the kit is meant to move, read from a folder of clones.
  *
- *   node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]
+ *   node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -app] [--json]
  *
  * It reads each clone at one ref with git, never the working tree, so an uncommitted change does not count.
  * A store app is a repo that holds app/src-tauri/tauri.conf.json. Its engine is the repo whose name is the
@@ -1369,7 +1369,7 @@ export function measure(repos, { ref, suffix }) {
 // ---------- command line ----------
 
 export function parseArgs(argv) {
-  const opts = { root: "", ref: "origin/main", suffix: "-pro", json: false };
+  const opts = { root: "", ref: "origin/main", suffix: "-app", json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") opts.json = true;
@@ -1384,7 +1384,7 @@ export function parseArgs(argv) {
 export function main(argv, { discoverFn = discover, measureFn = measure } = {}) {
   const opts = parseArgs(argv);
   if (!opts) {
-    console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -pro] [--json]");
+    console.error("usage: node tools/family-report.mjs --root DIR [--ref origin/main] [--suffix -app] [--json]");
     return 2;
   }
   const skipped = [];

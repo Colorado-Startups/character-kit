@@ -105,19 +105,23 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
     assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/Cargo.toml']);
-    assert.ok(res.storeProFiles['product.lock']);
-    assert.ok(res.storeProFiles['app/src-tauri/tauri.conf.json']);
-    assert.match(res.storeProFiles['app/src/approve.html'], /http-equiv="Content-Security-Policy"/);
-    assert.ok(res.storeProFiles['app/src/approve.html'].includes("default-src 'self' ipc:"));
-    assert.ok(res.storeProFiles['app/src/approve.js'].includes('plugin:character-kit|approve_ready'));
-    assert.ok(res.storeProFiles['app/src/approve.js'].includes('plugin:character-kit|approve_answer'));
-    assert.ok(res.storeProFiles['scripts/prepare-bundle.mjs'].includes('--source'));
-    assert.ok(res.storeProFiles['.github/workflows/store-build.yml'].includes('bundle-script: ""'));
-    assert.ok(res.storeProFiles['app/test/store.test.mjs'].includes('validateStoreApp'));
+    assert.equal(res.storeAppFiles, res.storeProFiles);
+    assert.ok(res.storeAppFiles['product.lock']);
+    assert.ok(res.storeAppFiles['app/src-tauri/tauri.conf.json']);
+    assert.match(res.storeAppFiles['app/src/approve.html'], /http-equiv="Content-Security-Policy"/);
+    assert.ok(res.storeAppFiles['app/src/approve.html'].includes("default-src 'self' ipc:"));
+    assert.ok(res.storeAppFiles['app/src/approve.js'].includes('plugin:character-kit|approve_ready'));
+    assert.ok(res.storeAppFiles['app/src/approve.js'].includes('plugin:character-kit|approve_answer'));
+    assert.ok(res.storeAppFiles['scripts/prepare-bundle.mjs'].includes('--source'));
+    assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('bundle-script: ""'));
+    assert.ok(res.storeAppFiles['app/test/store.test.mjs'].includes('validateStoreApp'));
 
-    const mainCap = JSON.parse(res.storeProFiles['app/src-tauri/capabilities/main.json']);
+    const storePkg = JSON.parse(res.storeAppFiles['package.json']);
+    assert.equal(storePkg.name, `sample-${archetype}-app`);
+
+    const mainCap = JSON.parse(res.storeAppFiles['app/src-tauri/capabilities/main.json']);
     assert.deepEqual(mainCap.permissions, ['core:default', 'character-kit:default']);
-    const approveCap = JSON.parse(res.storeProFiles['app/src-tauri/capabilities/approve.json']);
+    const approveCap = JSON.parse(res.storeAppFiles['app/src-tauri/capabilities/approve.json']);
     assert.deepEqual(approveCap.permissions, [
       'core:event:allow-listen',
       'core:event:allow-unlisten',
@@ -127,11 +131,11 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     // Generated HTML passes strict CSP (zero inline scripts or handlers)
     const csp = assertStrictCspHtml(res.engineFiles['game/public/index.html']);
     assert.equal(csp.ok, true, csp.errors.join('; '));
-    const approveCsp = assertStrictCspHtml(res.storeProFiles['app/src/approve.html']);
+    const approveCsp = assertStrictCspHtml(res.storeAppFiles['app/src/approve.html']);
     assert.equal(approveCsp.ok, true, approveCsp.errors.join('; '));
 
     // Generated product.lock passes pin validator with deterministic updated_at
-    const parsedLock = JSON.parse(res.storeProFiles['product.lock']);
+    const parsedLock = JSON.parse(res.storeAppFiles['product.lock']);
     assert.equal(parsedLock.updated_at, '2026-12-15T00:00:00Z');
     const lockCheck = validateProductLock(parsedLock, { expectedRepo: `example-org/sample-${archetype}` });
     assert.equal(lockCheck.ok, true, lockCheck.errors.join('; '));
@@ -141,21 +145,21 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     const serverJson = buildServerJson(packCfg.serverJson);
     assert.equal(serverJson.title, `Sample ${archetype}`);
 
-    const appx = res.storeProFiles['app/src-tauri/windows/AppxManifest.xml'];
-    assert.ok(appx.includes(`Executable="sample-${archetype}-pro.exe"`));
+    const appx = res.storeAppFiles['app/src-tauri/windows/AppxManifest.xml'];
+    assert.ok(appx.includes(`Executable="sample-${archetype}-app.exe"`));
     const substitutedAppx = appx
       .replaceAll('{{IDENTITY_NAME}}', 'Placeholder.App')
       .replaceAll('{{VERSION}}', '1.0.0.0')
       .replaceAll('{{PUBLISHER}}', 'CN=Placeholder')
       .replaceAll('{{PUBLISHER_DISPLAY_NAME}}', 'Placeholder');
     assert.equal(/\{\{[A-Za-z0-9_]+\}\}/.test(substitutedAppx), false);
-    assert.ok(res.storeProFiles['app/src-tauri/src/main.rs']);
-    assert.ok(res.storeProFiles['app/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
+    assert.ok(res.storeAppFiles['app/src-tauri/src/main.rs']);
+    assert.ok(res.storeAppFiles['app/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
     assert.ok(res.engineFiles['desktop-linux/src-tauri/src/main.rs']);
     assert.ok(res.engineFiles['desktop-linux/src-tauri/src/lib.rs'].includes('PluginConfig::new'));
 
     // Zero em dashes anywhere in generated files
-    for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeProFiles })) {
+    for (const [path, content] of Object.entries({ ...res.engineFiles, ...res.storeAppFiles })) {
       assert.equal(content.includes('\u2014'), false, `${path} contains forbidden em dash`);
     }
   }

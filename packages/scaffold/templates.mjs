@@ -28,7 +28,7 @@ export function generateBlueprintYaml(bp) {
     `disclosure: ${yamlQuote(bp.disclosure)}`,
     'distribution:',
     `  linux_free: ${bp.distribution.linuxFree}`,
-    `  store_pro: ${bp.distribution.storePro}`,
+    `  store_app: ${bp.distribution.storeApp ?? bp.distribution.storePro}`,
     `  store_price_usd: ${bp.distribution.storePriceUsd}`,
     'asset_pipelines:',
     `  oss_first: ${bp.assetPipelines.ossFirst}`,
@@ -605,13 +605,13 @@ export function generateEngineFiles(bp) {
 }
 
 /**
- * Generates deterministic file contents for an optional private `-pro` Store companion repository.
+ * Generates deterministic file contents for an optional private `-app` Store companion repository.
  */
-export function generateStoreProFiles(bp) {
+export function generateStoreAppFiles(bp) {
   const snake = toSnake(bp.id);
   const safeDisplayName = escapeHtml(`${bp.name} App`);
   const safeDescription = escapeHtml(bp.tagline);
-  const safeExe = escapeHtml(`${bp.id}-pro.exe`);
+  const safeExe = escapeHtml(`${bp.id}-app.exe`);
   const lockJson = formatProductLock({
     repo: `${bp.repoOwner}/${bp.id}`,
     ref: 'main',
@@ -622,7 +622,7 @@ export function generateStoreProFiles(bp) {
   return {
     'package.json': JSON.stringify(
       {
-        name: `${bp.id}-pro`,
+        name: `${bp.id}-app`,
         version: '1.0.0',
         private: true,
         type: 'module',
@@ -648,7 +648,7 @@ export function generateStoreProFiles(bp) {
     ].join('\n'),
     'app/src-tauri/Cargo.toml': [
       '[package]',
-      `name = "${bp.id}-pro"`,
+      `name = "${bp.id}-app"`,
       'version = "1.0.0"',
       `description = ${JSON.stringify(`${bp.name} App: Mac App Store and Microsoft Store setup companion`)}`,
       'edition = "2024"',
@@ -657,7 +657,7 @@ export function generateStoreProFiles(bp) {
       'publish = false',
       '',
       '[lib]',
-      `name = "${snake}_pro_lib"`,
+      `name = "${snake}_app_lib"`,
       'crate-type = ["staticlib", "cdylib", "rlib"]',
       '',
       '[build-dependencies]',
@@ -779,7 +779,7 @@ export function generateStoreProFiles(bp) {
       '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]',
       '',
       'fn main() {',
-      `    ${snake}_pro_lib::run();`,
+      `    ${snake}_app_lib::run();`,
       '}',
       '',
     ].join('\n'),
@@ -944,13 +944,13 @@ export function generateStoreProFiles(bp) {
       "import { fileURLToPath } from 'node:url';",
       "import { validateProductLock } from '@colorado-startups/character-kit/pin';",
       '',
-      `test('${bp.id}-pro product.lock is valid', () => {`,
+      `test('${bp.id}-app product.lock is valid', () => {`,
       "  const raw = JSON.parse(readFileSync(new URL('../../product.lock', import.meta.url), 'utf8'));",
       `  const res = validateProductLock(raw, { expectedRepo: ${JSON.stringify(`${bp.repoOwner}/${bp.id}`)} });`,
       '  assert.equal(res.ok, true, res.errors.join("; "));',
       '});',
       '',
-      `test('${bp.id}-pro Store app passes character-kit policy check', async () => {`,
+      `test('${bp.id}-app Store app passes character-kit policy check', async () => {`,
       "  const policyUrl = new URL('../../node_modules/@colorado-startups/character-kit/store/policy-check.mjs', import.meta.url);",
       "  if (!existsSync(policyUrl)) return;",
       '  const { validateStoreApp } = await import(policyUrl.href);',
@@ -984,3 +984,6 @@ export function generateStoreProFiles(bp) {
     ].join('\n'),
   };
 }
+
+/** Backwards-compatible alias for `generateStoreAppFiles`. */
+export const generateStoreProFiles = generateStoreAppFiles;

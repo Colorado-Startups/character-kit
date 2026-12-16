@@ -215,9 +215,9 @@ const PIN_A = "a".repeat(40);
 const PIN_B = "b".repeat(40);
 
 function seed(root) {
-  makeRepo(root, "Widget App", "https://github.com/example/widget-pro.git", {
+  makeRepo(root, "Widget App", "https://github.com/example/widget-app.git", {
     "app/src-tauri/tauri.conf.json": "{}\n",
-    "app/src-tauri/Cargo.toml": "[package]\nname = \"widget-pro\"\n\n[dependencies.character-kit-core]\ngit = \"https://github.com/example/character-kit\"\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"widget-app\"\n\n[dependencies.character-kit-core]\ngit = \"https://github.com/example/character-kit\"\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(&[\"a\"]))); }\n",
     "app/src-tauri/src/lib.rs": [
       "use std::net::TcpListener;",
@@ -240,9 +240,9 @@ function seed(root) {
     "src/hosts.ts": CLIENT_FILE,
     "package.json": '{ "dependencies": { "@example/character-kit": "1.0.0" } }\n',
   });
-  makeRepo(root, "Gadget App", "https://github.com/example/gadget-pro", {
+  makeRepo(root, "Gadget App", "https://github.com/example/gadget-app", {
     "app/src-tauri/tauri.conf.json": "{}\n",
-    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-pro\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n\n[package.metadata.dependencies.character-kit-core]\nignore = true\n\n[w].dependencies.character-kit-core]\nignore = true\n",
+    "app/src-tauri/Cargo.toml": "[package]\nname = \"gadget-app\"\n\n[dependencies.character-kit-core-extra]\nversion = \"0.1.0\"\n\n[package.metadata.dependencies.character-kit-core]\nignore = true\n\n[w].dependencies.character-kit-core]\nignore = true\n",
     "app/src-tauri/build.rs": "fn main() { tauri_build::build() }\n",
     "app/src-tauri/src/lib.rs": "#[tauri::command]\nfn cf_deploy() {}\n",
   });
@@ -263,9 +263,9 @@ test("the report counts a seeded family", () => {
   try {
     seed(root);
     const repos = discover(root, "origin/main");
-    assert.deepEqual(repos.map((r) => r.name).sort(), ["gadget", "gadget-pro", "site", "widget", "widget-pro"]);
+    assert.deepEqual(repos.map((r) => r.name).sort(), ["gadget", "gadget-app", "site", "widget", "widget-app"]);
 
-    const { rows, detail } = measure(repos, { ref: "origin/main", suffix: "-pro" });
+    const { rows, detail } = measure(repos, { ref: "origin/main", suffix: "-app" });
     const today = Object.fromEntries(rows.map((r) => [r.id, r.today]));
 
     assert.equal(today.apps, "2, 2");
@@ -342,8 +342,8 @@ test("the report counts a seeded family", () => {
     }
 
     assert.ok(CLIENT_LIST_THRESHOLD <= 9, "the seeded client file names nine clients");
-    assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-pro": ["app/src/hosts.ts"] });
-    assert.deepEqual(detail.on_kit, ["widget", "widget-pro"]);
+    assert.deepEqual(detail.client_lists, { widget: ["src/hosts.ts"], "widget-app": ["app/src/hosts.ts"] });
+    assert.deepEqual(detail.on_kit, ["widget", "widget-app"]);
     assert.deepEqual(detail.bare_metadata, ["widget"]);
     assert.deepEqual(detail.unpaired_apps, []);
 
