@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Character App Blueprint validator and starter archetype definitions.
 
-import { AI_CLIENTS, PRC_EXCLUDED_TOKENS } from '../../registry/index.mjs';
+import {
+  AI_CLIENTS,
+  DEFAULT_OSS_MODEL_IDS,
+  PRC_EXCLUDED_TOKENS,
+  validateOssModelList,
+} from '../../registry/index.mjs';
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,39}$/;
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
@@ -9,6 +14,7 @@ const SHA40_RE = /^[0-9a-f]{40}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
 const RESERVED_GAME_TOOLS = new Set(['game_state', 'game_quests', 'game_guide', 'game_act']);
+const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const VALID_ARCHETYPE_IDS = new Set([
   'directory',
@@ -118,6 +124,9 @@ function normalizeQuests(rawQuests, errors) {
       continue;
     }
     const id = checkCleanText(q.id, `quests[${i}].id`, errors);
+    if (id && RESERVED_OBJECT_KEYS.has(id)) {
+      errors.push(`quests[${i}].id "${id}" is reserved`);
+    }
     const title = checkCleanText(q.title, `quests[${i}].title`, errors);
     const xp = Number(q.xp ?? 100);
     if (!Number.isFinite(xp) || xp < 0) {
@@ -151,6 +160,9 @@ function normalizeBossAudits(rawBosses, errors) {
       continue;
     }
     const id = checkCleanText(b.id, `bossAudits[${i}].id`, errors);
+    if (id && RESERVED_OBJECT_KEYS.has(id)) {
+      errors.push(`bossAudits[${i}].id "${id}" is reserved`);
+    }
     const title = checkCleanText(b.title, `bossAudits[${i}].title`, errors);
     const shield = checkCleanText(b.shield, `bossAudits[${i}].shield`, errors);
     const category = typeof b.category === 'string' && b.category.trim() ? b.category.trim() : 'general';
@@ -218,6 +230,21 @@ export function validateBlueprint(input) {
   if (!SEMVER_RE.test(kitVersion)) {
     errors.push('kitVersion must match X.Y.Z semver');
   }
+  let kitCommitSha = null;
+  if (input.kitCommitSha !== undefined && input.kitCommitSha !== null) {
+    if (typeof input.kitCommitSha !== 'string') {
+      errors.push('kitCommitSha must be a 40-character lowercase hex SHA or null');
+    } else {
+      const trimmedKitSha = input.kitCommitSha.trim();
+      if (trimmedKitSha) {
+        if (!SHA40_RE.test(trimmedKitSha)) {
+          errors.push('kitCommitSha must be a 40-character lowercase hex SHA');
+        } else {
+          kitCommitSha = trimmedKitSha;
+        }
+      }
+    }
+  }
   const engineCommitSha = typeof input.engineCommitSha === 'string' && input.engineCommitSha.trim()
     ? input.engineCommitSha.trim()
     : '0'.repeat(40);
@@ -260,22 +287,18 @@ export function validateBlueprint(input) {
     errors.push('assetPipelines.ossFirst must remain true');
   }
   const paidRaw = isPlainObject(rawPipelines.optionalPaidAdapters) ? rawPipelines.optionalPaidAdapters : {};
-  const excludedTokens = ['trellis', 'unirig', 'omnigen2', 'hunyuan3d', 'triposf', 'flux-1-dev', 'flux-dev', 'piper1-gpl'];
-  const requestedModels =
-    Array.isArray(rawPipelines.models) && rawPipelines.models.length > 0
-      ? rawPipelines.models.map((m) => String(m))
-      : ['blender-3d', 'blender-rigify', 'comfyui-flux-schnell', 'shap-e-mit', 'threejs-webgl', 'kokoro-webaudio'];
-  for (const modelId of requestedModels) {
-    const normalized = modelId.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    for (const token of excludedTokens) {
-      if (normalized.includes(token)) {
-        errors.push(`assetPipelines.models entry "${modelId}" uses excluded non-commercial or PRC-origin model "${token}"`);
-      }
+  let requestedModels = DEFAULT_OSS_MODEL_IDS;
+  if (rawPipelines.models !== undefined && !(Array.isArray(rawPipelines.models) && rawPipelines.models.length === 0)) {
+    try {
+      requestedModels = Object.freeze(validateOssModelList(rawPipelines.models).map((tool) => tool.id));
+    } catch (err) {
+      errors.push(`assetPipelines.models: ${err instanceof Error ? err.message : String(err)}`);
+      requestedModels = Object.freeze([]);
     }
   }
   const assetPipelines = Object.freeze({
     ossFirst: true,
-    models: Object.freeze(requestedModels),
+    models: requestedModels,
     optionalPaidAdapters: Object.freeze({
       meshy3d: Boolean(paidRaw.meshy3d),
       riveEditor: Boolean(paidRaw.riveEditor),
@@ -338,6 +361,7 @@ export function validateBlueprint(input) {
       archetype,
       repoOwner,
       kitVersion,
+      kitCommitSha,
       engineCommitSha,
       aiClients,
       distribution: Object.freeze({ linuxFree, storeApp, storePro: storeApp, storePriceUsd }),

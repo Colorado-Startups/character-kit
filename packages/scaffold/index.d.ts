@@ -34,6 +34,7 @@ export interface CharacterAppBlueprintInput {
   archetype?: StarterArchetypeId;
   repoOwner?: string;
   kitVersion?: string;
+  kitCommitSha?: string | null;
   engineCommitSha?: string;
   aiClients?: string[];
   distribution?: {
@@ -68,6 +69,7 @@ export interface CharacterAppBlueprint {
   archetype: StarterArchetypeId;
   repoOwner: string;
   kitVersion: string;
+  kitCommitSha: string | null;
   engineCommitSha: string;
   aiClients: readonly string[];
   distribution: {

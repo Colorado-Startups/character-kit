@@ -16,6 +16,12 @@ function truncateCodePoints(text, maxLen) {
   return Array.from(String(text).toWellFormed()).slice(0, maxLen).join('');
 }
 
+function formatKitWorkflowRef(bp) {
+  return bp.kitCommitSha
+    ? `${bp.kitCommitSha} # v${bp.kitVersion}`
+    : `v${bp.kitVersion}`;
+}
+
 /**
  * Generates a declarative `blueprints/<id>.yaml` configuration file.
  */
@@ -138,39 +144,19 @@ import {
   jsonResponse,
 } from '@colorado-startups/character-kit/worker';
 import {
-  createBossAuditEngine,
   createGameMcpTools,
-  createQuestEngine,
-  createStageController,
-  levelFromXp,
+  createGameSession,
 } from '@colorado-startups/character-kit/game';
 
 export const QUEST_DEFINITIONS = ${JSON.stringify(bp.quests, null, 2)};
 export const BOSS_DEFINITIONS = ${JSON.stringify(bp.bossAudits, null, 2)};
 
 export function createAppState() {
-  const quests = createQuestEngine(QUEST_DEFINITIONS, { demoMode: true });
-  const bosses = createBossAuditEngine(BOSS_DEFINITIONS);
-  const stage = createStageController({ mode: 'sample' });
-
-  return {
-    quests,
-    bosses,
-    stage,
-    snapshot() {
-      const q = quests.snapshot();
-      const b = bosses.snapshot();
-      return {
-        mode: stage.snapshot().mode,
-        xp: q.xp + b.xp,
-        level: levelFromXp(q.xp + b.xp),
-        questDefinitions: QUEST_DEFINITIONS,
-        quests: q,
-        bosses: b,
-        stage: stage.snapshot(),
-      };
-    },
-  };
+  return createGameSession({
+    quests: QUEST_DEFINITIONS,
+    bosses: BOSS_DEFINITIONS,
+    stage: { mode: 'sample' },
+  });
 }
 
 export function createWorkerHandler(opts = {}) {
@@ -191,21 +177,20 @@ export function createWorkerHandler(opts = {}) {
         };
       }
       if (args.action === 'complete_quest' && args.targetId && args.evidence) {
-        return { ok: true, result: state.quests.completeQuest(String(args.targetId), String(args.evidence)) };
+        return { ok: true, result: state.completeQuest(String(args.targetId), String(args.evidence)) };
       }
       if (args.action === 'record_boss_audit' && args.targetId && args.evidence) {
         return {
           ok: true,
-          result: state.bosses.recordAudit(String(args.targetId), {
+          result: state.recordBossAudit(String(args.targetId), {
             passed: typeof args.passed === 'boolean' ? args.passed : true,
             evidence: String(args.evidence),
           }),
         };
       }
       if (args.action === 'toggle_sample_mode') {
-        const nextMode = state.stage.snapshot().mode === 'sample' ? 'live' : 'sample';
-        state.stage.setMode(nextMode);
-        return { ok: true, mode: nextMode };
+        const mode = state.toggleSampleMode();
+        return { ok: true, mode };
       }
       return { ok: false, error: 'unsupported action' };
     },
@@ -312,9 +297,33 @@ function buildStageHtml(bp) {
       <button id="sampleToggle" type="button">Sample Mode: On</button>
       <button id="motionToggle" type="button">Pause motion</button>
       <button id="muteToggle" type="button">Mute audio</button>
+      <button id="audioCueBtn" type="button">Play audio cue</button>
+    </section>
+    <section id="stage" class="panel" aria-label="3D Character Stage">
+      <h2>3D Character Stage</h2>
+      <div class="stage-viewport">
+        <canvas id="stageCanvas" width="480" height="240" aria-label="3D Character Beacon"></canvas>
+      </div>
+      <div class="camera-presets" role="group" aria-label="3D Camera Presets">
+        <button id="presetHero" type="button" data-camera-preset="hero" aria-pressed="true">Hero</button>
+        <button id="presetOrbit" type="button" data-camera-preset="orbit" aria-pressed="false">Orbit</button>
+        <button id="presetInspect" type="button" data-camera-preset="inspect" aria-pressed="false">Inspect</button>
+      </div>
+      <div class="camera-sliders">
+        <label for="cameraZoom">Zoom
+          <input id="cameraZoom" type="range" min="0.5" max="3" step="0.05" value="1" />
+          <output id="cameraZoomValue" for="cameraZoom">1.00x</output>
+        </label>
+        <label for="cameraPitch">Pitch
+          <input id="cameraPitch" type="range" min="-45" max="60" step="1" value="12" />
+          <output id="cameraPitchValue" for="cameraPitch">12 deg</output>
+        </label>
+      </div>
+      <p id="cameraStatus" class="meta">Preset: hero | Angle: 0 deg | Zoom: 1.00x | Pitch: 12 deg</p>
     </section>
     <section id="wizard" class="panel" aria-label="5-Step Setup"></section>
     <section id="bosses" class="panel" aria-label="Boss Audits"></section>
+    <section id="ossStack" class="panel" aria-label="OSS Creative Stack"></section>
   </main>
   <script type="module" src="./app.mjs"></script>
 </body>
@@ -330,6 +339,8 @@ function buildStageCss() {
   --gold: #d97706;
   --paper: #f8fafc;
   --ink: #0f172a;
+  --muted: #475569;
+  --line: #cbd5e1;
 }
 body {
   margin: 0;
@@ -346,25 +357,82 @@ body {
   border-bottom: 2px solid var(--navy);
   padding-bottom: 1rem;
 }
-.controls {
+.controls,
+.camera-presets,
+.camera-sliders {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   margin: 1rem 0;
+  align-items: center;
+}
+button {
+  font: inherit;
+  padding: 0.45rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #ffffff;
+  color: var(--ink);
+  cursor: pointer;
+}
+button[aria-pressed="true"] {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #ffffff;
+}
+.stage-viewport {
+  display: flex;
+  justify-content: center;
+  background: linear-gradient(160deg, #0b163b 0%, #001970 100%);
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+#stageCanvas {
+  width: 100%;
+  max-width: 480px;
+  height: auto;
+  display: block;
+}
+.camera-sliders label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+}
+.meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0.25rem 0 0;
 }
 .panel {
   background: #ffffff;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 1rem;
   margin-bottom: 1rem;
+}
+.oss-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+}
+.oss-badges li {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: var(--navy);
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.85rem;
 }
 `;
 }
 
 function buildStageAppJs(bp) {
   return `// SPDX-License-Identifier: Apache-2.0
-// Browser-safe setup stage & Boss Audit controller (zero bare module imports).
+// Pure Web Standards browser stage, camera preset, WebAudio cue, and OSS stack controller (zero bare imports).
 
 const DEFAULT_STEPS = [
   '1 Connect AI',
@@ -373,8 +441,126 @@ const DEFAULT_STEPS = [
   '4 Pairing Check',
   '5 Play',
 ];
+const CAMERA_PRESETS = {
+  hero: { cameraAngleDeg: 0, cameraZoom: 1, cameraPitchDeg: 12 },
+  orbit: { cameraAngleDeg: 45, cameraZoom: 1.2, cameraPitchDeg: 20 },
+  inspect: { cameraAngleDeg: 15, cameraZoom: 2, cameraPitchDeg: 6 },
+};
+const CUE_PRESETS = {
+  click: [{ type: 'triangle', freq: 880, endFreq: 440, delay: 0, duration: 0.04, gain: 0.06 }],
+  chime: [
+    { type: 'triangle', freq: 523.25, delay: 0, duration: 0.08, gain: 0.08 },
+    { type: 'sine', freq: 783.99, delay: 0.07, duration: 0.14, gain: 0.09 },
+  ],
+};
+const BEACON_VERTICES = [
+  [0, 1, 0],
+  [1, 0, 0],
+  [0, 0, 1],
+  [-1, 0, 0],
+  [0, 0, -1],
+  [0, -1, 0],
+];
+const BEACON_EDGES = [
+  [0, 1], [0, 2], [0, 3], [0, 4],
+  [5, 1], [5, 2], [5, 3], [5, 4],
+  [1, 2], [2, 3], [3, 4], [4, 1],
+];
 const QUEST_DEFS = ${JSON.stringify(bp.quests)};
 const BOSS_DEFS = ${JSON.stringify(bp.bossAudits)};
+const OSS_MODELS = ${JSON.stringify(bp.assetPipelines.models)};
+const OSS_FIRST = ${Boolean(bp.assetPipelines.ossFirst)};
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function createWebAudioPlayer(isMuted) {
+  let audioCtx = null;
+
+  return function playCue(cueName = 'click') {
+    if (isMuted()) return false;
+    const steps = CUE_PRESETS[cueName] || CUE_PRESETS.click;
+    const Ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (typeof Ctor !== 'function') return false;
+    try {
+      if (!audioCtx) {
+        audioCtx = new Ctor();
+      }
+      if (!audioCtx || typeof audioCtx.createOscillator !== 'function' || typeof audioCtx.createGain !== 'function') {
+        return false;
+      }
+      if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        Promise.resolve(audioCtx.resume()).catch(() => {});
+      }
+      const baseTime = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+      for (const step of steps) {
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        const start = baseTime + step.delay;
+        const end = start + step.duration;
+        osc.type = step.type;
+        osc.frequency?.setValueAtTime?.(step.freq, start);
+        if (Number.isFinite(step.endFreq) && step.endFreq > 0) {
+          osc.frequency?.exponentialRampToValueAtTime?.(step.endFreq, end);
+        }
+        gainNode.gain?.setValueAtTime?.(0.0001, start);
+        gainNode.gain?.exponentialRampToValueAtTime?.(step.gain, start + Math.min(0.015, step.duration * 0.25));
+        gainNode.gain?.exponentialRampToValueAtTime?.(0.0001, end);
+        osc.connect(gainNode);
+        if (audioCtx.destination) {
+          gainNode.connect(audioCtx.destination);
+        }
+        osc.start(start);
+        osc.stop(end + 0.01);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+function renderStageCanvas(canvas, state) {
+  const ctx = canvas?.getContext?.('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const yaw = (state.cameraAngleDeg * Math.PI) / 180;
+  const pitch = (state.cameraPitchDeg * Math.PI) / 180;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  const scale = 64 * state.cameraZoom;
+
+  const projected = BEACON_VERTICES.map(([x, y, z]) => {
+    const rx = x * cosY - z * sinY;
+    const rz = x * sinY + z * cosY;
+    const ry = y * cosP - rz * sinP;
+    const depth = y * sinP + rz * cosP + 4;
+    const factor = scale / Math.max(1.2, depth * 0.35);
+    return [w / 2 + rx * factor, h / 2 - ry * factor];
+  });
+
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [a, b] of BEACON_EDGES) {
+    ctx.moveTo(projected[a][0], projected[a][1]);
+    ctx.lineTo(projected[b][0], projected[b][1]);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = '#93c5fd';
+  for (const [px, py] of projected) {
+    ctx.beginPath();
+    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
 
 export function bootCharacterApp(doc = globalThis.document) {
   const state = {
@@ -382,10 +568,19 @@ export function bootCharacterApp(doc = globalThis.document) {
     motionPaused: false,
     muted: false,
     stepIndex: 0,
+    cameraPreset: 'hero',
+    cameraAngleDeg: CAMERA_PRESETS.hero.cameraAngleDeg,
+    cameraZoom: CAMERA_PRESETS.hero.cameraZoom,
+    cameraPitchDeg: CAMERA_PRESETS.hero.cameraPitchDeg,
     steps: DEFAULT_STEPS,
     quests: QUEST_DEFS,
     bosses: BOSS_DEFS,
+    ossModels: OSS_MODELS,
+    ossFirst: OSS_FIRST,
   };
+  const playCue = createWebAudioPlayer(() => state.muted);
+  state.playCue = playCue;
+
   if (!doc || typeof doc.getElementById !== 'function') {
     return state;
   }
@@ -420,23 +615,122 @@ export function bootCharacterApp(doc = globalThis.document) {
     bossesEl.appendChild(list);
   }
 
+  const ossEl = doc.getElementById('ossStack');
+  if (ossEl) {
+    ossEl.textContent = '';
+    const heading = doc.createElement('h2');
+    heading.textContent = state.ossFirst ? 'OSS Creative Stack ($0 First)' : 'Creative Stack';
+    ossEl.appendChild(heading);
+    const note = doc.createElement('p');
+    note.className = 'meta';
+    note.textContent = \`\${state.ossModels.length} non-PRC permissive tools active; optional paid adapters off by default.\`;
+    ossEl.appendChild(note);
+    const list = doc.createElement('ul');
+    list.className = 'oss-badges';
+    for (const modelId of state.ossModels) {
+      const li = doc.createElement('li');
+      li.textContent = modelId;
+      list.appendChild(li);
+    }
+    ossEl.appendChild(list);
+  }
+
+  const stageCanvas = doc.getElementById('stageCanvas');
+  const zoomInput = doc.getElementById('cameraZoom');
+  const zoomOutput = doc.getElementById('cameraZoomValue');
+  const pitchInput = doc.getElementById('cameraPitch');
+  const pitchOutput = doc.getElementById('cameraPitchValue');
+  const cameraStatus = doc.getElementById('cameraStatus');
+  const presetButtons = typeof doc.querySelectorAll === 'function'
+    ? Array.from(doc.querySelectorAll('[data-camera-preset]'))
+    : [];
+
+  const syncStageUi = () => {
+    if (zoomInput) zoomInput.value = String(state.cameraZoom);
+    if (zoomOutput) zoomOutput.textContent = \`\${state.cameraZoom.toFixed(2)}x\`;
+    if (pitchInput) pitchInput.value = String(state.cameraPitchDeg);
+    if (pitchOutput) pitchOutput.textContent = \`\${Math.round(state.cameraPitchDeg)} deg\`;
+    if (cameraStatus) {
+      cameraStatus.textContent = \`Preset: \${state.cameraPreset} | Angle: \${Math.round(state.cameraAngleDeg)} deg | Zoom: \${state.cameraZoom.toFixed(2)}x | Pitch: \${Math.round(state.cameraPitchDeg)} deg\`;
+    }
+    for (const btn of presetButtons) {
+      const isActive = btn.dataset?.cameraPreset === state.cameraPreset;
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+    renderStageCanvas(stageCanvas, state);
+  };
+
+  for (const btn of presetButtons) {
+    btn.addEventListener('click', () => {
+      const presetName = btn.dataset?.cameraPreset;
+      const preset = presetName && Object.hasOwn(CAMERA_PRESETS, presetName) ? CAMERA_PRESETS[presetName] : null;
+      if (!preset) return;
+      state.cameraPreset = presetName;
+      state.cameraAngleDeg = preset.cameraAngleDeg;
+      state.cameraZoom = preset.cameraZoom;
+      state.cameraPitchDeg = preset.cameraPitchDeg;
+      syncStageUi();
+      playCue('click');
+    });
+  }
+
+  zoomInput?.addEventListener('input', () => {
+    const nextZoom = Number(zoomInput.value);
+    if (Number.isFinite(nextZoom)) {
+      state.cameraZoom = clamp(nextZoom, 0.5, 3);
+      state.cameraPreset = 'custom';
+      syncStageUi();
+    }
+  });
+
+  pitchInput?.addEventListener('input', () => {
+    const nextPitch = Number(pitchInput.value);
+    if (Number.isFinite(nextPitch)) {
+      state.cameraPitchDeg = clamp(nextPitch, -45, 60);
+      state.cameraPreset = 'custom';
+      syncStageUi();
+    }
+  });
+
   const sampleBtn = doc.getElementById('sampleToggle');
   sampleBtn?.addEventListener('click', () => {
     state.mode = state.mode === 'sample' ? 'live' : 'sample';
     sampleBtn.textContent = state.mode === 'sample' ? 'Sample Mode: On' : 'Sample Mode: Live';
+    playCue('click');
   });
 
   const motionBtn = doc.getElementById('motionToggle');
   motionBtn?.addEventListener('click', () => {
     state.motionPaused = !state.motionPaused;
     motionBtn.textContent = state.motionPaused ? 'Resume motion' : 'Pause motion';
+    playCue('click');
   });
 
   const muteBtn = doc.getElementById('muteToggle');
   muteBtn?.addEventListener('click', () => {
     state.muted = !state.muted;
     muteBtn.textContent = state.muted ? 'Unmute audio' : 'Mute audio';
+    if (!state.muted) {
+      playCue('click');
+    }
   });
+
+  const audioCueBtn = doc.getElementById('audioCueBtn');
+  audioCueBtn?.addEventListener('click', () => {
+    playCue('chime');
+  });
+
+  syncStageUi();
+  if (stageCanvas && typeof globalThis.requestAnimationFrame === 'function') {
+    const tick = () => {
+      if (!state.motionPaused) {
+        state.cameraAngleDeg = (state.cameraAngleDeg + 0.5) % 360;
+        renderStageCanvas(stageCanvas, state);
+      }
+      globalThis.requestAnimationFrame(tick);
+    };
+    globalThis.requestAnimationFrame(tick);
+  }
 
   return state;
 }
@@ -569,11 +863,15 @@ function buildEngineConformanceTest(bp) {
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { runMcpConformance, runSkeletonConformance } from '@colorado-startups/character-kit/conformance';
+import {
+  runGameConformance,
+  runMcpConformance,
+  runSkeletonConformance,
+} from '@colorado-startups/character-kit/conformance';
 import { assertStrictCspHtml, buildMinimalGlb, validateGlbBuffer } from '@colorado-startups/character-kit/game';
 import { createWorkerHandler } from '../worker/src/index.mjs';
 
-test('${bp.id} passes MCP conformance, 5-step skeleton, CSP, and GLB budgets', async () => {
+test('${bp.id} passes MCP, game, 5-step skeleton, CSP, and GLB budgets', async () => {
   const handler = createWorkerHandler();
   const mcpReport = await runMcpConformance(handler, { mcpPath: '/mcp', authMode: 'none' });
   assert.ok(mcpReport.checks.length > 0);
@@ -588,6 +886,18 @@ test('${bp.id} passes MCP conformance, 5-step skeleton, CSP, and GLB budgets', a
   const glb = buildMinimalGlb({ name: ${JSON.stringify(bp.name)} });
   const glbReport = validateGlbBuffer(glb);
   assert.equal(glbReport.ok, true, glbReport.errors.join('; '));
+
+  const gameReport = await runGameConformance({
+    handler,
+    mcpPath: '/mcp',
+    serverCardPath: '/mcp/server-card',
+    expectServerCard: true,
+    authMode: 'none',
+    html,
+    glbBytes: glb,
+  });
+  assert.equal(gameReport.passed, true);
+  assert.ok(gameReport.checks.length > 0);
 });
 `;
 }
@@ -597,6 +907,7 @@ test('${bp.id} passes MCP conformance, 5-step skeleton, CSP, and GLB budgets', a
  */
 export function generateEngineFiles(bp) {
   const snake = toSnake(bp.id);
+  const kitRef = formatKitWorkflowRef(bp);
   const files = {
     'package.json': buildEnginePackageJson(bp),
     'README.md': buildEngineReadme(bp),
@@ -787,7 +1098,7 @@ export function generateEngineFiles(bp) {
       '  contents: read',
       'jobs:',
       '  linux:',
-      `    uses: Colorado-Startups/character-kit/.github/workflows/linux-build.yml@v${bp.kitVersion}`,
+      `    uses: Colorado-Startups/character-kit/.github/workflows/linux-build.yml@${kitRef}`,
       '    with:',
       '      app-dir: desktop-linux',
       '',
@@ -801,6 +1112,7 @@ export function generateEngineFiles(bp) {
  */
 export function generateStoreAppFiles(bp) {
   const snake = toSnake(bp.id);
+  const kitRef = formatKitWorkflowRef(bp);
   const safeDisplayName = escapeHtml(`${bp.name} App`);
   const safeDescription = escapeHtml(bp.tagline);
   const safeExe = escapeHtml(`${bp.id}-app.exe`);
@@ -1067,7 +1379,7 @@ export function generateStoreAppFiles(bp) {
       '  contents: read',
       'jobs:',
       '  store:',
-      `    uses: Colorado-Startups/character-kit/.github/workflows/store-build.yml@v${bp.kitVersion}`,
+      `    uses: Colorado-Startups/character-kit/.github/workflows/store-build.yml@${kitRef}`,
       '    with:',
       '      app-dir: app',
       '      bundle-script: ""',
