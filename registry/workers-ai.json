@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "1.0.0",
+  "checkedAt": "2026-12-16",
+  "provider": "cloudflare-workers-ai",
+  "freeTier": {
+    "neuronsPerDay": 10000,
+    "resetUtc": "00:00",
+    "quotaExhaustedStatus": 429,
+    "costUsd": 0,
+    "docUrl": "https://developers.cloudflare.com/workers-ai/platform/pricing/"
+  },
+  "excludedPrefixes": [
+    "@cf/qwen/",
+    "@cf/deepseek-ai/",
+    "@cf/baai/"
+  ],
+  "defaultModelIds": {
+    "text": "@cf/openai/gpt-oss-20b",
+    "multimodal": "@cf/meta/llama-4-scout-17b-16e-instruct",
+    "embedding": "@cf/google/embeddinggemma-2",
+    "image": "@cf/black-forest-labs/flux-2-klein-4b",
+    "speech": "@cf/openai/whisper-large-v3-turbo"
+  },
+  "models": [
+    {
+      "id": "@cf/openai/gpt-oss-20b",
+      "name": "GPT-OSS 20B",
+      "task": "text",
+      "license": "Apache-2.0",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/gpt-oss-20b/",
+      "summary": "OpenAI Apache-2.0 20B open-weight text reasoning and generation model on Workers AI."
+    },
+    {
+      "id": "@cf/meta/llama-3.2-3b-instruct",
+      "name": "Llama 3.2 3B Instruct",
+      "task": "text",
+      "license": "Llama 3.2 Community License",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/llama-3.2-3b-instruct/",
+      "summary": "Compact Meta 3B instruction-tuned text model for fast Workers AI free-tier tasks."
+    },
+    {
+      "id": "@cf/meta/llama-3.2-1b-instruct",
+      "name": "Llama 3.2 1B Instruct",
+      "task": "text",
+      "license": "Llama 3.2 Community License",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/llama-3.2-1b-instruct/",
+      "summary": "Ultra-light Meta 1B instruction-tuned text model for low-neuron inference."
+    },
+    {
+      "id": "@cf/google/gemma-4-26b-a4b-it",
+      "name": "Gemma 4 26B A4B IT",
+      "task": "text",
+      "license": "Apache-2.0",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/",
+      "summary": "Google Apache-2.0 Gemma 4 26B (4B active) instruction-tuned text model on Workers AI."
+    },
+    {
+      "id": "@cf/meta/llama-4-scout-17b-16e-instruct",
+      "name": "Llama 4 Scout 17B 16E Instruct",
+      "task": "multimodal",
+      "license": "Llama 4 Community License",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/llama-4-scout-17b-16e-instruct/",
+      "summary": "Meta Llama 4 Scout 17B 16-expert multimodal vision-and-text model on Workers AI."
+    },
+    {
+      "id": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+      "name": "Mistral Small 3.1 24B Instruct",
+      "task": "text",
+      "license": "Apache-2.0",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/mistral-small-3.1-24b-instruct/",
+      "summary": "Mistral Apache-2.0 24B instruction-tuned text model on Workers AI."
+    },
+    {
+      "id": "@cf/google/embeddinggemma-2",
+      "name": "EmbeddingGemma 2",
+      "task": "embedding",
+      "license": "Apache-2.0",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/",
+      "summary": "Google Apache-2.0 text embedding model on Workers AI."
+    },
+    {
+      "id": "@cf/black-forest-labs/flux-2-klein-4b",
+      "name": "FLUX.2 [klein] 4B",
+      "task": "image",
+      "license": "Apache-2.0",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/",
+      "summary": "Black Forest Labs Apache-2.0 FLUX.2 [klein] 4B image generation model on Workers AI."
+    },
+    {
+      "id": "@cf/openai/whisper-large-v3-turbo",
+      "name": "Whisper Large v3 Turbo",
+      "task": "speech",
+      "license": "MIT",
+      "freeTier": true,
+      "costUsd": 0,
+      "commercialUse": true,
+      "checkedAt": "2026-12-16",
+      "docUrl": "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+      "summary": "OpenAI MIT automatic speech recognition model on Workers AI."
+    }
+  ]
+}

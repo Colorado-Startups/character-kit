@@ -19,6 +19,11 @@
     },
     "./registry/ai-clients.json": "./registry/ai-clients.json",
     "./registry/oss-stack.json": "./registry/oss-stack.json",
+    "./registry/workers-ai": {
+      "types": "./registry/workers-ai.d.ts",
+      "default": "./registry/workers-ai.mjs"
+    },
+    "./registry/workers-ai.json": "./registry/workers-ai.json",
     "./conformance": {
       "types": "./conformance/index.d.ts",
       "default": "./conformance/index.mjs"

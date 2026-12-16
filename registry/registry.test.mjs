@@ -11,6 +11,7 @@ import {
   filterClientsForApp,
   getClient,
   getOssTool,
+  getWorkersAiModel,
   isAllowedAiClient,
   isBlockedPrcHost,
   listOssToolsByDomain,
@@ -24,19 +25,47 @@ import {
   validateOssModelList,
   validateOssStackRegistry,
   validateRegistry,
+  validateWorkersAiModelId,
+  validateWorkersAiRegistry,
+  WORKERS_AI_MODELS,
+  WORKERS_AI_REGISTRY,
 } from './index.mjs';
+import {
+  WORKERS_AI_MODELS as STANDALONE_WORKERS_AI_MODELS,
+  WORKERS_AI_REGISTRY as STANDALONE_WORKERS_AI_REGISTRY,
+  getWorkersAiModel as standaloneGetWorkersAiModel,
+  validateWorkersAiModelId as standaloneValidateWorkersAiModelId,
+  validateWorkersAiRegistry as standaloneValidateWorkersAiRegistry,
+} from './workers-ai.mjs';
 
-test('registry/ai-clients.json validates cleanly with 14 non-PRC dated clients and zero app identifiers', () => {
+test('registry/ai-clients.json validates cleanly with 14 non-PRC dated clients and refreshed lmstudio/ollama recipes', () => {
   const summary = validateRegistry();
   assert.equal(summary.count, 14);
+  assert.equal(summary.checkedAt, '2026-12-16');
   assert.equal(REGISTRY_VERSION, '1.0.0');
-  assert.match(CHECKED_AT, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(CHECKED_AT, '2026-12-16');
   assert.equal(AI_CLIENTS.length, 14);
   for (const client of AI_CLIENTS) {
     assert.ok(client.docUrl.startsWith('https://'));
     assert.match(client.checkedAt, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(isAllowedAiClient(client.id), true);
   }
+
+  const lmstudio = getClient('lmstudio');
+  assert.equal(lmstudio?.checkedAt, '2026-12-16');
+  const lmSteps = lmstudio?.stepsTemplate.join(' ') || '';
+  assert.ok(lmSteps.includes('Streamable HTTP'));
+  assert.ok(lmSteps.includes('OAuth loopback'));
+  assert.ok(lmSteps.includes('mcp.json'));
+
+  const ollama = getClient('ollama');
+  assert.equal(ollama?.checkedAt, '2026-12-16');
+  const ollamaSteps = ollama?.stepsTemplate.join(' ') || '';
+  assert.ok(ollamaSteps.includes('localhost:11434'));
+  assert.ok(ollamaSteps.includes('OpenCode'));
+  assert.ok(ollamaSteps.includes('Goose'));
+  assert.ok(ollamaSteps.includes('LM Studio'));
+  assert.ok(ollamaSteps.includes('ollmcp'));
 });
 
 test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
@@ -225,17 +254,17 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
 test('registry/oss-stack.json validates cleanly across all 8 non-PRC $0 creative domains', () => {
   const summary = validateOssStackRegistry();
   assert.equal(summary.domainCount, 8);
-  assert.equal(summary.toolCount, 21);
-  assert.equal(summary.communityCappedCount, 2);
-  assert.equal(summary.paidAdapterCount, 4);
+  assert.equal(summary.toolCount, 23);
+  assert.equal(summary.communityCappedCount, 5);
+  assert.equal(summary.paidAdapterCount, 5);
   assert.equal(summary.checkedAt, '2026-12-16');
   assert.equal(OSS_CREATIVE_STACK.schemaVersion, '1.0.0');
 
   const expectedByDomain = {
     'game-design': ['godot-mcp', 'bevy', 'rapier-physics'],
-    'character-3d': ['blender-3d', 'shap-e-mit', 'gltf-transform', 'meshoptimizer', 'ktx2-basis'],
+    'character-3d': ['blender-3d', 'blender-mcp', 'shap-e-mit', 'gltf-transform', 'meshoptimizer', 'ktx2-basis'],
     'rigging-animation': ['blender-rigify'],
-    'images-pbr': ['comfyui-flux-schnell', 'material-maker'],
+    'images-pbr': ['comfyui-flux2-klein-4b', 'comfyui-flux-schnell', 'material-maker'],
     'videos-cutscenes': ['comfyui-mochi-1', 'ffmpeg-webcodecs'],
     'web-3d-interactivity': ['threejs-webgl', 'babylonjs-webgpu', 'playcanvas-engine'],
     'vector-2d-ui': ['pixijs-2d', 'rive-oss-runtime', 'thorvg-lottie'],
@@ -254,6 +283,15 @@ test('registry/oss-stack.json validates cleanly across all 8 non-PRC $0 creative
       assert.equal(isAllowedAiClient(tool.id), true);
     }
   }
+
+  for (const deprecatedId of ['shap-e-mit', 'comfyui-flux-schnell', 'ltx-2']) {
+    const entry = getOssTool(deprecatedId);
+    assert.equal(entry?.deprecated, true, `expected ${deprecatedId} to remain resolvable with deprecated: true`);
+  }
+  assert.deepEqual(
+    validateOssModelList(['shap-e-mit', 'comfyui-flux-schnell', 'ltx-2']).map((t) => t.id),
+    ['shap-e-mit', 'comfyui-flux-schnell', 'ltx-2'],
+  );
 });
 
 test('OSS stack exports are deeply frozen and package.json exports oss-stack.json', () => {
@@ -293,9 +331,13 @@ test('OSS stack exports are deeply frozen and package.json exports oss-stack.jso
 test('DEFAULT_OSS_MODEL_IDS, communityCappedOptional, and optionalPaidAdapters enforce OSS-first defaults', () => {
   assert.deepEqual([...DEFAULT_OSS_MODEL_IDS], [
     'blender-3d',
+    'blender-mcp',
     'blender-rigify',
-    'comfyui-flux-schnell',
-    'shap-e-mit',
+    'gltf-transform',
+    'meshoptimizer',
+    'ktx2-basis',
+    'comfyui-flux2-klein-4b',
+    'material-maker',
     'comfyui-mochi-1',
     'threejs-webgl',
     'pixijs-2d',
@@ -303,27 +345,43 @@ test('DEFAULT_OSS_MODEL_IDS, communityCappedOptional, and optionalPaidAdapters e
     'kokoro-webaudio',
   ]);
   const validatedDefaults = validateOssModelList(DEFAULT_OSS_MODEL_IDS);
-  assert.equal(validatedDefaults.length, 9);
+  assert.equal(validatedDefaults.length, 13);
 
   assert.deepEqual(
     OSS_CREATIVE_STACK.communityCappedOptional.map((entry) => entry.id),
-    ['ltx-video', 'ltx-2'],
+    ['ltx-video', 'ltx-2', 'ltx-2.5', 'fish-audio-drama-3', 'stable-audio-open'],
   );
   for (const entry of OSS_CREATIVE_STACK.communityCappedOptional) {
     assert.equal(entry.enabledByDefault, false);
-    assert.equal(entry.revenueCapLabel, '<$10M');
-    assert.equal(entry.revenueCapUsd, 10000000);
     assert.equal(entry.costUsd, 0);
+    assert.equal(entry.commercialUse, true);
+    assert.ok(entry.revenueCapUsd > 0);
+    assert.ok(entry.revenueCapLabel.startsWith('<$'));
   }
   assert.equal(getOssTool('ltx-video')?.revenueCapLabel, '<$10M');
   assert.equal(getOssTool('ltx-2')?.enabledByDefault, false);
+  assert.equal(getOssTool('ltx-2.5')?.revenueCapUsd, 10000000);
+  assert.equal(getOssTool('fish-audio-drama-3')?.revenueCapUsd, 500000);
+  assert.equal(getOssTool('fish-audio-drama-3')?.revenueCapLabel, '<$500K');
+  assert.equal(getOssTool('stable-audio-open')?.revenueCapUsd, 1000000);
+  assert.equal(getOssTool('stable-audio-open')?.revenueCapLabel, '<$1M');
 
   assert.deepEqual(Object.keys(OPTIONAL_PAID_ADAPTERS), [
     'meshy3d',
     'riveEditor',
     'elevenLabs',
     'suno',
+    'briaFibo2',
   ]);
+  assert.deepEqual([...OPTIONAL_PAID_ADAPTERS.meshy3d.ossDefaultIds], ['blender-3d', 'blender-mcp', 'gltf-transform']);
+  assert.deepEqual([...OPTIONAL_PAID_ADAPTERS.briaFibo2.ossDefaultIds], ['comfyui-flux2-klein-4b', 'material-maker']);
+  assert.equal(OPTIONAL_PAID_ADAPTERS.briaFibo2.revenueCapUsd, 2000000);
+  assert.equal(OPTIONAL_PAID_ADAPTERS.briaFibo2.freeCallsPerMonth, 2000);
+  assert.equal(OPTIONAL_PAID_ADAPTERS.briaFibo2.cardRequired, true);
+  assert.equal(OPTIONAL_PAID_ADAPTERS.briaFibo2.overageUsdPerCall, 0.04);
+  assert.equal(OPTIONAL_PAID_ADAPTERS.briaFibo2.fineTuningIncluded, false);
+  assert.equal(OPTIONAL_PAID_ADAPTERS.briaFibo2.attributionRequired, true);
+
   for (const adapter of Object.values(OPTIONAL_PAID_ADAPTERS)) {
     assert.equal(adapter.enabledByDefault, false);
     assert.ok(adapter.ossDefaultIds.length > 0);
@@ -378,6 +436,9 @@ test('getOssTool, listOssToolsByDomain, and validateOssModelList handle edge cas
     'FLUX.1 [dev]',
     'flux-dev',
     'piper1-gpl',
+    'ming-image',
+    'inclusionai',
+    'baai',
   ]) {
     assert.ok(EXCLUDED_OSS_MODEL_TOKENS.length > 0);
     assert.throws(
@@ -386,6 +447,7 @@ test('getOssTool, listOssToolsByDomain, and validateOssModelList handle edge cas
       `expected ${excluded} to be rejected`,
     );
   }
+  assert.equal(EXCLUDED_OSS_MODEL_TOKENS.includes('ming'), false);
 
   assert.throws(() => validateOssModelList(['unknown-oss-tool']), /Unknown OSS creative stack tool ID/);
 });
@@ -421,6 +483,10 @@ test('validateOssStackRegistry rejects malformed entries, http:// docUrls, PRC h
   delete missingPaidAdapter.optionalPaidAdapters.suno;
   assert.throws(() => validateOssStackRegistry(missingPaidAdapter), TypeError);
 
+  const missingBria = clone();
+  delete missingBria.optionalPaidAdapters.briaFibo2;
+  assert.throws(() => validateOssStackRegistry(missingBria), TypeError);
+
   for (const mutateDate of [
     (s) => { s.checkedAt = ['2026-12-16']; },
     (s) => { s.domains[0].tools[0].checkedAt = ['2026-12-16']; },
@@ -431,4 +497,79 @@ test('validateOssStackRegistry rejects malformed entries, http:// docUrls, PRC h
     mutateDate(badDate);
     assert.throws(() => validateOssStackRegistry(badDate), TypeError);
   }
+});
+
+test('registry/index.mjs loads cleanly without globalThis.structuredClone (WebKit < 15.4 compatibility)', async () => {
+  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'structuredClone');
+  delete globalThis.structuredClone;
+  try {
+    const mod = await import('./index.mjs?no-structured-clone=1');
+    assert.equal(Object.isFrozen(mod.OSS_CREATIVE_STACK), true);
+    assert.equal(mod.validateOssStackRegistry().domainCount, 8);
+    assert.equal(mod.validateWorkersAiRegistry().modelCount, 9);
+  } finally {
+    if (prevDesc) {
+      Object.defineProperty(globalThis, 'structuredClone', prevDesc);
+    }
+  }
+});
+
+test('standalone Workers AI catalog exports, freezes, validates free-tier models, and blocks PRC prefixes', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(pkg.exports['./registry/workers-ai'], {
+    types: './registry/workers-ai.d.ts',
+    default: './registry/workers-ai.mjs',
+  });
+  assert.equal(pkg.exports['./registry/workers-ai.json'], './registry/workers-ai.json');
+
+  const workersAiSource = readFileSync(new URL('./workers-ai.mjs', import.meta.url), 'utf8');
+  assert.equal(workersAiSource.includes('oss-stack.json'), false);
+  assert.equal(workersAiSource.includes('ai-clients.json'), false);
+  assert.equal(workersAiSource.includes('structuredClone'), false);
+
+  assert.equal(WORKERS_AI_REGISTRY, STANDALONE_WORKERS_AI_REGISTRY);
+  assert.equal(WORKERS_AI_MODELS, STANDALONE_WORKERS_AI_MODELS);
+  assert.equal(getWorkersAiModel, standaloneGetWorkersAiModel);
+  assert.equal(validateWorkersAiModelId, standaloneValidateWorkersAiModelId);
+  assert.equal(validateWorkersAiRegistry, standaloneValidateWorkersAiRegistry);
+
+  const summary = validateWorkersAiRegistry();
+  assert.equal(summary.modelCount, 9);
+  assert.equal(summary.checkedAt, '2026-12-16');
+  assert.equal(summary.freeNeuronsPerDay, 10000);
+  assert.equal(WORKERS_AI_REGISTRY.freeTier.resetUtc, '00:00');
+  assert.equal(WORKERS_AI_REGISTRY.freeTier.quotaExhaustedStatus, 429);
+  assert.equal(WORKERS_AI_REGISTRY.freeTier.costUsd, 0);
+  assert.equal(Object.isFrozen(WORKERS_AI_REGISTRY), true);
+  assert.equal(Object.isFrozen(WORKERS_AI_MODELS), true);
+
+  const expectedIds = [
+    '@cf/openai/gpt-oss-20b',
+    '@cf/meta/llama-3.2-3b-instruct',
+    '@cf/meta/llama-3.2-1b-instruct',
+    '@cf/google/gemma-4-26b-a4b-it',
+    '@cf/meta/llama-4-scout-17b-16e-instruct',
+    '@cf/mistralai/mistral-small-3.1-24b-instruct',
+    '@cf/google/embeddinggemma-2',
+    '@cf/black-forest-labs/flux-2-klein-4b',
+    '@cf/openai/whisper-large-v3-turbo',
+  ];
+  assert.deepEqual(WORKERS_AI_MODELS.map((m) => m.id), expectedIds);
+  for (const id of expectedIds) {
+    assert.equal(validateWorkersAiModelId(id).id, id);
+    assert.equal(getWorkersAiModel(` ${id.toUpperCase()} `)?.id, id);
+  }
+  assert.equal(getWorkersAiModel('@cf/meta/nonexistent'), null);
+  assert.equal(getWorkersAiModel(123), null);
+
+  for (const blockedPrefix of ['@cf/qwen/qwen3-30b', '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b', '@cf/baai/bge-m3']) {
+    assert.throws(() => validateWorkersAiModelId(blockedPrefix), /Excluded PRC Workers AI model ID/);
+    const badReg = JSON.parse(JSON.stringify(WORKERS_AI_REGISTRY));
+    badReg.models.push({
+      ...WORKERS_AI_MODELS[0],
+      id: blockedPrefix,
+    });
+    assert.throws(() => validateWorkersAiRegistry(badReg), /non-PRC guardrail/);
+  }
+  assert.throws(() => validateWorkersAiModelId('@cf/meta/unknown-model'), /Unknown Workers AI catalog model ID/);
 });

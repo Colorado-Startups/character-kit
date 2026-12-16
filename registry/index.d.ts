@@ -80,7 +80,7 @@ export type OssStackDomainId =
   | 'vector-2d-ui'
   | 'audio-voice-sfx';
 
-export type OptionalPaidAdapterId = 'meshy3d' | 'riveEditor' | 'elevenLabs' | 'suno';
+export type OptionalPaidAdapterId = 'meshy3d' | 'riveEditor' | 'elevenLabs' | 'suno' | 'briaFibo2';
 
 export interface OssToolEntry {
   readonly id: string;
@@ -89,6 +89,7 @@ export interface OssToolEntry {
   readonly license: string;
   readonly costUsd: number;
   readonly commercialUse: boolean;
+  readonly deprecated?: boolean;
   readonly docUrl: string;
   readonly checkedAt: string;
   readonly summary: string;
@@ -113,6 +114,12 @@ export interface OptionalPaidAdapterEntry {
   readonly domain: OssStackDomainId | string;
   readonly enabledByDefault: boolean;
   readonly ossDefaultIds: readonly string[];
+  readonly revenueCapUsd?: number;
+  readonly freeCallsPerMonth?: number;
+  readonly cardRequired?: boolean;
+  readonly overageUsdPerCall?: number;
+  readonly fineTuningIncluded?: boolean;
+  readonly attributionRequired?: boolean;
   readonly docUrl: string;
   readonly checkedAt: string;
   readonly summary: string;
@@ -151,3 +158,18 @@ export function validateOssStackRegistry(stack?: OssCreativeStack): {
   paidAdapterCount: number;
   checkedAt: string;
 };
+
+export type {
+  WorkersAiFreeTierPolicy,
+  WorkersAiModelEntry,
+  WorkersAiRegistry,
+  WorkersAiTask,
+} from './workers-ai.d.ts';
+
+export {
+  WORKERS_AI_MODELS,
+  WORKERS_AI_REGISTRY,
+  getWorkersAiModel,
+  validateWorkersAiModelId,
+  validateWorkersAiRegistry,
+} from './workers-ai.d.ts';

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "checkedAt": "2026-12-14",
+  "checkedAt": "2026-12-16",
   "clients": [
     {
       "id": "devin",
@@ -131,14 +131,14 @@
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
       "docUrl": "https://ollama.com",
-      "checkedAt": "2026-12-14",
+      "checkedAt": "2026-12-16",
       "remoteCliTemplate": "ollmcp mcp add --transport http {slug} {url}",
       "stdioCliTemplate": "ollmcp mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
       "remoteConfigKind": "mcpServers",
       "stepsTemplate": [
-        "Run ollmcp mcp add or pair via your configured MCP host.",
-        "Use your {name} MCP URL or stdio package command.",
+        "Run Ollama local models on localhost:11434 and pair via OpenCode, Goose, LM Studio, or ollmcp.",
+        "Use your {name} MCP URL or stdio package command in the paired MCP host.",
         "Approve sign-in in the {name} app window when connected."
       ]
     },
@@ -271,15 +271,15 @@
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
       "docUrl": "https://lmstudio.ai/docs/app/plugins/mcp",
-      "checkedAt": "2026-12-14",
+      "checkedAt": "2026-12-16",
       "remoteCliTemplate": null,
       "stdioCliTemplate": null,
       "deeplinkTemplate": null,
       "remoteConfigKind": "mcpServers",
       "stepsTemplate": [
-        "Open ~/.lmstudio/mcp.json or AnythingLLM MCP settings.",
+        "Open ~/.lmstudio/mcp.json (or AnythingLLM MCP settings) for native Streamable HTTP.",
         "Paste mcpServers.{slug} with your {name} URL or stdio command.",
-        "Approve sign-in when your local host connects."
+        "Approve sign-in via built-in OAuth loopback in LM Studio when your local host connects."
       ]
     }
   ]
