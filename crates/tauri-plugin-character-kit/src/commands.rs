@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use character_kit_core::{
     approval::ApprovalView,
-    bundle::Bundle,
+    bundle::{self, Bundle},
     cloudflare, files,
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
@@ -57,6 +57,8 @@ pub struct CfDeployRequest {
     #[serde(default)]
     pub d1_name: Option<String>,
     #[serde(default)]
+    pub workers_ai_binding: Option<String>,
+    #[serde(default)]
     pub health_path: Option<String>,
     #[serde(default)]
     pub secret_keys: Vec<String>,
@@ -72,7 +74,58 @@ pub struct CfDeployResult {
     pub script_name: String,
     pub worker_url: String,
     pub d1_id: Option<String>,
+    pub workers_ai_binding: Option<String>,
     pub applied_secrets: Vec<String>,
+}
+
+const WORKERS_AI_BILLING_WARNING: &str = "Workers AI binding attached: 10,000 Neurons/day free; Paid Cloudflare accounts bill $0.011/1,000 Neurons past free allocation";
+
+fn resolve_workers_ai_binding(
+    bundle: &Bundle,
+    requested: Option<&str>,
+) -> Result<Option<String>, String> {
+    let explicit = requested
+        .map(bundle::validate_worker_binding_name)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .map(str::to_owned);
+    Ok(explicit.or_else(|| bundle.ai_binding_name()))
+}
+
+struct CfDeploySummaryArgs<'a> {
+    account_id: &'a str,
+    script_name: &'a str,
+    bundle: &'a Bundle,
+    replaces_existing_worker: bool,
+    d1_database_name: Option<&'a str>,
+    reuses_existing_d1: bool,
+    workers_ai_binding: Option<&'a str>,
+    health_path: &'a str,
+    secret_names: &'a [&'a str],
+}
+
+fn build_cf_deploy_summary(
+    args: CfDeploySummaryArgs<'_>,
+    warnings: &mut Vec<String>,
+) -> serde_json::Value {
+    if args.workers_ai_binding.is_some() {
+        warnings.push(String::from(WORKERS_AI_BILLING_WARNING));
+    }
+    json!({
+        "action": "cf_deploy",
+        "accountId": args.account_id,
+        "scriptName": args.script_name,
+        "manifestSha256": args.bundle.manifest_sha256,
+        "replacesExistingWorker": args.replaces_existing_worker,
+        "d1DatabaseName": args.d1_database_name,
+        "d1BindingName": args.d1_database_name.map(|_| args.bundle.d1_binding_name()),
+        "reusesExistingD1": args.reuses_existing_d1,
+        "workersAiBinding": args.workers_ai_binding,
+        "migrationCount": args.bundle.migrations.len(),
+        "healthPath": args.health_path,
+        "secretNames": args.secret_names,
+        "warnings": warnings,
+    })
 }
 
 /// Request payload for `gh_create_repo`.
@@ -241,6 +294,8 @@ pub async fn cf_deploy<R: Runtime>(
         cloudflare::validate_script_name(&req.script_name).map_err(|e| e.to_string())?;
     let health_path =
         cloudflare::validate_health_path(req.health_path.as_deref()).map_err(|e| e.to_string())?;
+    let effective_ai_binding =
+        resolve_workers_ai_binding(&bundle, req.workers_ai_binding.as_deref())?;
 
     let mut secret_pairs: Vec<(String, String)> = Vec::new();
     for key in &req.secret_keys {
@@ -269,8 +324,9 @@ pub async fn cf_deploy<R: Runtime>(
         .map_err(|e| e.to_string())?;
     // Pre-validate upload metadata and multipart body before requesting approval or creating D1.
     bundle
-        .form_with_d1_binding(
+        .form_with_bindings(
             clean_d1_name.as_ref().map(|_| "00000000-0000-4000-8000-000000000000"),
+            effective_ai_binding.as_deref(),
         )
         .map_err(|e| e.to_string())?;
     let exists = api.script_exists(&acct, &clean_script).await.map_err(|e| e.to_string())?;
@@ -279,26 +335,26 @@ pub async fn cf_deploy<R: Runtime>(
         None => None,
     };
     let adding_d1 = clean_d1_name.is_some() && existing_d1.is_none();
-    let limits = api
+    let mut limits = api
         .check_free_plan_limits(&acct, !exists, adding_d1, req.adding_crons)
         .await
         .map_err(|e| e.to_string())?;
 
     let secret_names: Vec<&str> = secret_pairs.iter().map(|(k, _)| k.as_str()).collect();
-    let summary = json!({
-        "action": "cf_deploy",
-        "accountId": acct,
-        "scriptName": clean_script,
-        "manifestSha256": bundle.manifest_sha256,
-        "replacesExistingWorker": exists,
-        "d1DatabaseName": clean_d1_name,
-        "d1BindingName": clean_d1_name.as_ref().map(|_| bundle.d1_binding_name()),
-        "reusesExistingD1": existing_d1.is_some(),
-        "migrationCount": bundle.migrations.len(),
-        "healthPath": health_path,
-        "secretNames": secret_names,
-        "warnings": limits.warnings,
-    });
+    let summary = build_cf_deploy_summary(
+        CfDeploySummaryArgs {
+            account_id: &acct,
+            script_name: &clean_script,
+            bundle: &bundle,
+            replaces_existing_worker: exists,
+            d1_database_name: clean_d1_name.as_deref(),
+            reuses_existing_d1: existing_d1.is_some(),
+            workers_ai_binding: effective_ai_binding.as_deref(),
+            health_path: &health_path,
+            secret_names: &secret_names,
+        },
+        &mut limits.warnings,
+    );
     state.request_approval(&app, "Approve Cloudflare Deploy", &summary).await?;
 
     let fresh_bearer = state.cf_bearer()?;
@@ -312,8 +368,9 @@ pub async fn cf_deploy<R: Runtime>(
         None => (None, Vec::new()),
     };
 
-    let (content_type, body) =
-        bundle.form_with_d1_binding(d1_id.as_deref()).map_err(|e| e.to_string())?;
+    let (content_type, body) = bundle
+        .form_with_bindings(d1_id.as_deref(), effective_ai_binding.as_deref())
+        .map_err(|e| e.to_string())?;
     if let Some(ref uuid) = d1_id
         && !d1_plan.is_empty()
     {
@@ -353,6 +410,7 @@ pub async fn cf_deploy<R: Runtime>(
         script_name: clean_script,
         worker_url,
         d1_id,
+        workers_ai_binding: effective_ai_binding,
         applied_secrets,
     })
 }
@@ -692,4 +750,130 @@ pub fn state_save<R: Runtime>(
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let store = StateStore::new(dir.join(&state.config.state_filename));
     store.save(&state_json).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use character_kit_core::{
+        approval::ApprovalGate,
+        bundle::{Module, sha256_hex},
+    };
+    use serde_json::Value;
+
+    use super::*;
+
+    fn test_bundle(metadata: Value) -> Bundle {
+        let worker = b"export default { fetch() { return new Response('ok'); } };";
+        let mut bundle = Bundle {
+            main_module: String::from("index.mjs"),
+            modules: vec![Module {
+                name: String::from("index.mjs"),
+                content_type: String::from("application/javascript+module"),
+                content_base64: String::from(
+                    "ZXhwb3J0IGRlZmF1bHQgeyBmZXRjaCgpIHsgcmV0dXJuIG5ldyBSZXNwb25zZSgnb2snKTsgfSB9Ow==",
+                ),
+                sha256: sha256_hex(worker),
+            }],
+            metadata,
+            migrations: Vec::new(),
+            manifest_sha256: String::new(),
+        };
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+        bundle
+    }
+
+    #[test]
+    fn cf_deploy_request_deserializes_workers_ai_binding_and_validates() {
+        let req: CfDeployRequest = serde_json::from_str(
+            r#"{
+                "scriptName": "my-worker",
+                "workersAiBinding": "AI"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(req.workers_ai_binding.as_deref(), Some("AI"));
+
+        let default_req: CfDeployRequest =
+            serde_json::from_str(r#"{"scriptName": "my-worker"}"#).unwrap();
+        assert_eq!(default_req.workers_ai_binding, None);
+
+        let bundle_no_ai = test_bundle(json!({}));
+        assert_eq!(
+            resolve_workers_ai_binding(&bundle_no_ai, req.workers_ai_binding.as_deref()).unwrap(),
+            Some(String::from("AI"))
+        );
+
+        let err = resolve_workers_ai_binding(&bundle_no_ai, Some("bad-binding-name")).unwrap_err();
+        assert!(err.contains("Invalid Worker binding name"));
+
+        let bundle_with_ai = test_bundle(json!({ "ai": { "binding": "BUNDLE_AI" } }));
+        assert_eq!(
+            resolve_workers_ai_binding(&bundle_with_ai, None).unwrap(),
+            Some(String::from("BUNDLE_AI"))
+        );
+        assert_eq!(
+            resolve_workers_ai_binding(&bundle_with_ai, Some(" OVERRIDE_AI ")).unwrap(),
+            Some(String::from("OVERRIDE_AI"))
+        );
+    }
+
+    #[test]
+    fn cf_deploy_approval_summary_surfaces_workers_ai_binding_and_billing_warning() {
+        let bundle = test_bundle(json!({}));
+        let mut warnings = Vec::new();
+        let summary_with_ai = build_cf_deploy_summary(
+            CfDeploySummaryArgs {
+                account_id: "0123456789abcdef0123456789abcdef",
+                script_name: "my-worker",
+                bundle: &bundle,
+                replaces_existing_worker: false,
+                d1_database_name: None,
+                reuses_existing_d1: false,
+                workers_ai_binding: Some("AI"),
+                health_path: "/api/health",
+                secret_names: &[],
+            },
+            &mut warnings,
+        );
+        assert_eq!(summary_with_ai["workersAiBinding"], "AI");
+        assert_eq!(summary_with_ai["warnings"], json!([WORKERS_AI_BILLING_WARNING]));
+
+        // Verify the approval gate digest covers the rendered summary including AI billing note.
+        let gate = ApprovalGate::new();
+        let pretty = serde_json::to_string_pretty(&summary_with_ai).unwrap();
+        let ticket = gate.open(pretty.clone());
+        let view = gate.view(&ticket.label).unwrap();
+        assert!(view.payload.contains("\"workersAiBinding\": \"AI\""));
+        assert!(view.payload.contains("10,000 Neurons/day free"));
+        assert_eq!(view.digest, sha256_hex(pretty.as_bytes()));
+
+        let mut no_ai_warnings = Vec::new();
+        let summary_no_ai = build_cf_deploy_summary(
+            CfDeploySummaryArgs {
+                account_id: "0123456789abcdef0123456789abcdef",
+                script_name: "my-worker",
+                bundle: &bundle,
+                replaces_existing_worker: false,
+                d1_database_name: None,
+                reuses_existing_d1: false,
+                workers_ai_binding: None,
+                health_path: "/api/health",
+                secret_names: &[],
+            },
+            &mut no_ai_warnings,
+        );
+        assert_eq!(summary_no_ai["workersAiBinding"], Value::Null);
+        assert_eq!(summary_no_ai["warnings"], json!([]));
+
+        let res = CfDeployResult {
+            account_id: String::from("0123456789abcdef0123456789abcdef"),
+            script_name: String::from("my-worker"),
+            worker_url: String::from("https://my-worker.example.workers.dev"),
+            d1_id: None,
+            workers_ai_binding: Some(String::from("AI")),
+            applied_secrets: Vec::new(),
+        };
+        let res_json: Value = serde_json::to_value(res).unwrap();
+        assert_eq!(res_json["workersAiBinding"], "AI");
+    }
 }

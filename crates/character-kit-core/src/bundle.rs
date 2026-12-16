@@ -171,6 +171,30 @@ fn validate_content_type(ct: &str) -> Result<(), BundleError> {
     Ok(())
 }
 
+/// Validates a Worker binding identifier (`1..=64`, `[A-Za-z_][A-Za-z0-9_]*`).
+pub fn validate_worker_binding_name(name: &str) -> Result<&str, BundleError> {
+    let trimmed = name.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 64
+        || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+        || !bytes.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return Err(BundleError::InvalidMetadata(String::from("Invalid Worker binding name")));
+    }
+    Ok(trimmed)
+}
+
+fn take_bindings_array(obj: &Map<String, Value>) -> Result<Vec<Value>, BundleError> {
+    match obj.get("bindings") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => Ok(items.clone()),
+        Some(_) => {
+            Err(BundleError::InvalidMetadata(String::from("metadata.bindings must be an array")))
+        }
+    }
+}
+
 fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
@@ -377,11 +401,39 @@ impl Bundle {
             .to_owned()
     }
 
+    /// Resolves the Workers AI binding variable name declared in bundle metadata, if any.
+    pub fn ai_binding_name(&self) -> Option<String> {
+        if let Some(name) =
+            self.metadata.get("bindings").and_then(Value::as_array).and_then(|arr| {
+                arr.iter().find_map(|b| {
+                    if b.get("type").and_then(Value::as_str) == Some("ai") {
+                        b.get("name")
+                            .and_then(Value::as_str)
+                            .and_then(|s| validate_worker_binding_name(s).ok())
+                            .map(str::to_owned)
+                    } else {
+                        None
+                    }
+                })
+            })
+        {
+            return Some(name);
+        }
+        self.metadata
+            .get("ai")
+            .and_then(|ai| ai.get("binding"))
+            .and_then(Value::as_str)
+            .and_then(|s| validate_worker_binding_name(s).ok())
+            .map(str::to_owned)
+    }
+
     /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
-    /// and optionally binding a provisioned D1 `database_id` without mutating `self.metadata`.
-    pub fn upload_metadata_with_d1(
+    /// and optionally binding a provisioned D1 `database_id` and/or Workers AI binding without
+    /// mutating `self.metadata`.
+    pub fn upload_metadata_with_bindings(
         &self,
         database_id: Option<&str>,
+        ai_binding: Option<&str>,
     ) -> Result<Vec<u8>, BundleError> {
         let mut obj = match &self.metadata {
             Value::Null => Map::new(),
@@ -415,15 +467,7 @@ impl Bundle {
                 val.and_then(Value::as_str)
                     .is_some_and(|s| crate::cloudflare::validate_d1_database_id(s).is_ok())
             };
-            let mut bindings = match obj.get("bindings") {
-                None | Some(Value::Null) => Vec::new(),
-                Some(Value::Array(items)) => items.clone(),
-                Some(_) => {
-                    return Err(BundleError::InvalidMetadata(String::from(
-                        "metadata.bindings must be an array",
-                    )));
-                }
-            };
+            let mut bindings = take_bindings_array(&obj)?;
             let mut saw_d1_binding = false;
             for item in &mut bindings {
                 if item.get("type").and_then(Value::as_str) == Some("d1")
@@ -457,8 +501,44 @@ impl Bundle {
             }
         }
 
+        let explicit_ai = ai_binding.map(validate_worker_binding_name).transpose()?;
+        let wrangler_ai = if explicit_ai.is_none() {
+            obj.get("ai")
+                .and_then(|v| v.get("binding"))
+                .and_then(Value::as_str)
+                .map(validate_worker_binding_name)
+                .transpose()?
+        } else {
+            None
+        };
+        let resolved_ai = explicit_ai.map(str::to_owned).or_else(|| {
+            wrangler_ai.map(|wrangler_name| {
+                self.ai_binding_name().unwrap_or_else(|| wrangler_name.to_owned())
+            })
+        });
+
+        if let Some(clean_ai) = resolved_ai {
+            obj.remove("ai");
+            let mut bindings = take_bindings_array(&obj)?;
+            bindings.retain(|b| b.get("type").and_then(Value::as_str) != Some("ai"));
+            bindings.push(json!({
+                "type": "ai",
+                "name": clean_ai,
+            }));
+            obj.insert(String::from("bindings"), Value::Array(bindings));
+        }
+
         serde_json::to_vec(&Value::Object(obj))
             .map_err(|e| BundleError::InvalidMetadata(e.to_string()))
+    }
+
+    /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
+    /// and optionally binding a provisioned D1 `database_id` without mutating `self.metadata`.
+    pub fn upload_metadata_with_d1(
+        &self,
+        database_id: Option<&str>,
+    ) -> Result<Vec<u8>, BundleError> {
+        self.upload_metadata_with_bindings(database_id, None)
     }
 
     /// Builds Worker upload metadata JSON, preserving existing fields plus `secret_text` retention.
@@ -504,13 +584,14 @@ impl Bundle {
         Ok((format!("multipart/form-data; boundary={boundary}"), body))
     }
 
-    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 binding ID.
-    pub fn form_with_d1_binding(
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 and AI bindings.
+    pub fn form_with_bindings(
         &self,
         database_id: Option<&str>,
+        ai_binding: Option<&str>,
     ) -> Result<(String, Vec<u8>), BundleError> {
         let decoded = self.decode_and_verify()?;
-        let meta_bytes = self.upload_metadata_with_d1(database_id)?;
+        let meta_bytes = self.upload_metadata_with_bindings(database_id, ai_binding)?;
         for _ in 0..8 {
             let boundary = random_boundary()?;
             match self.build_multipart_with_boundary(&boundary, &decoded, &meta_bytes) {
@@ -520,6 +601,14 @@ impl Bundle {
             }
         }
         Err(BundleError::BoundaryCollision)
+    }
+
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 binding ID.
+    pub fn form_with_d1_binding(
+        &self,
+        database_id: Option<&str>,
+    ) -> Result<(String, Vec<u8>), BundleError> {
+        self.form_with_bindings(database_id, None)
     }
 
     /// Verifies the bundle and builds `(Content-Type header, multipart body bytes)` for Cloudflare upload.
@@ -718,5 +807,105 @@ mod tests {
             .build_multipart_with_boundary("export default", &decoded, &meta_bytes)
             .unwrap_err();
         assert_eq!(err, BundleError::BoundaryCollision);
+    }
+
+    #[test]
+    fn worker_binding_name_validation_and_ai_binding_discovery() {
+        assert_eq!(validate_worker_binding_name("  AI ").unwrap(), "AI");
+        assert_eq!(validate_worker_binding_name("_ai_2").unwrap(), "_ai_2");
+        assert!(matches!(validate_worker_binding_name(""), Err(BundleError::InvalidMetadata(_))));
+        assert!(matches!(
+            validate_worker_binding_name("   "),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+        assert!(matches!(
+            validate_worker_binding_name("1AI"),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+        assert!(matches!(
+            validate_worker_binding_name("bad-name"),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+        let max_len = "A".repeat(64);
+        assert_eq!(validate_worker_binding_name(&max_len).unwrap(), max_len);
+        let too_long = "A".repeat(65);
+        assert!(matches!(
+            validate_worker_binding_name(&too_long),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        let mut none_bundle = sample_bundle();
+        assert_eq!(none_bundle.ai_binding_name(), None);
+
+        none_bundle.metadata = json!({
+            "bindings": [{ "type": "d1", "name": "DB" }, { "type": "ai", "name": "WORKERS_AI" }],
+            "ai": { "binding": "FALLBACK_AI" },
+        });
+        assert_eq!(none_bundle.ai_binding_name().as_deref(), Some("WORKERS_AI"));
+
+        none_bundle.metadata = json!({ "ai": { "binding": "WRANGLER_AI" } });
+        assert_eq!(none_bundle.ai_binding_name().as_deref(), Some("WRANGLER_AI"));
+
+        none_bundle.metadata = json!({ "ai": { "binding": "bad-name" } });
+        assert_eq!(none_bundle.ai_binding_name(), None);
+    }
+
+    #[test]
+    fn upload_metadata_with_bindings_normalizes_ai_and_preserves_d1() {
+        let d1_uuid = "11111111-2222-4333-8444-555555555555";
+
+        // AI binding without D1, normalizing Wrangler-style metadata.ai.
+        let mut wrangler_bundle = sample_bundle();
+        wrangler_bundle.metadata = json!({
+            "compatibility_date": "2026-12-01",
+            "ai": { "binding": "AI" },
+        });
+        wrangler_bundle.manifest_sha256 = wrangler_bundle.expected_manifest_sha256();
+        let meta_no_d1: Value = serde_json::from_slice(
+            &wrangler_bundle.upload_metadata_with_bindings(None, None).unwrap(),
+        )
+        .unwrap();
+        assert!(meta_no_d1.get("ai").is_none());
+        assert_eq!(meta_no_d1["keep_bindings"], json!(["secret_text"]));
+        assert_eq!(meta_no_d1["bindings"], json!([{ "type": "ai", "name": "AI" }]));
+
+        // Explicit AI binding with D1 deduplicates existing AI bindings and preserves non-AI bindings.
+        let mut dedup_bundle = sample_bundle();
+        dedup_bundle.metadata = json!({
+            "ai": { "binding": "OLD_AI" },
+            "bindings": [
+                { "type": "kv_namespace", "name": "KV", "namespace_id": "ns-1" },
+                { "type": "ai", "name": "AI_1" },
+                { "type": "ai", "name": "AI_2" }
+            ],
+        });
+        dedup_bundle.manifest_sha256 = dedup_bundle.expected_manifest_sha256();
+        let meta_with_both: Value = serde_json::from_slice(
+            &dedup_bundle
+                .upload_metadata_with_bindings(Some(d1_uuid), Some(" CUSTOM_AI "))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(meta_with_both.get("ai").is_none());
+        assert_eq!(
+            meta_with_both["bindings"],
+            json!([
+                { "type": "kv_namespace", "name": "KV", "namespace_id": "ns-1" },
+                { "type": "d1", "name": "DB", "id": d1_uuid },
+                { "type": "ai", "name": "CUSTOM_AI" }
+            ])
+        );
+
+        let (ct, body) = dedup_bundle.form_with_bindings(Some(d1_uuid), Some("CUSTOM_AI")).unwrap();
+        assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));
+        let body_text = String::from_utf8_lossy(&body);
+        assert!(body_text.contains("CUSTOM_AI"));
+        assert!(body_text.contains(d1_uuid));
+
+        // Invalid explicit AI binding is rejected.
+        assert!(matches!(
+            dedup_bundle.upload_metadata_with_bindings(None, Some("not-valid")),
+            Err(BundleError::InvalidMetadata(_))
+        ));
     }
 }

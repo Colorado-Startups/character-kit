@@ -17,6 +17,7 @@ export interface CfDeployRequest {
   subdomain?: string | null;
   scriptName: string;
   d1Name?: string | null;
+  workersAiBinding?: string | null;
   healthPath?: string | null;
   secretKeys?: string[];
   addingCrons?: number;
@@ -27,6 +28,7 @@ export interface CfDeployResult {
   scriptName: string;
   workerUrl: string;
   d1Id?: string | null;
+  workersAiBinding?: string | null;
   appliedSecrets: string[];
 }
 
