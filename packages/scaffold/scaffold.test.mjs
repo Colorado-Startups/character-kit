@@ -1034,12 +1034,16 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
     const bodyEl = makeEl('body');
     const glbBytes = buildMinimalGlb({ name: res.blueprint.name });
     const ctxRequests = [];
+    const fbCtxRequests = [];
     let glClearCalls = 0;
     let glDrawCalls = 0;
     let uploadedPositions = null;
+    const uploadedMatrices = [];
+    let fbClearRectCalls = 0;
     const mockCanvas = Object.assign(makeEl('canvas'), {
       width: 480,
       height: 240,
+      hidden: true,
       getContext(kind) {
         ctxRequests.push(kind);
         if (kind === 'webgl2') {
@@ -1073,10 +1077,31 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
             getAttribLocation() { return 0; },
             enableVertexAttribArray() {},
             vertexAttribPointer() {},
-            getUniformLocation() { return {}; },
+            getUniformLocation(_p, name) { return name; },
             uniform1f() {},
+            uniformMatrix4fv(_loc, _trans, mat) { uploadedMatrices.push(new Float32Array(mat)); },
             drawArrays() { glDrawCalls += 1; },
             drawElements() { glDrawCalls += 1; },
+          };
+        }
+        return null;
+      },
+    });
+    const mockFbCanvas = Object.assign(makeEl('canvas'), {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        fbCtxRequests.push(kind);
+        if (kind === '2d') {
+          return {
+            clearRect() { fbClearRectCalls += 1; },
+            beginPath() {},
+            moveTo() {},
+            lineTo() {},
+            stroke() {},
+            arc() {},
+            fill() {},
           };
         }
         return null;
@@ -1087,6 +1112,7 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
       bosses: makeEl('section'),
       ossStack: makeEl('section'),
       stageCanvas: mockCanvas,
+      stageFallbackCanvas: mockFbCanvas,
       loadStageBtn: makeEl('button'),
       stageLoadStatus: makeEl('span'),
       themeToggle: makeEl('button'),
@@ -1146,19 +1172,35 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
       assert.ok(glClearCalls >= 1);
       assert.ok(uploadedPositions instanceof Float32Array && uploadedPositions.length >= 9);
       assert.ok(glDrawCalls >= 1);
+      assert.equal(mockCanvas.hidden, false);
+      assert.equal(mockFbCanvas.hidden, true);
       assert.equal(ctxRequests.includes('2d'), false, 'must not fall back to 2d when GLB + WebGL succeed');
       assert.equal(els.loadStageBtn.getAttribute('aria-pressed'), 'true');
 
+      const clearsBeforeUnload = glClearCalls;
       ui.unloadStage();
       assert.equal(ui.stageLoaded, false);
       assert.equal(ui.stageStatus, 'idle');
+      assert.equal(mockCanvas.hidden, true, 'must hide WebGL canvas on unload');
+      assert.equal(mockFbCanvas.hidden, true, 'must hide 2D fallback canvas on unload');
+      assert.ok(glClearCalls > clearsBeforeUnload, 'must clear WebGL framebuffer on unload');
 
-      // Missing GLB activates Canvas 2D fallback cleanly.
+      // Missing GLB activates Canvas 2D fallback cleanly on separate fallback canvas.
       globalThis.fetch = async () => new Response(null, { status: 404 });
       await ui.loadStage();
       assert.equal(ui.stageLoaded, true);
       assert.equal(ui.stageStatus, 'fallback');
       assert.equal(ui.renderMode, 'canvas2d');
+      assert.equal(mockCanvas.hidden, true);
+      assert.equal(mockFbCanvas.hidden, false);
+      assert.equal(ctxRequests.includes('2d'), false, 'must never request 2d on the WebGL canvas');
+      assert.ok(fbCtxRequests.includes('2d'));
+
+      const clears2dBeforeUnload = fbClearRectCalls;
+      ui.unloadStage();
+      assert.ok(fbClearRectCalls > clears2dBeforeUnload);
+      assert.equal(mockFbCanvas.hidden, true);
+      assert.equal(ui.renderMode, 'none');
 
       els.themeToggle.trigger('click');
       assert.equal(ui.theme, 'dark');
@@ -1208,5 +1250,181 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
     assert.equal(nonIconErrors.length, 0, nonIconErrors.join('; '));
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+function buildCustomGlb(doc, binBytes) {
+  const jsonBytes = Buffer.from(JSON.stringify(doc), 'utf8');
+  const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+  const binPad = (4 - (binBytes.length % 4)) % 4;
+  const jsonChunkLen = jsonBytes.length + jsonPad;
+  const binChunkLen = binBytes.length + binPad;
+  const totalLen = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+  const out = Buffer.alloc(totalLen);
+  out.writeUInt32LE(0x46546c67, 0);
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(totalLen, 8);
+  out.writeUInt32LE(jsonChunkLen, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jsonBytes.copy(out, 20);
+  out.fill(0x20, 20 + jsonBytes.length, 20 + jsonChunkLen);
+  const binOff = 20 + jsonChunkLen;
+  out.writeUInt32LE(binChunkLen, binOff);
+  out.writeUInt32LE(0x004e4942, binOff + 4);
+  binBytes.copy(out, binOff + 8);
+  return new Uint8Array(out);
+}
+
+test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, and WebGL1 32-bit index fallback', async () => {
+  const res = scaffoldCharacterApp({
+    id: 'stage-gl-advanced',
+    name: 'Stage GL Advanced',
+    tagline: 'Verifies scene graph transforms, multi-primitive meshes, and 32-bit indices.',
+    disclosure: 'Stage GL Advanced is an open-source AI agent app.',
+  });
+  const glUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(res.engineFiles['game/public/stage-gl.mjs'])}`;
+  const { parseGlb, setupStageGl, drawStageGl } = await import(glUrl);
+
+  const pos = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const idx32 = new Uint32Array([0, 1, 2]);
+  const idx16 = new Uint16Array([0, 1, 2]);
+  const bin = Buffer.concat([Buffer.from(pos.buffer), Buffer.from(idx32.buffer), Buffer.from(idx16.buffer)]);
+
+  const glb = buildCustomGlb({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { translation: [1, 2, 3], scale: [0.5, 0.5, 0.5], mesh: 0, children: [1] },
+      { translation: [4, 0, 0], mesh: 1 },
+    ],
+    meshes: [
+      { primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] },
+      {
+        primitives: [
+          { attributes: { POSITION: 0 }, indices: 2 },
+          { attributes: { POSITION: 0 } },
+        ],
+      },
+    ],
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: pos.byteLength },
+      { buffer: 0, byteOffset: pos.byteLength, byteLength: idx32.byteLength },
+      { buffer: 0, byteOffset: pos.byteLength + idx32.byteLength, byteLength: idx16.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+      { bufferView: 1, componentType: 5125, count: 3, type: 'SCALAR' },
+      { bufferView: 2, componentType: 5123, count: 3, type: 'SCALAR' },
+    ],
+  }, bin);
+
+  const parsed = parseGlb(glb);
+  assert.ok(parsed);
+  assert.equal(parsed.has32Bit, true);
+  assert.equal(parsed.prims.length, 3);
+  assert.deepEqual([...parsed.prims[0].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 1, 2, 3, 1]);
+  // Child node inherits parent scale (0.5) * translation (4) + parent translation (1) = 3.
+  assert.deepEqual([...parsed.prims[1].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 3, 2, 3, 1]);
+  assert.deepEqual([...parsed.prims[2].mat], [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 3, 2, 3, 1]);
+
+  const drawnMatrices = [];
+  let drawElementsCalls = 0;
+  let drawArraysCalls = 0;
+  const mockGl = {
+    COLOR_BUFFER_BIT: 0x4000,
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    ARRAY_BUFFER: 0x8892,
+    ELEMENT_ARRAY_BUFFER: 0x8893,
+    STATIC_DRAW: 0x88e4,
+    FLOAT: 0x1406,
+    TRIANGLES: 0x0004,
+    UNSIGNED_SHORT: 0x1403,
+    UNSIGNED_INT: 0x1405,
+    clearColor() {},
+    clear() {},
+    createShader() { return {}; },
+    shaderSource() {},
+    compileShader() {},
+    createProgram() { return {}; },
+    attachShader() {},
+    linkProgram() {},
+    useProgram() {},
+    createBuffer() { return {}; },
+    bindBuffer() {},
+    bufferData() {},
+    getAttribLocation() { return 0; },
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    getUniformLocation(_p, name) { return name; },
+    uniform1f() {},
+    uniformMatrix4fv(_loc, _trans, mat) { drawnMatrices.push([...mat]); },
+    drawArrays() { drawArraysCalls += 1; },
+    drawElements() { drawElementsCalls += 1; },
+  };
+  const sg = setupStageGl(mockGl, parsed);
+  drawStageGl(sg, { theme: 'light', cameraAngleDeg: 0, cameraPitchDeg: 12, cameraZoom: 1 });
+  assert.equal(drawnMatrices.length, 3);
+  assert.equal(drawElementsCalls, 2);
+  assert.equal(drawArraysCalls, 1);
+
+  // Verify WebGL1 OES_element_index_uint check via bootCharacterApp with separate fallback canvas.
+  const tmpDir = mkdtempSync(join(tmpdir(), 'character-kit-gl1-'));
+  try {
+    for (const [p, c] of Object.entries(res.engineFiles)) {
+      if (p.startsWith('game/public/')) {
+        const dest = join(tmpDir, p);
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, c, 'utf8');
+      }
+    }
+    const appMod = await import(pathToFileURL(join(tmpDir, 'game', 'public', 'app.mjs')).href);
+    const gl1Reqs = [];
+    const fbReqs = [];
+    let extRequested = '';
+    const gl1Canvas = {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        gl1Reqs.push(kind);
+        if (kind === 'webgl') {
+          return {
+            getExtension(name) {
+              extRequested = name;
+              return null;
+            },
+          };
+        }
+        return null;
+      },
+    };
+    const fbCanvas = {
+      width: 480,
+      height: 240,
+      hidden: true,
+      getContext(kind) {
+        fbReqs.push(kind);
+        return kind === '2d'
+          ? { clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {} }
+          : null;
+      },
+    };
+    const ui = appMod.bootCharacterApp({
+      getElementById: (id) => (id === 'stageCanvas' ? gl1Canvas : id === 'stageFallbackCanvas' ? fbCanvas : null),
+      querySelectorAll: () => [],
+    });
+    await ui.loadStage({ glbBytes: glb });
+    assert.equal(extRequested, 'OES_element_index_uint');
+    assert.equal(ui.stageStatus, 'fallback');
+    assert.equal(ui.renderMode, 'canvas2d');
+    assert.equal(gl1Reqs.includes('2d'), false);
+    assert.equal(fbReqs.includes('2d'), true);
+    assert.equal(gl1Canvas.hidden, true);
+    assert.equal(fbCanvas.hidden, false);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
