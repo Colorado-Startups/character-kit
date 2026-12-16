@@ -126,12 +126,19 @@ export interface StageController {
 
 export function createStageController(initialState?: Partial<StageSnapshot>): StageController;
 
+export interface ProceduralSfxPlayOptions {
+  channel?: 'sfx' | 'voice';
+  gain?: number;
+  destinationNode?: unknown;
+  onEnded?: () => void;
+}
+
 export interface ProceduralSfx {
-  questComplete(): boolean;
-  bossCleared(): boolean;
-  shieldBlocked(): boolean;
-  levelUp(): boolean;
-  click(): boolean;
+  questComplete(options?: ProceduralSfxPlayOptions): boolean;
+  bossCleared(options?: ProceduralSfxPlayOptions): boolean;
+  shieldBlocked(options?: ProceduralSfxPlayOptions): boolean;
+  levelUp(options?: ProceduralSfxPlayOptions): boolean;
+  click(options?: ProceduralSfxPlayOptions): boolean;
   setMuted(next: boolean): boolean;
   isMuted(): boolean;
   close(): Promise<void>;
@@ -140,7 +147,273 @@ export interface ProceduralSfx {
 export function createProceduralSfx(options?: {
   muted?: boolean;
   audioContextFactory?: (() => unknown) | null;
+  destinationNode?: unknown;
+  destinationResolver?: ((playOptions: ProceduralSfxPlayOptions) => unknown) | null;
+  ownsAudioContext?: boolean;
 }): ProceduralSfx;
+
+export interface AudioClipConfig {
+  url: string;
+  channel?: 'sfx' | 'voice';
+  gain?: number;
+}
+
+export interface GameAudioBusSnapshot {
+  muted: boolean;
+  masterGain: number;
+  duckGain: number;
+  unlocked: boolean;
+  closed: boolean;
+  ducked: boolean;
+  activeVoiceCount: number;
+  configuredCues: string[];
+  loadedCues: string[];
+  lastCue: string | null;
+  lastMode: 'clip' | 'procedural' | 'headless' | 'muted' | null;
+}
+
+export interface GameAudioBus {
+  unlock(): Promise<boolean>;
+  preload(cueIds?: string[]): Promise<{ loaded: string[]; failed: string[] }>;
+  playCue(name: string, options?: { channel?: 'sfx' | 'voice'; gain?: number; fallbackPreset?: string }): Promise<boolean>;
+  setMuted(next: boolean): boolean;
+  isMuted(): boolean;
+  setMasterGain(nextGain: number): number;
+  getMasterGain(): number;
+  snapshot(): GameAudioBusSnapshot;
+  close(): Promise<void>;
+}
+
+export function createGameAudioBus(options?: {
+  clips?: Record<string, string | AudioClipConfig>;
+  voiceCues?: Iterable<string>;
+  muted?: boolean;
+  masterGain?: number;
+  duckGain?: number;
+  preload?: boolean;
+  baseUrl?: string;
+  fetchImpl?: ((input: string) => Promise<unknown>) | null;
+  audioContextFactory?: (() => unknown) | null;
+}): GameAudioBus;
+
+export const RECOMMENDED_GLB_MAX_BYTES: number;
+
+export type StageViewerState = 'idle' | 'loading' | 'ready' | 'fallback';
+export type StageViewerAnimation = 'idle' | 'questComplete' | 'shieldHit' | 'victory';
+export type StageViewerTheme = 'light' | 'dark';
+
+export interface StageViewerRendererHandle {
+  ok?: boolean;
+  error?: string;
+  triggerAnimation?(name: StageViewerAnimation): void;
+  setTheme?(theme: StageViewerTheme): void;
+  dispose?(): void | Promise<void>;
+}
+
+export interface StageViewerSnapshot {
+  state: StageViewerState;
+  renderMode: 'none' | '3d' | 'canvas2d';
+  theme: StageViewerTheme;
+  animation: StageViewerAnimation;
+  prefersReducedMotion: boolean;
+  fallbackReason: string | null;
+  warnings: string[];
+  glbReport: GlbSummaryReport | null;
+  stage: StageSnapshot;
+  disposed: boolean;
+}
+
+export interface StageViewerAdapter {
+  readonly stage: StageController;
+  load(options?: { force?: boolean }): Promise<StageViewerSnapshot>;
+  triggerAnimation(name: StageViewerAnimation): StageViewerSnapshot;
+  setTheme(theme: StageViewerTheme): StageViewerSnapshot;
+  snapshot(): StageViewerSnapshot;
+  dispose(): Promise<StageViewerSnapshot>;
+}
+
+export function createStageViewerAdapter(options?: {
+  stage?: StageController;
+  controller?: StageController;
+  initialStage?: Partial<StageSnapshot>;
+  theme?: StageViewerTheme;
+  animation?: StageViewerAnimation;
+  prefersReducedMotion?: boolean | (() => boolean);
+  glbUrl?: string;
+  glbBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
+  glbLimits?: { maxBytes?: number; maxTriangles?: number };
+  canvas?: unknown;
+  fetchImpl?: ((input: string) => Promise<unknown>) | null;
+  fetchGlb?: (ctx: { glbUrl: string | null; stage: StageController }) => Promise<Uint8Array | ArrayBuffer | ArrayBufferView | unknown> | Uint8Array | ArrayBuffer | ArrayBufferView | unknown;
+  loadRenderer?: (ctx: {
+    bytes: Uint8Array;
+    summary: GlbSummaryReport;
+    stage: StageController;
+    theme: StageViewerTheme;
+    animation: StageViewerAnimation;
+    canvas: unknown;
+  }) => Promise<StageViewerRendererHandle | null> | StageViewerRendererHandle | null;
+  onStateChange?: (snapshot: StageViewerSnapshot) => void;
+  onFallbackRender?: (snapshot: StageViewerSnapshot) => void;
+}): StageViewerAdapter;
+
+export interface TriageDeckItem {
+  id: string;
+  title?: string;
+  summary?: string;
+  category?: string;
+  priority?: number;
+  questId?: string | null;
+  xp?: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface TriageDeckAction {
+  id: string;
+  label?: string;
+  key?: string | null;
+  clarity?: boolean;
+  xp?: number;
+  completeQuest?: boolean;
+}
+
+export interface TriageDeckDecision {
+  itemId: string;
+  actionId: string;
+  clarityStreak: number;
+  comboMultiplier: number;
+  points: number;
+  questId: string | null;
+  questEvidence: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface TriageDeckSnapshot {
+  total: number;
+  remaining: number;
+  reviewedCount: number;
+  skippedCount: number;
+  clarityStreak: number;
+  comboMultiplier: number;
+  score: number;
+  done: boolean;
+  finalized: boolean;
+  current: (TriageDeckItem & { title: string; summary: string; category: string; priority: number; questId: string | null; xp: number; meta: Record<string, unknown> }) | null;
+  decisions: TriageDeckDecision[];
+  actions: Array<Required<Pick<TriageDeckAction, 'id' | 'label' | 'clarity' | 'completeQuest'>> & { key: string | null; xp: number | undefined }>;
+}
+
+export interface TriageDeck {
+  current(): TriageDeckSnapshot['current'];
+  act(actionId: string, details?: Record<string, unknown>): {
+    ok: boolean;
+    finalized: boolean;
+    done: boolean;
+    itemId: string | null;
+    actionId: string;
+    clarityStreak: number;
+    comboMultiplier: number;
+    points: number;
+    score: number;
+    remaining: number;
+    questResult: unknown;
+  };
+  skip(): {
+    ok: boolean;
+    finalized: boolean;
+    done: boolean;
+    itemId: string | null;
+    skipped: boolean;
+    clarityStreak: number;
+    comboMultiplier: number;
+    score: number;
+    remaining: number;
+  };
+  undo(): {
+    ok: boolean;
+    finalized: boolean;
+    restoredItemId: string | null;
+    clarityStreak: number;
+    comboMultiplier: number;
+    score: number;
+    current: TriageDeckSnapshot['current'];
+  };
+  finalize(): {
+    ok: boolean;
+    alreadyFinalized: boolean;
+    finalized: boolean;
+    reviewedCount: number;
+    skippedCount: number;
+    score: number;
+    committedQuests: Array<{ questId: string; newlyCompleted: boolean; xp: number; level: number }>;
+    questErrors: Array<{ itemId: string; questId: string; error: string }>;
+  };
+  handleKey(key: string): Record<string, unknown>;
+  snapshot(): TriageDeckSnapshot;
+}
+
+export function createTriageDeck(options?: {
+  items?: TriageDeckItem[];
+  actions?: TriageDeckAction[];
+  session?: Pick<GameSession, 'completeQuest'> | null;
+  comboStep?: number;
+  maxComboMultiplier?: number;
+  requeueOnSkip?: boolean;
+}): TriageDeck;
+
+export interface ApprovalSealRecord {
+  id: string;
+  digest: string;
+  payload: string;
+  summary: string;
+  status: 'prepared' | 'pending' | 'committed' | 'recalled';
+  preparedAt?: string;
+  confirmedAt?: string;
+  committedAt?: string;
+  recalledAt?: string;
+  deferMs?: number;
+}
+
+export interface ApprovalSealSnapshot {
+  deferMs: number;
+  preparedCount: number;
+  pendingCount: number;
+  committedCount: number;
+  recalledCount: number;
+  activeIds: string[];
+  pending: ApprovalSealRecord[];
+  committed: ApprovalSealRecord[];
+  recalled: ApprovalSealRecord[];
+  disposed: boolean;
+}
+
+export interface ApprovalSealGate {
+  prepare(envelope: string | { id?: string; payload?: unknown; digest?: string; digest_sha256?: string; [key: string]: unknown }, summary?: string): Promise<ApprovalSealRecord>;
+  confirm(input: { digest: string; payload: unknown; id?: string; summary?: string; deferMs?: number | false }): Promise<{
+    ok: boolean;
+    id: string;
+    digest: string;
+    status: 'pending' | 'committed';
+    deferMs: number;
+    recallId?: string;
+    record?: ApprovalSealRecord;
+  }>;
+  recall(id?: string): { ok: boolean; id: string | null; status: 'recalled' | 'not_found' };
+  flush(): { ok: boolean; committedIds: string[] };
+  snapshot(): ApprovalSealSnapshot;
+  dispose(): ApprovalSealSnapshot;
+}
+
+export function createApprovalSeal(options?: {
+  deferMs?: number | false;
+  intervalMs?: number;
+  countdownSeconds?: number;
+  originMode?: 'sample' | 'live';
+  originWorkerUrl?: string;
+  onCommit?: (record: ApprovalSealRecord) => Promise<void> | void;
+  onRecall?: (record: ApprovalSealRecord) => void;
+  onChange?: (snapshot: ApprovalSealSnapshot) => void;
+}): ApprovalSealGate;
 
 export interface QuestDefinitionInput {
   id: string;

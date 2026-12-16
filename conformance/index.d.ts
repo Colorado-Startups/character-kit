@@ -46,6 +46,8 @@ export interface GameConformanceOptions {
   html?: string;
   glbBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
   xpPerLevel?: number;
+  stageViewer?: boolean | Record<string, unknown>;
+  arena?: boolean | Record<string, unknown>;
 }
 
 export interface GameConformanceResult {

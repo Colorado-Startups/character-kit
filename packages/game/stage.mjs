@@ -8,7 +8,7 @@ export const DEFAULT_GLB_LIMITS = Object.freeze({
 });
 
 export const DEFAULT_STAGE_CSP = Object.freeze(
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 );
 
 const GLTF_MAGIC = 0x46546c67; // 'glTF'
