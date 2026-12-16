@@ -4,11 +4,11 @@ Shared base of the Colorado Startups character apps (`Apache-2.0`). Each app del
 
 ```mermaid
 flowchart TB
-  K["character-kit (Apache-2.0 · v1.3.0)"]
-  K --> N["Native Shell (Rust core + Tauri plugin)"]
+  K["character-kit (Apache-2.0 · v1.4.0)"]
+  K --> N["Native Shell (Rust core + Tauri plugin + env.AI)"]
   K --> U["Setup UI (TS modules + 14 AI clients + 23 PRC domains)"]
-  K --> G["Game, Scaffold & OSS Stack (/game + /scaffold + /conformance + 10/10 Avatars)"]
-  K --> W["Worker Base (/mcp + gates + auth modes)"]
+  K --> G["Game, Stage, Scaffold & OSS Stack (/game + /scaffold + /conformance + 10/10 Avatars)"]
+  K --> W["Worker Base (/mcp + Workers AI env.AI + gates + auth modes)"]
   K --> B["Build & Store (Mac + Win x64/arm64 MSIX, linux-build, pins)"]
   N --> S["Private Store Apps (Mac & Windows)"]
   U --> S
@@ -41,15 +41,16 @@ flowchart TB
 | `#9`-`#10` | **Tracks 6A-6C, 6F & Wave D**: `18/18` on Kit, `0/9` Custom Listeners, `9/9` Avatars, `v1.1.5` OIDC | ✅ Done | `v1.1.4` (`4ba5c35`), `v1.1.5` OIDC (`49484350527`), `51 -> 16` client-list hits, `7/9 -> 0/9` listeners (`11074 -> 10765` Rust LOC), [`webseidon#47`](https://github.com/Colorado-Startups/webseidon/pull/47), `0` legacy OAuth Apps |
 | `#11`-`#14` | **Waves E-H (`v1.1.6`-`v1.1.8`)**: `9/9` Plugin, `/app`, `/worker` & `/pack`, `gh_store_lock`, `1` MCP Version Set | ✅ Done | `49 GiB` freed ([`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25), [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47)); `v1.1.6` [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47) (`49494813747`); [PR #52](https://github.com/Colorado-Startups/character-kit/pull/52) (`v1.1.7`); [PR #54](https://github.com/Colorado-Startups/character-kit/pull/54) (`v1.1.8`, issues `#49`, `#53` closed); `0/9` direct `keyring`, `104 -> 64` commands, `10545 -> 9374` Rust LOC, `9/9` `/app`/`/worker`/`/pack`, [`assistwen#64`](https://github.com/Colorado-Startups/assistwen/pull/64) (`6 -> 5` crons, `4 -> 1` MCP version set) |
 | `#15` | **Release `v1.2.0`**: Shared `/game`, `/scaffold`, & `10/10` Gameia (`ga-MAY-uh`) Avatar | ✅ Done | [`character-kit#59`](https://github.com/Colorado-Startups/character-kit/pull/59) (`/game`), [`character-kit#60`](https://github.com/Colorado-Startups/character-kit/pull/60) (`/scaffold` 5 archetypes), [`PR #61`](https://github.com/Colorado-Startups/character-kit/pull/61) (`10/10` avatars in `avatars/manifest.json`) |
-| `#16` | **Release `v1.3.0`**: `-app` Naming, `8`-Domain OSS Stack, `23` PRC Domains, Game Session/SFX/Conformance, Win ARM64 MSIX & Offline E2E | ✅ Done | `PRs #63, #69-#76`, `Issues #65-#68` closed; `85/85` Node tests + `87` Rust tests (`79` core + `8` plugin) + 3-OS `sample-app` green; `registry/oss-stack.json`, `conformance/game.mjs`, `store-build.yml` `arm64` MSIX, `10/10` engines + `10/10` Store companions, `21/21` Boards & Wikis |
+| `#16` | **Release `v1.3.0`**: `-app` Naming, `8`-Domain OSS Stack, `23` PRC Domains, Game Session/SFX/Conformance, Win ARM64 MSIX & Offline E2E | ✅ Done | `PRs #63, #69-#76`, `Issues #65-#68` closed; `85/85` Node + `87` Rust tests + 3-OS `sample-app` green; `registry/oss-stack.json`, `conformance/game.mjs`, `store-build.yml` `arm64` MSIX |
+| `#17` | **Release `v1.4.0`**: WebKit Fix `#78`, Blender + SoulCraft Pipeline, Cardless `$0` Workers AI (`env.AI`), 3-Layer Stage & Arena Engine | ✅ Done | `PRs #79-#83`, `Issue #78` closed; `99/99` Node tests + `91` Rust tests (`81` core + `10` plugin) green; `registry/workers-ai.{json,mjs}`, `packages/worker/ai.mjs`, `packages/game/` (`createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`), `scripts/blender-export-glb.py`, `briaFibo2` opt-in |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D6["✅ v1.3.0 Complete<br/>10/10 Engines · 10/10 Store Apps · 10/10 Avatars · 21/21 Boards"] --> T6D["#17 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
-  D6 --> T6E["#18 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
-  D6 --> T7B["#19 Track 7B: Downstream Bundle<br/>& Client-List Slimming"]
+  D6["✅ v1.4.0 Complete<br/>10/10 Engines · 10/10 Store Apps · 10/10 Avatars · 21/21 Boards"] --> T6D["#18 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
+  D6 --> T6E["#19 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
+  D6 --> T7B["#20 Track 7B: Downstream Bundle<br/>& Client-List Slimming"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
@@ -62,9 +63,9 @@ flowchart LR
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#17` | **6D. Remaining CI Standard** | `16/18` baseline repos on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
-| `#18` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
-| `#19` | **7B. Downstream Bundle Slimming** | Non-blocking (Win ARM64 MSIX shipped in `v1.3.0`) | Downstream bundle slimming (`Issue #64` Wave 5 follow-up) and slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
+| `#18` | **6D. Remaining CI Standard** | `16/18` baseline repos on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
+| `#19` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+| `#20` | **7B. Downstream Bundle Slimming** | Non-blocking (Win ARM64 MSIX shipped in `v1.3.0`) | Downstream bundle slimming (`Issue #64` Wave 5 follow-up) and slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
 
 ## Character Profile Pictures (`10/10` Canonical Avatars)
 
@@ -91,13 +92,13 @@ All `21` repositories (`character-kit`, `10` OSS engines, `10` `-app` Store comp
 
 | Page | Covers |
 |---|---|
-| [[Architecture]] | Target layout, 3-layer boundary, `registry/oss-stack.json`, `conformance/game.mjs`, and the Seven-Sites platform seam |
-| [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, native commands, Shared Game Base & 8-Domain OSS Stack |
-| [[Roadmap]] | Priority queue (`#0`-`#19`), Phase 1 to `v1.3.0` slices, spikes (`#3`-`#5`), and locked decisions (`Q1`-`Q5`) |
+| [[Architecture]] | Target layout, 3-layer boundary, `registry/oss-stack.json`, `registry/workers-ai.json`, `conformance/game.mjs`, and the Seven-Sites platform seam |
+| [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, Workers AI `$0` budget, Shared Game Stage/Arena & 8-Domain OSS Stack |
+| [[Roadmap]] | Priority queue (`#0`-`#20`), Phase 1 to `v1.4.0` slices, spikes (`#3`-`#5`), and locked decisions (`Q1`-`Q5`) |
 
 ## Measured Family Progress (`tools/family-report.mjs`)
 
-Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, Post-Wave F `v1.1.6`, and Post-Waves G & H `v1.1.8` `2026-12-15`). At `v1.3.0`, the family stands at `10/10` engines, `10/10` `-app` Store companions, `10/10` avatars, `21/21` Boards & Wikis, `85/85` Node tests, and `87` Rust tests (`79` core + `8` plugin).
+Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, Post-Wave F `v1.1.6`, and Post-Waves G & H `v1.1.8` `2026-12-15`). At `v1.4.0`, the family stands at `10/10` engines, `10/10` `-app` Store companions, `10/10` avatars, `21/21` Boards & Wikis, `99/99` Node tests, and `91` Rust tests (`81` core + `10` plugin).
 
 | Measure | Baseline (2026-12-13) | `v1.1.4` / `v1.1.6` | Waves G & H (`v1.1.8`) | Target (`10/10`) |
 |---|---:|---:|---:|---:|
@@ -124,7 +125,8 @@ Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Tra
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
-- **`v1.3.0` Complete**: PRs `#63`, `#69`-`#76`, Issues `#65`-`#68` closed (`85/85` Node tests, `87` Rust tests, `23` PRC domains, `8`-domain `registry/oss-stack.json`, `conformance/game.mjs`, Win ARM64 MSIX in `store-build.yml`, offline symlink E2E, `10/10` engines + `10/10` Store companions, `21/21` Boards & Wikis)
+- **`v1.4.0` Complete**: PRs `#79`-`#83`, Issue `#78` closed (`99/99` Node tests, `91` Rust tests: `81` core + `10` plugin, WebKit `< 15.4` `structuredClone` fix, Blender + SoulCraft OSS pipeline, `briaFibo2` opt-in, cardless `$0` Workers AI `10,000` Neurons/day + zero-retry client, 3-Layer Stage Viewer + Audio Bus + Triage Deck + Wax Seal Approval Gate, strict CSP)
+- **`v1.3.0` Complete**: PRs `#63`, `#69`-`#76`, Issues `#65`-`#68` closed (`23` PRC domains, `8`-domain `registry/oss-stack.json`, `conformance/game.mjs`, Win ARM64 MSIX in `store-build.yml`, offline symlink E2E, `10/10` engines + `10/10` Store companions, `21/21` Boards & Wikis)
 - **`v1.2.0` Complete**: [PR #59](https://github.com/Colorado-Startups/character-kit/pull/59) (`/game`), [PR #60](https://github.com/Colorado-Startups/character-kit/pull/60) (`/scaffold`), [PR #61](https://github.com/Colorado-Startups/character-kit/pull/61) (`10/10` Gameia avatar)
 - **Waves E-H (`v1.1.6`-`v1.1.8`) Complete**: [PR #47](https://github.com/Colorado-Startups/character-kit/pull/47), [PR #52](https://github.com/Colorado-Startups/character-kit/pull/52), [PR #54](https://github.com/Colorado-Startups/character-kit/pull/54) (issues `#49`, `#53` closed), [`assistwen#64`](https://github.com/Colorado-Startups/assistwen/pull/64), [`guildalf#47`](https://github.com/Colorado-Startups/guildalf/pull/47), [`perkules#25`](https://github.com/Colorado-Startups/perkules/pull/25)
 - **Phases 0-5 & Tracks 6A-6C/6F Complete**: PRs `#13`, `#16`-`#18`, `#20`-`#21`, `#23`-`#25`, `#39` (`pin/`), `#43` (`v1.1.4`), [`perkules#24`](https://github.com/Colorado-Startups/perkules/pull/24), [`webseidon#47`](https://github.com/Colorado-Startups/webseidon/pull/47)

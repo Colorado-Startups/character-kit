@@ -46,13 +46,23 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`79` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `8` tests; `87` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.3.0` (`oauth::Loopback`, `registry`, `gh_store_lock`, `healthPath` validation) |
-| Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`14` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`) | ✅ `v1.3.0` (`10/10` engines + `10/10` Store companions, `21/21` Boards & Wikis) |
-| Worker & Conformance | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`, `runGameConformance`) | ✅ `v1.3.0` (`1` MCP version set, `85` Node tests green) |
-| Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.3.0` (Win ARM64 MSIX + Trusted Publisher OIDC) |
+| Native shell | `crates/character-kit-core` (`81` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `10` tests; `91` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.4.0` (`oauth::Loopback`, `registry`, `gh_store_lock`, `healthPath`, `env.AI` binding validation) |
+| Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`14` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}`) | ✅ `v1.4.0` (`Issue #78` WebKit `< 15.4` fix, Blender + SoulCraft pipeline, `10/10` engines + Store apps, `21/21` Boards & Wikis) |
+| Worker & Conformance | `packages/worker/` (`/mcp`, `createWorkersAiClient` zero-retry `env.AI`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`, `runGameConformance`) | ✅ `v1.4.0` (`1` MCP version set, `99` Node tests green) |
+| Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.4.0` (Win ARM64 MSIX + Trusted Publisher OIDC) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`Gameia` ready) |
-| Game & Scaffold | `packages/game/` (`createGameSession`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, stage cues, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS stack defaults, `-app` Store emitter, offline symlink E2E) | ✅ `v1.3.0` (`PRs #69-#76`, `Issues #65-#68` closed) |
+| Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.4.0` (`PRs #79-#83`, `Issue #78` closed) |
+
+### What `v1.4.0` adds
+
+| Area | Highlight | Where |
+|---|---|---|
+| macOS WebKit fix | Removed top-level `structuredClone` crash on macOS WebKit `< 15.4` (`Issue #78`) | [`registry/index.mjs`](registry/index.mjs) |
+| SoulCraft + Blender 3D pipeline | Added `blender-3d`, `blender-mcp`, `blender-rigify`, `gltf-transform`, `meshoptimizer`, `ktx2-basis`, `comfyui-flux2-klein-4b`, capped `ltx-2.5` / `fish-audio-drama-3` / `stable-audio-open`, opt-in `briaFibo2` (`<$2M` cap, `2,000` free calls/mo with card, `$0.04`/call overage, `enabledByDefault: false`), and headless `scripts/blender-export-glb.py` (`export_draco_mesh_compression_enable=False`) | [`registry/oss-stack.json`](registry/oss-stack.json), [`packages/scaffold/`](packages/scaffold/) |
+| Cardless `$0` Workers AI | `10,000` free Neurons/day (`00:00` UTC reset) with `9` free-tier models, Rust `bundle.rs`/`commands.rs` binding digest (`PR #79`), zero-retry `createWorkersAiClient` (`PR #82`), and opt-in auth-gated `workersAi` scaffold with strict comment-free JSON `wrangler.jsonc` (`PR #83`) | [`registry/workers-ai.json`](registry/workers-ai.json), [`packages/worker/ai.mjs`](packages/worker/ai.mjs) |
+| 3-Layer Game Stage & Arena | Added `createStageViewerAdapter` (click-to-load Three.js/WebGL `.glb` + Canvas 2D fallback), `createGameAudioBus` (Web Audio SFX + same-origin clips), `createTriageDeck`, `createApprovalSeal` (Wax Seal Approval Gate), Light/Dark toggle, and strict CSP (`img-src 'self' data: blob:; media-src 'self';`, `DEFAULT_STAGE_CSP`) (`PR #81`) | [`packages/game/`](packages/game/), [`conformance/game.mjs`](conformance/game.mjs) |
+| PRC policy | `23` PRC API/cloud domains permanently blocked (`PRC_BLOCKED_DOMAINS`, zero data egress); PRC open-weight models held off and deferred by owner policy | [`registry/index.mjs`](registry/index.mjs), [`registry/workers-ai.json`](registry/workers-ai.json) |
 
 ## What enters the kit
 
