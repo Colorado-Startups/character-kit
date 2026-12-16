@@ -46,13 +46,13 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`75` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `8` tests; `83` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.1.8` (`oauth::Loopback`, `registry`, `gh_store_lock`) |
-| Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` | ✅ live (`9/9` Store `/app`, `18/18` repos on kit) |
-| Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ `v1.1.8` (`9/9` `/worker` & `/pack`, `1` MCP version set, `5` crons) |
-| Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.1.8` (Trusted Publisher OIDC live) |
+| Native shell | `crates/character-kit-core` (`79` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `8` tests; `87` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.3.0` (`oauth::Loopback`, `registry`, `gh_store_lock`, `healthPath` validation) |
+| Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`14` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`) | ✅ `v1.3.0` (`10/10` engines + `10/10` Store companions, `21/21` Boards & Wikis) |
+| Worker & Conformance | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`, `runGameConformance`) | ✅ `v1.3.0` (`1` MCP version set, `85` Node tests green) |
+| Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.3.0` (Win ARM64 MSIX + Trusted Publisher OIDC) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
-| Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`v1.2.0`) |
-| Game & Scaffold | `packages/game/` (`@colorado-startups/character-kit/game`: quests, XP, 5 Boss Audit shields, GLB/CSP gates, MCP game tools) + `packages/scaffold/` (`@colorado-startups/character-kit/scaffold`: 5 starter archetypes, non-PRC OSS pipeline defaults, `$99` Store wrapper emitter) | ✅ `v1.2.0` (`Gameia` factory ready) |
+| Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`Gameia` ready) |
+| Game & Scaffold | `packages/game/` (`createGameSession`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, stage cues, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS stack defaults, `-app` Store emitter, offline symlink E2E) | ✅ `v1.3.0` (`PRs #69-#76`, `Issues #65-#68` closed) |
 
 ## What enters the kit
 
