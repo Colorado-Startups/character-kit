@@ -53,13 +53,6 @@ test("pairEngines pairs a store app with the repo named without the suffix", () 
     { name: "beta", isApp: false },
   ], ["-app", "-pro"]);
   assert.deepEqual(mixed.map((p) => [p.app.name, p.engine?.name ?? null]), [["alpha-app", "alpha"], ["beta-pro", "beta"]]);
-
-  const shared = measure([
-    { name: "shared-app", isApp: true, dir: join(tmpdir(), "x1") },
-    { name: "shared-pro", isApp: true, dir: join(tmpdir(), "x2") },
-    { name: "shared", isApp: false, dir: join(tmpdir(), "x3") },
-  ].map((r) => ({ ...r, files: [] })), { ref: "origin/main", suffix: ["-app", "-pro"] });
-  assert.deepEqual(shared.detail.engines, ["shared"]);
 });
 
 test("stripRef and sumCounts parse git grep output", () => {
@@ -385,6 +378,35 @@ test("the report counts a seeded family", () => {
       assert.deepEqual(extraReport.detail.on_kit, ["build-pro", "dev-pro", "target-pro", "ws-pro"]);
     } finally {
       rmSync(extra, { recursive: true, force: true });
+    }
+
+    const mixedRoot = mkdtempSync(join(tmpdir(), "family-report-mixed-"));
+    try {
+      makeRepo(mixedRoot, "Shared App", "https://github.com/example/shared-app.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "package.json": '{ "dependencies": { "@colorado-startups/character-kit": "^1.2.0" } }\n',
+      });
+      makeRepo(mixedRoot, "Shared Legacy", "https://github.com/example/shared-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+        "package.json": '{ "dependencies": { "@colorado-startups/character-kit": "^1.2.0" } }\n',
+      });
+      makeRepo(mixedRoot, "Shared", "https://github.com/example/shared.git", {
+        "package.json": '{ "dependencies": { "@colorado-startups/character-kit": "^1.2.0" } }\n',
+      });
+      makeRepo(mixedRoot, "Legacy App", "https://github.com/example/legacy-pro.git", {
+        "app/src-tauri/tauri.conf.json": "{}\n",
+      });
+      makeRepo(mixedRoot, "Legacy", "https://github.com/example/legacy.git", {
+        "desktop/src-tauri/tauri.conf.json": "{}\n",
+      });
+      const mixedOpts = parseArgs(["--root", mixedRoot]);
+      const mixedReport = measure(discover(mixedRoot, mixedOpts.ref), mixedOpts);
+      const mixedToday = Object.fromEntries(mixedReport.rows.map((r) => [r.id, r.today]));
+      assert.equal(mixedToday.apps, "3, 2");
+      assert.equal(mixedToday.on_kit, "3 of 5");
+      assert.deepEqual(mixedReport.detail.engines, ["legacy", "shared"]);
+    } finally {
+      rmSync(mixedRoot, { recursive: true, force: true });
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
