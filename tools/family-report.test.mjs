@@ -177,7 +177,8 @@ test("importsKitSubpath matches real imports/requires and ignores comments, rege
 });
 
 test("parseArgs needs a root and refuses unknown flags", () => {
-  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: "-pro", json: false });
+  assert.deepEqual(parseArgs(["--root", "x"]), { root: "x", ref: "origin/main", suffix: "-app", json: false });
+  assert.deepEqual(parseArgs(["--root", "x", "--suffix", "-pro"]), { root: "x", ref: "origin/main", suffix: "-pro", json: false });
   assert.equal(parseArgs(["--ref", "main"]), null);
   assert.equal(parseArgs(["--root"]), null);
   assert.equal(parseArgs(["--root", "x", "--nope"]), null);
