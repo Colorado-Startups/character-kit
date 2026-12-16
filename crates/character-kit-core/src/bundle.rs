@@ -402,22 +402,34 @@ impl Bundle {
     }
 
     /// Resolves the Workers AI binding variable name declared in bundle metadata, if any.
+    /// Returns `None` if `metadata.bindings` contains any invalid or conflicting `type == "ai"` entries.
     pub fn ai_binding_name(&self) -> Option<String> {
-        if let Some(name) =
-            self.metadata.get("bindings").and_then(Value::as_array).and_then(|arr| {
-                arr.iter().find_map(|b| {
-                    if b.get("type").and_then(Value::as_str) == Some("ai") {
-                        b.get("name")
-                            .and_then(Value::as_str)
-                            .and_then(|s| validate_worker_binding_name(s).ok())
-                            .map(str::to_owned)
+        if let Some(arr) = self.metadata.get("bindings").and_then(Value::as_array) {
+            let mut found: Option<String> = None;
+            let mut saw_ai = false;
+            for entry in arr {
+                if entry.get("type").and_then(Value::as_str) == Some("ai") {
+                    saw_ai = true;
+                    let Ok(clean) = entry
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or(())
+                        .and_then(|s| validate_worker_binding_name(s).map_err(|_| ()))
+                    else {
+                        return None;
+                    };
+                    if let Some(prev) = &found {
+                        if prev != clean {
+                            return None;
+                        }
                     } else {
-                        None
+                        found = Some(clean.to_owned());
                     }
-                })
-            })
-        {
-            return Some(name);
+                }
+            }
+            if saw_ai {
+                return found;
+            }
         }
         self.metadata
             .get("ai")
@@ -460,6 +472,48 @@ impl Bundle {
         }
         obj.insert(String::from("keep_bindings"), Value::Array(keep));
 
+        let explicit_ai =
+            ai_binding.map(validate_worker_binding_name).transpose()?.map(str::to_owned);
+        let wrangler_ai = match obj.get("ai") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(map)) => {
+                let raw = map.get("binding").and_then(Value::as_str).ok_or_else(|| {
+                    BundleError::InvalidMetadata(String::from(
+                        "metadata.ai must be an object with a binding string",
+                    ))
+                })?;
+                Some(validate_worker_binding_name(raw)?.to_owned())
+            }
+            Some(_) => {
+                return Err(BundleError::InvalidMetadata(String::from(
+                    "metadata.ai must be an object with a binding string",
+                )));
+            }
+        };
+
+        let existing_bindings = take_bindings_array(&obj)?;
+        let mut bindings_ai: Option<String> = None;
+        for item in &existing_bindings {
+            if item.get("type").and_then(Value::as_str) == Some("ai") {
+                let raw_name = item.get("name").and_then(Value::as_str).ok_or_else(|| {
+                    BundleError::InvalidMetadata(String::from(
+                        "Workers AI binding entry must include a name string",
+                    ))
+                })?;
+                let clean_name = validate_worker_binding_name(raw_name)?;
+                if let Some(prev) = &bindings_ai {
+                    if prev != clean_name && explicit_ai.is_none() {
+                        return Err(BundleError::InvalidMetadata(format!(
+                            "Conflicting Workers AI bindings in metadata.bindings: {prev} and {clean_name}"
+                        )));
+                    }
+                } else {
+                    bindings_ai = Some(clean_name.to_owned());
+                }
+            }
+        }
+        let resolved_ai = explicit_ai.or(bindings_ai).or(wrangler_ai);
+
         if let Some(raw_id) = database_id {
             let clean_id = crate::cloudflare::validate_d1_database_id(raw_id)
                 .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
@@ -501,26 +555,17 @@ impl Bundle {
             }
         }
 
-        let explicit_ai = ai_binding.map(validate_worker_binding_name).transpose()?;
-        let wrangler_ai = if explicit_ai.is_none() {
-            obj.get("ai")
-                .and_then(|v| v.get("binding"))
-                .and_then(Value::as_str)
-                .map(validate_worker_binding_name)
-                .transpose()?
-        } else {
-            None
-        };
-        let resolved_ai = explicit_ai.map(str::to_owned).or_else(|| {
-            wrangler_ai.map(|wrangler_name| {
-                self.ai_binding_name().unwrap_or_else(|| wrangler_name.to_owned())
-            })
-        });
-
         if let Some(clean_ai) = resolved_ai {
             obj.remove("ai");
             let mut bindings = take_bindings_array(&obj)?;
             bindings.retain(|b| b.get("type").and_then(Value::as_str) != Some("ai"));
+            if bindings.iter().any(|b| {
+                b.get("name").and_then(Value::as_str).is_some_and(|n| n.trim() == clean_ai)
+            }) {
+                return Err(BundleError::InvalidMetadata(format!(
+                    "Workers AI binding name {clean_ai} collides with an existing binding"
+                )));
+            }
             bindings.push(json!({
                 "type": "ai",
                 "name": clean_ai,
@@ -905,6 +950,85 @@ mod tests {
         // Invalid explicit AI binding is rejected.
         assert!(matches!(
             dedup_bundle.upload_metadata_with_bindings(None, Some("not-valid")),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Duplicate/whitespace `type == "ai"` entries in `metadata.bindings` are normalized by (None, None),
+        // and any top-level Wrangler `"ai"` key is removed.
+        let mut norm_bundle = sample_bundle();
+        norm_bundle.metadata = json!({
+            "ai": { "binding": "WRANGLER_AI" },
+            "bindings": [
+                { "type": "ai", "name": " AI " },
+                { "type": "ai", "name": "AI" }
+            ],
+        });
+        norm_bundle.manifest_sha256 = norm_bundle.expected_manifest_sha256();
+        let norm_meta: Value =
+            serde_json::from_slice(&norm_bundle.upload_metadata_with_bindings(None, None).unwrap())
+                .unwrap();
+        assert!(norm_meta.get("ai").is_none());
+        assert_eq!(norm_meta["bindings"], json!([{ "type": "ai", "name": "AI" }]));
+
+        // Conflicting multiple `type == "ai"` bindings fail unless overridden by an explicit `ai_binding`.
+        let mut conflicting_ai = sample_bundle();
+        conflicting_ai.metadata = json!({
+            "bindings": [
+                { "type": "ai", "name": "AI_1" },
+                { "type": "ai", "name": "AI_2" }
+            ],
+        });
+        conflicting_ai.manifest_sha256 = conflicting_ai.expected_manifest_sha256();
+        assert_eq!(conflicting_ai.ai_binding_name(), None);
+        assert!(matches!(
+            conflicting_ai.upload_metadata_with_bindings(None, None),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+        let overridden: Value = serde_json::from_slice(
+            &conflicting_ai.upload_metadata_with_bindings(None, Some("OVERRIDE_AI")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(overridden["bindings"], json!([{ "type": "ai", "name": "OVERRIDE_AI" }]));
+
+        // Invalid `type == "ai"` binding entry and invalid `metadata.ai` shapes are rejected.
+        let mut bad_binding_ai = sample_bundle();
+        bad_binding_ai.metadata = json!({
+            "bindings": [{ "type": "ai", "name": "bad-name" }],
+        });
+        bad_binding_ai.manifest_sha256 = bad_binding_ai.expected_manifest_sha256();
+        assert!(matches!(
+            bad_binding_ai.form_with_bindings(None, None),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        for bad_ai in
+            [json!("AI"), json!({}), json!({ "binding": 42 }), json!({ "binding": "bad-name" })]
+        {
+            let mut invalid_wrangler = sample_bundle();
+            invalid_wrangler.metadata = json!({ "ai": bad_ai });
+            invalid_wrangler.manifest_sha256 = invalid_wrangler.expected_manifest_sha256();
+            assert!(matches!(
+                invalid_wrangler.upload_metadata_with_bindings(None, None),
+                Err(BundleError::InvalidMetadata(_))
+            ));
+        }
+
+        // Collision with D1 ("DB") or pre-existing non-AI binding is rejected in preflight `form_with_bindings`.
+        let mut d1_collision = sample_bundle();
+        d1_collision.metadata = json!({ "d1_databases": [{ "binding": "DB" }] });
+        d1_collision.manifest_sha256 = d1_collision.expected_manifest_sha256();
+        assert!(matches!(
+            d1_collision.form_with_bindings(Some(d1_uuid), Some(" DB ")),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        let mut kv_collision = sample_bundle();
+        kv_collision.metadata = json!({
+            "bindings": [{ "type": "kv_namespace", "name": "ASSETS", "namespace_id": "ns-1" }],
+        });
+        kv_collision.manifest_sha256 = kv_collision.expected_manifest_sha256();
+        assert!(matches!(
+            kv_collision.form_with_bindings(None, Some("ASSETS")),
             Err(BundleError::InvalidMetadata(_))
         ));
     }
