@@ -205,7 +205,7 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   assert.equal(openhands?.configPath, 'Settings > MCP Servers');
 
   const ollama = getClient('ollama');
-  assert.equal((ollama?.licenseNote || '').includes('Character Desk'), false);
+  assert.equal(ollama?.licenseNote, 'MIT (local model engine; pair with ollmcp or any MCP host)');
 
   // Security validation: http://, credentials, PRC hosts, bad slugs, shell metacharacters, or traversal stdio packages fail.
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'http://demo.example.com/mcp' }), TypeError);

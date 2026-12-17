@@ -190,6 +190,12 @@ export interface TeammatePackConfig {
   role: string;
   description: string;
   mcpUrl: string;
+  version?: string;
+  a2aUrl?: string;
+  avatarUrl?: string;
+  mcpApps?: boolean;
+  authSchemes?: readonly string[];
+  skills?: ReadonlyArray<{ id: string; name: string; description: string; tags?: readonly string[] }>;
   stdioPackage?: string | null;
   clientIds?: readonly string[];
   handoffTargets?: readonly string[];

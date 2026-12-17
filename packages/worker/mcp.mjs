@@ -534,6 +534,7 @@ export function createMcpWorkerHandler(config) {
             uri: staticRes.uri,
             ...(staticRes.mimeType ? { mimeType: staticRes.mimeType } : {}),
             ...(staticRes.text !== undefined ? { text: staticRes.text } : { blob: staticRes.blob }),
+            ...(isPlainObject(staticRes._meta) ? { _meta: sanitizeMetaValue(staticRes._meta) } : {}),
           };
           return { status: 200, payload: { jsonrpc: '2.0', id, result: { contents: [item] } } };
         }

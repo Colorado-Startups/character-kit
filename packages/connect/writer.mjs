@@ -759,9 +759,8 @@ function detectYamlSectionChildIndent(lines, rootIdx) {
     const line = lines[i];
     if (splitYamlTopLevelHeader(line) !== null) break;
     const trimmed = line.trim();
-    if (!trimmed) continue;
+    if (!trimmed || trimmed.startsWith('#')) continue;
     const indentLen = measureLeadingSpaces(line);
-    if (indentLen === 0 && trimmed.startsWith('#')) continue;
     if (indentLen > 0) {
       return ' '.repeat(indentLen);
     }
@@ -829,11 +828,11 @@ function removeYamlSectionEntry(raw, slug, rootKey = 'extensions') {
     }
 
     if (inSection) {
-      if (sectionChildIndent === null && trimmed !== '' && indentLen > 0) {
+      if (sectionChildIndent === null && trimmed !== '' && !trimmed.startsWith('#') && indentLen > 0) {
         sectionChildIndent = indentLen;
       }
       const childIndent = sectionChildIndent ?? 2;
-      if (trimmed === '' || (trimmed.startsWith('#') && indentLen <= childIndent)) {
+      if (trimmed === '' || (trimmed.startsWith('#') && (sectionChildIndent === null || indentLen <= childIndent))) {
         if (skipping) {
           buffered.push(line);
         } else {
