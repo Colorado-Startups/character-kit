@@ -152,7 +152,7 @@ pub fn validate_ollama_base_url(raw: Option<&str>) -> Result<String, String> {
     } else {
         host.to_owned()
     };
-    let port = parsed.port_or_known_default().unwrap_or(11434);
+    let port = parsed.port().unwrap_or(11434);
     Ok(format!("http://{formatted_host}:{port}"))
 }
 
@@ -170,9 +170,8 @@ fn validate_and_collect_messages(req: &DeskChatRequest) -> Result<CollectedMessa
         if sys.len() > MAX_SYSTEM_PROMPT_BYTES {
             return Err(format!("systemPrompt exceeds {MAX_SYSTEM_PROMPT_BYTES} byte limit"));
         }
-        let trimmed = sys.trim();
-        if !trimmed.is_empty() {
-            system_parts.push(trimmed.to_owned());
+        if !sys.trim().is_empty() {
+            system_parts.push(sys.to_owned());
         }
     }
 
@@ -181,14 +180,13 @@ fn validate_and_collect_messages(req: &DeskChatRequest) -> Result<CollectedMessa
         if msg.content.len() > MAX_MESSAGE_BYTES {
             return Err(format!("Message content exceeds {MAX_MESSAGE_BYTES} byte limit"));
         }
-        let clean = msg.content.trim();
-        if clean.is_empty() {
+        if msg.content.trim().is_empty() {
             return Err(String::from("Message content cannot be empty"));
         }
         if msg.role == DeskRole::System {
-            system_parts.push(clean.to_owned());
+            system_parts.push(msg.content.clone());
         } else {
-            non_system.push(DeskMessage { role: msg.role, content: clean.to_owned() });
+            non_system.push(DeskMessage { role: msg.role, content: msg.content.clone() });
         }
     }
 
@@ -199,6 +197,39 @@ fn validate_and_collect_messages(req: &DeskChatRequest) -> Result<CollectedMessa
     let combined_system =
         if system_parts.is_empty() { None } else { Some(system_parts.join("\n\n")) };
     Ok(CollectedMessages { system: combined_system, turns: non_system })
+}
+
+fn build_openai_chat_messages(
+    system_text: Option<String>,
+    non_system: Vec<DeskMessage>,
+) -> Vec<Value> {
+    let mut chat_messages: Vec<Value> = Vec::new();
+    if let Some(sys) = system_text {
+        chat_messages.push(json!({ "role": "system", "content": sys }));
+    }
+    for turn in non_system {
+        let role_str = match turn.role {
+            DeskRole::Assistant => "assistant",
+            DeskRole::System => "system",
+            DeskRole::User => "user",
+        };
+        chat_messages.push(json!({ "role": role_str, "content": turn.content }));
+    }
+    chat_messages
+}
+
+/// Validates model, messages, prompt sizes, loopback URL, and cloud consent before Keychain lookup.
+pub fn preflight_desk_request(req: &DeskChatRequest) -> Result<(), String> {
+    validate_model_id(&req.model, req.provider)?;
+    validate_and_collect_messages(req)?;
+    if req.provider == DeskProvider::OllamaLocal {
+        validate_ollama_base_url(req.ollama_base_url.as_deref())?;
+    } else if !req.cloud_consent_granted {
+        return Err(String::from(
+            "Explicit cloud data-sharing consent (App Store 5.1.2(i)) is required before sending prompts to a cloud provider",
+        ));
+    }
+    Ok(())
 }
 
 fn sanitize_error_snippet(body: &str, secret: Option<&str>) -> String {
@@ -274,18 +305,7 @@ async fn run_desk_chat_with_base(
                 validate_ollama_base_url(req.ollama_base_url.as_deref())?
             };
             let url = format!("{base}/api/chat");
-            let mut chat_messages: Vec<Value> = Vec::new();
-            if let Some(sys) = system_text {
-                chat_messages.push(json!({ "role": "system", "content": sys }));
-            }
-            for turn in non_system {
-                let role_str = match turn.role {
-                    DeskRole::Assistant => "assistant",
-                    DeskRole::System => "system",
-                    DeskRole::User => "user",
-                };
-                chat_messages.push(json!({ "role": role_str, "content": turn.content }));
-            }
+            let chat_messages = build_openai_chat_messages(system_text, non_system);
             let payload = json!({
                 "model": model,
                 "stream": false,
@@ -366,17 +386,20 @@ async fn run_desk_chat_with_base(
             }
             let parsed: Value = serde_json::from_str(&raw)
                 .map_err(|e| format!("Invalid Anthropic JSON response: {e}"))?;
-            let reply = parsed
+            let joined_reply = parsed
                 .get("content")
                 .and_then(Value::as_array)
-                .and_then(|arr| {
+                .map(|arr| {
                     arr.iter()
                         .filter(|item| item.get("type").and_then(Value::as_str) == Some("text"))
-                        .find_map(|item| item.get("text").and_then(Value::as_str))
+                        .filter_map(|item| item.get("text").and_then(Value::as_str))
+                        .collect::<String>()
                 })
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| String::from("Anthropic response missing text content"))?;
+                .unwrap_or_default();
+            let reply = joined_reply.trim();
+            if reply.is_empty() {
+                return Err(String::from("Anthropic response missing text content"));
+            }
             let input_tok = parsed
                 .get("usage")
                 .and_then(|u| u.get("input_tokens"))
@@ -430,17 +453,24 @@ async fn run_desk_chat_with_base(
             }
             let parsed: Value = serde_json::from_str(&raw)
                 .map_err(|e| format!("Invalid Gemini JSON response: {e}"))?;
-            let reply = parsed
+            let joined_reply = parsed
                 .get("candidates")
                 .and_then(|c| c.get(0))
                 .and_then(|c| c.get("content"))
                 .and_then(|c| c.get("parts"))
-                .and_then(|p| p.get(0))
-                .and_then(|p| p.get("text"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| String::from("Gemini response missing candidate text"))?;
+                .and_then(Value::as_array)
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .filter(|p| p.get("thought").and_then(Value::as_bool) != Some(true))
+                        .filter_map(|p| p.get("text").and_then(Value::as_str))
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+            let reply = joined_reply.trim();
+            if reply.is_empty() {
+                return Err(String::from("Gemini response missing candidate text"));
+            }
             let usage = parsed
                 .get("usageMetadata")
                 .and_then(|u| u.get("totalTokenCount"))
@@ -460,18 +490,7 @@ async fn run_desk_chat_with_base(
                 (DeskProvider::OpenRouter, None) => String::from(OPENROUTER_URL),
                 _ => unreachable!(),
             };
-            let mut chat_messages: Vec<Value> = Vec::new();
-            if let Some(sys) = system_text {
-                chat_messages.push(json!({ "role": "system", "content": sys }));
-            }
-            for turn in non_system {
-                let role_str = match turn.role {
-                    DeskRole::Assistant => "assistant",
-                    DeskRole::System => "system",
-                    DeskRole::User => "user",
-                };
-                chat_messages.push(json!({ "role": role_str, "content": turn.content }));
-            }
+            let chat_messages = build_openai_chat_messages(system_text, non_system);
             let payload = json!({
                 "model": model,
                 "messages": chat_messages,
@@ -507,9 +526,11 @@ mod tests {
 
     use super::*;
 
-    async fn serve_single_mock_http(
+    async fn serve_single_mock_http_with_status(
+        status_line: &str,
         response_json: String,
     ) -> (String, tokio::task::JoinHandle<String>) {
+        let status_owned = status_line.to_owned();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(async move {
@@ -518,7 +539,7 @@ mod tests {
             let n = sock.read(&mut buf).await.unwrap();
             let req_text = String::from_utf8_lossy(&buf[..n]).into_owned();
             let http_resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status_owned}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 response_json.len(),
                 response_json
             );
@@ -528,9 +549,19 @@ mod tests {
         (format!("http://{addr}"), handle)
     }
 
+    async fn serve_single_mock_http(
+        response_json: String,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        serve_single_mock_http_with_status("200 OK", response_json).await
+    }
+
     #[test]
     fn validates_loopback_ollama_consent_prompt_caps_and_allows_any_local_model() {
         assert_eq!(validate_ollama_base_url(None).unwrap(), "http://127.0.0.1:11434");
+        assert_eq!(
+            validate_ollama_base_url(Some("http://localhost")).unwrap(),
+            "http://localhost:11434"
+        );
         assert_eq!(
             validate_ollama_base_url(Some("http://localhost:11435/")).unwrap(),
             "http://localhost:11435"
@@ -538,6 +569,23 @@ mod tests {
         assert!(validate_ollama_base_url(Some("https://127.0.0.1:11434")).is_err());
         assert!(validate_ollama_base_url(Some("http://169.254.169.254:11434")).is_err());
         assert!(validate_ollama_base_url(Some("http://example.com:11434")).is_err());
+
+        // Indented line-1 content must be preserved rather than stripped.
+        let collected = validate_and_collect_messages(&DeskChatRequest {
+            provider: DeskProvider::OllamaLocal,
+            model: String::from("llama3.2"),
+            messages: vec![DeskMessage {
+                role: DeskRole::User,
+                content: String::from("    fn main() {\n        println!(\"hi\");\n    }"),
+            }],
+            system_prompt: Some(String::from("  indented: yaml\n  key: value")),
+            character_slug: None,
+            cloud_consent_granted: false,
+            ollama_base_url: None,
+        })
+        .unwrap();
+        assert_eq!(collected.system.as_deref(), Some("  indented: yaml\n  key: value"));
+        assert!(collected.turns[0].content.starts_with("    fn main()"));
 
         // Light guardrails: any open-weight model identifier runs cleanly in local/BYOK mode.
         assert_eq!(validate_model_id("qwen3:8b", DeskProvider::OllamaLocal).unwrap(), "qwen3:8b");
@@ -550,7 +598,7 @@ mod tests {
             "llama3.3:70b"
         );
 
-        let rt = tokio::runtime::Runtime::new().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let client = Client::new();
         rt.block_on(async {
             for provider in [
@@ -606,7 +654,7 @@ mod tests {
 
     #[test]
     fn executes_all_five_providers_and_folds_system_prompts_correctly() {
-        let rt = tokio::runtime::Runtime::new().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let client = Client::new();
 
         rt.block_on(async {
@@ -756,6 +804,107 @@ mod tests {
                 let raw_req = handle.await.unwrap();
                 assert!(raw_req.contains(&format!("authorization: Bearer {tok}")));
             }
+
+            // 5. Multipart Anthropic thinking + whitespace blocks and Gemini thought parts join cleanly
+            let (base, handle) = serve_single_mock_http(
+                json!({
+                    "content": [
+                        { "type": "thinking", "thinking": "private chain" },
+                        { "type": "text", "text": "   " },
+                        { "type": "text", "text": "Part 1 " },
+                        { "type": "text", "text": "Part 2." }
+                    ]
+                })
+                .to_string(),
+            )
+            .await;
+            let anth_multi = run_desk_chat_with_base(
+                &client,
+                &DeskChatRequest {
+                    provider: DeskProvider::Anthropic,
+                    model: String::from("claude-sonnet-4-5"),
+                    messages: vec![DeskMessage {
+                        role: DeskRole::User,
+                        content: String::from("Hi"),
+                    }],
+                    system_prompt: None,
+                    character_slug: None,
+                    cloud_consent_granted: true,
+                    ollama_base_url: None,
+                },
+                Some("sk-ant-multi"),
+                Some(&base),
+            )
+            .await
+            .unwrap();
+            assert_eq!(anth_multi.reply, "Part 1 Part 2.");
+            handle.await.unwrap();
+
+            let (base, handle) = serve_single_mock_http(
+                json!({
+                    "candidates": [{
+                        "content": {
+                            "parts": [
+                                { "thought": true, "text": "Hidden reasoning" },
+                                { "text": "Visible " },
+                                { "text": "answer." }
+                            ]
+                        }
+                    }]
+                })
+                .to_string(),
+            )
+            .await;
+            let gem_multi = run_desk_chat_with_base(
+                &client,
+                &DeskChatRequest {
+                    provider: DeskProvider::Gemini,
+                    model: String::from("gemini-2.5-flash"),
+                    messages: vec![DeskMessage {
+                        role: DeskRole::User,
+                        content: String::from("Hi"),
+                    }],
+                    system_prompt: None,
+                    character_slug: None,
+                    cloud_consent_granted: true,
+                    ollama_base_url: None,
+                },
+                Some("gm-multi"),
+                Some(&base),
+            )
+            .await
+            .unwrap();
+            assert_eq!(gem_multi.reply, "Visible answer.");
+            handle.await.unwrap();
+
+            // 6. Non-2xx upstream error snippets redact leaked API keys
+            let (base, handle) = serve_single_mock_http_with_status(
+                "401 Unauthorized",
+                String::from(r#"{"error":"Invalid key sk-secret-leak-999 rejected"}"#),
+            )
+            .await;
+            let err = run_desk_chat_with_base(
+                &client,
+                &DeskChatRequest {
+                    provider: DeskProvider::OpenAi,
+                    model: String::from("gpt-5-mini"),
+                    messages: vec![DeskMessage {
+                        role: DeskRole::User,
+                        content: String::from("Hi"),
+                    }],
+                    system_prompt: None,
+                    character_slug: None,
+                    cloud_consent_granted: true,
+                    ollama_base_url: None,
+                },
+                Some("sk-secret-leak-999"),
+                Some(&base),
+            )
+            .await
+            .unwrap_err();
+            assert!(!err.contains("sk-secret-leak-999"));
+            assert!(err.contains("[redacted]"));
+            handle.await.unwrap();
         });
     }
 }

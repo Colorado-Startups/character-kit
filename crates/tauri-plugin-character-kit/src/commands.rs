@@ -822,6 +822,8 @@ pub async fn execute_character_desk_chat(
         }
     }
 
+    desk::preflight_desk_request(&req)?;
+
     let api_key = match desk::keychain_account_for_provider(req.provider) {
         Some(key_name) => state.secrets.get(&state.config.service_id, key_name).map_err(|e| {
             format!("Configure {key_name} in Settings before calling this provider ({e})")
@@ -1009,7 +1011,7 @@ mod tests {
         )
         .unwrap();
 
-        let rt = tokio::runtime::Runtime::new().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             // Locked slug AND omitted slug must both fail closed in SampleOnly mode.
             for slug in [Some(String::from("legallas")), None] {
