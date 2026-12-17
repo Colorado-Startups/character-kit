@@ -70,6 +70,8 @@ sequenceDiagram
 | Other OAuth | `oauth_loopback_start`, `oauth_loopback_wait` |
 | Web & Files | `http_request`, `fetch_public_https`, `save_download` |
 | Progress | `state_load`, `state_save` |
+| Entitlements | `iap_catalog`, `iap_entitlements`, `iap_purchase`, `iap_restore` |
+| Direct Desk | `character_desk_chat` (requires explicit `5.1.2(i)` consent for cloud BYOK; loopback Ollama at `127.0.0.1`) |
 
 ## Shared Game Base & 8-Domain Non-PRC OSS Creative Stack
 
