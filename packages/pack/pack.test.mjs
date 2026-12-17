@@ -62,7 +62,7 @@ test('buildZip produces deterministic reproducible archives and blocks path trav
 
 test('URL and PRC host validation reject insecure schemes, embedded credentials, and blocked domains', () => {
   assert.equal(Object.isFrozen(PRC_BLOCKED_DOMAINS), true);
-  assert.equal(PRC_BLOCKED_DOMAINS.length, 26);
+  assert.equal(PRC_BLOCKED_DOMAINS.length, 23);
   assert.equal(isBlockedPrcHost('api.deepseek.com'), true);
   assert.equal(isBlockedPrcHost('SUB.EXAMPLE.CN.'), true);
   assert.equal(isBlockedPrcHost('mcp.qwen-proxy.example.com'), true);
@@ -501,6 +501,6 @@ test('buildTeammatePack emits deterministic SKILL.md, A2A agent.json, and preven
     name: 'Webseidon',
     role: 'Web',
     description: 'Desc',
-    mcpUrl: 'https://cherry-ai.com/mcp',
+    mcpUrl: 'https://deepseek.com/mcp',
   }), TypeError);
 });

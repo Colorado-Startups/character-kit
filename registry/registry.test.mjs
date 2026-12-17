@@ -40,13 +40,14 @@ import {
   validateWorkersAiRegistry as standaloneValidateWorkersAiRegistry,
 } from './workers-ai.mjs';
 
-test('registry/ai-clients.json validates cleanly with 20 non-PRC dated clients and refreshed lmstudio/ollama recipes', () => {
+test('registry/ai-clients.json validates cleanly with 19 non-PRC dated clients and refreshed lmstudio/ollama recipes', () => {
   const summary = validateRegistry();
-  assert.equal(summary.count, 20);
+  assert.equal(summary.count, 19);
   assert.equal(summary.checkedAt, '2026-12-17');
   assert.equal(REGISTRY_VERSION, '1.0.0');
   assert.equal(CHECKED_AT, '2026-12-17');
-  assert.equal(AI_CLIENTS.length, 20);
+  assert.equal(AI_CLIENTS.length, 19);
+  assert.equal(AI_CLIENTS[0]?.id, 'hermes');
   for (const client of AI_CLIENTS) {
     assert.ok(client.docUrl.startsWith('https://'));
     assert.match(client.checkedAt, /^\d{4}-\d{2}-\d{2}$/);
@@ -59,9 +60,7 @@ test('registry/ai-clients.json validates cleanly with 20 non-PRC dated clients a
   assert.ok(groups['oss-team'].some((c) => c.id === 'openhands'));
   assert.ok(groups['oss-local'].some((c) => c.id === 'jan'));
   assert.ok(groups['oss-local'].some((c) => c.id === 'anythingllm'));
-  const openbot = getClient('openbot');
-  assert.equal(openbot?.recommended, false);
-  assert.match(openbot?.licenseNote || '', /PolyForm Noncommercial/);
+  assert.equal(getClient('openbot'), null);
 
   const lmstudio = getClient('lmstudio');
   assert.equal(lmstudio?.checkedAt, '2026-12-17');
@@ -105,13 +104,6 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
     'ernie',
     'doubao',
     'trae',
-    'cherrystudio',
-    'cherry-studio',
-    'cherry_studio',
-    'cherry.studio',
-    'Cherry Studio',
-    'cherryhq',
-    'cherry-ai.com',
     'example.cn',
     'example.cn:8080',
     'https://api.example.cn:8443/mcp',
@@ -128,18 +120,15 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
   assert.equal(isAllowedAiClient('hermes'), true);
 });
 
-test('PRC_BLOCKED_DOMAINS matches the 26 Rust domains and isBlockedPrcHost blocks domains, subdomains, .cn, and tokens', () => {
+test('PRC_BLOCKED_DOMAINS matches the 23 Rust domains and isBlockedPrcHost blocks domains, subdomains, .cn, and tokens', () => {
   assert.equal(Object.isFrozen(PRC_BLOCKED_DOMAINS), true);
-  assert.equal(PRC_BLOCKED_DOMAINS.length, 26);
+  assert.equal(PRC_BLOCKED_DOMAINS.length, 23);
   for (const domain of [
     'zhipuai.com',
     'bcebos.com',
     'qcloud.com',
     'huaweicloud.com',
     'gitee.com',
-    'cherry-ai.com',
-    'cherryhq.com',
-    'cherry-studio.com',
   ]) {
     assert.ok(PRC_BLOCKED_DOMAINS.includes(domain), `expected ${domain} in PRC_BLOCKED_DOMAINS`);
     assert.equal(isBlockedPrcHost(domain), true, `expected ${domain} to be blocked`);
@@ -147,7 +136,6 @@ test('PRC_BLOCKED_DOMAINS matches the 26 Rust domains and isBlockedPrcHost block
   }
   assert.equal(isBlockedPrcHost('api.example.cn'), true);
   assert.equal(isBlockedPrcHost('mcp.qwen-proxy.example.com'), true);
-  assert.equal(isBlockedPrcHost('cherry-studio.example.com'), true);
   assert.equal(isBlockedPrcHost('coloradostartups.org'), false);
   assert.equal(isBlockedPrcHost(''), false);
 });

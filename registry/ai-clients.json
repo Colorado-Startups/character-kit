@@ -133,32 +133,6 @@
       ]
     },
     {
-      "id": "openbot",
-      "aliases": ["openbot-desktop"],
-      "name": "OpenBot Desktop",
-      "configPath": "~/.openbot/mcp_config.json",
-      "configFormat": "json",
-      "transports": ["streamable-http", "stdio"],
-      "storeSafe": true,
-      "tier": "oss-team",
-      "oss": false,
-      "localOpenWeight": true,
-      "mcpApps": false,
-      "recommended": false,
-      "licenseNote": "PolyForm Noncommercial: commercial seat required for business use",
-      "docUrl": "https://open.bot",
-      "checkedAt": "2026-12-17",
-      "remoteCliTemplate": null,
-      "stdioCliTemplate": null,
-      "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
-      "stepsTemplate": [
-        "Open Connections in OpenBot Desktop and add a custom remote MCP server.",
-        "Paste your {name} /mcp URL and complete browser OAuth PKCE sign-in.",
-        "Review OpenBot PolyForm Noncommercial terms before company use."
-      ]
-    },
-    {
       "id": "jan",
       "aliases": ["jan-desktop"],
       "name": "Jan Desktop",

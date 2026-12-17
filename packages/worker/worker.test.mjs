@@ -1292,8 +1292,8 @@ test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, aut
   assert.equal(unrelated, null);
 
   for (const badUrl of [
-    'https://cherry-ai.com/mcp',
-    'https://cherry-studio.example.com/mcp',
+    'https://deepseek.com/mcp',
+    'https://moonshot.ai/mcp',
     'https://zhipuai.com/mcp',
     'https://not a url',
   ]) {

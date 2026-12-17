@@ -75,7 +75,6 @@ export const CHECKED_AT: string;
 export const AI_CLIENTS: readonly AiClientEntry[];
 export const CLIENT_TIERS: readonly ClientTier[];
 export const PRC_EXCLUDED_TOKENS: ReadonlySet<string>;
-export const PRC_EXCLUDED_PHRASES: readonly string[];
 export const PRC_BLOCKED_DOMAINS: readonly string[];
 
 export function isBlockedPrcHost(hostname: string): boolean;

@@ -195,7 +195,7 @@ test('createRosterState validates workerUrls, preserves lastNote on undefined, a
   assert.deepEqual(ROSTER_STATUSES, ['sample', 'idle', 'drafting', 'needs_approval', 'live']);
   assert.throws(() => createRosterState(
     [{ slug: 'legallas', name: 'Legallas' }],
-    { workerUrls: { legallas: 'https://cherry-ai.com/mcp' } },
+    { workerUrls: { legallas: 'https://deepseek.com/mcp' } },
   ), TypeError);
 
   const roster = createRosterState(

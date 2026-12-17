@@ -33,15 +33,6 @@ export const PRC_EXCLUDED_TOKENS = new Set([
   'baichuan',
   'sensetime',
   'lingyiwanwu',
-  'cherrystudio',
-  'cherryhq',
-]);
-
-export const PRC_EXCLUDED_PHRASES = Object.freeze([
-  'cherry studio',
-  'cherry-studio',
-  'cherry_studio',
-  'cherry.studio',
 ]);
 
 export const PRC_BLOCKED_DOMAINS = Object.freeze([
@@ -68,9 +59,6 @@ export const PRC_BLOCKED_DOMAINS = Object.freeze([
   'sensetime.com',
   'lingyiwanwu.com',
   'gitee.com',
-  'cherry-ai.com',
-  'cherryhq.com',
-  'cherry-studio.com',
 ]);
 
 export const CLIENT_TIERS = Object.freeze(['oss-team', 'oss-local', 'everyday', 'ide']);
@@ -154,9 +142,6 @@ export function isBlockedPrcHost(hostname) {
   if (PRC_BLOCKED_DOMAINS.some((domain) => normalized === domain || normalized.endsWith(`.${domain}`))) {
     return true;
   }
-  if (PRC_EXCLUDED_PHRASES.some((phrase) => normalized.includes(phrase.replaceAll(' ', '-')))) {
-    return true;
-  }
   return normalized.split('.').some((label) => (
     label.split('-').some((part) => PRC_EXCLUDED_TOKENS.has(part))
   ));
@@ -212,7 +197,6 @@ export function isAllowedAiClient(nameOrId) {
   if (words.length === 0) return false;
   if (words.some((w) => PRC_EXCLUDED_TOKENS.has(w))) return false;
   const lower = raw.toLowerCase();
-  if (PRC_EXCLUDED_PHRASES.some((phrase) => lower.includes(phrase))) return false;
   const tokens = lower.split(/[\s/?#:@()[\],;'"<>=\\]+/);
   return !tokens.some((token) => token && isBlockedPrcHost(token));
 }
