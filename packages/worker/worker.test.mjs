@@ -4,9 +4,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  AGENT_CARD_MEDIA_TYPE,
+  AGENT_CARD_PATH,
   applySecurityHeaders,
+  buildAgentCard,
+  buildCharacterCardHtml,
+  buildMcpAppToolMeta,
+  buildMcpAppToolResult,
+  buildMcpAppUiResource,
   buildServerCard,
   checkOriginAndCsrf,
+  createAgentCardHandler,
   createMcpWorkerHandler,
   createRateLimiter,
   createServerCardHandler,
@@ -26,6 +34,7 @@ import {
   LEGACY_PROTOCOL_VERSION,
   makeServerCardEtag,
   MAX_WORKERS_AI_IMAGE_DIM,
+  MCP_APP_MIME_TYPE,
   MIN_WORKERS_AI_IMAGE_DIM,
   parseCookies,
   readBoundedBody,
@@ -1247,4 +1256,157 @@ test('createWorkersAiClient handles missing binding, zero-retry daily quota erro
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
   }
+});
+
+test('A2A agent card handler serves /.well-known/agent-card.json with ETag, CORS, v1.0 fields, authSchemes, and PRC checks', async () => {
+  assert.equal(AGENT_CARD_PATH, '/.well-known/agent-card.json');
+  const handler = createAgentCardHandler({
+    slug: 'legallas',
+    name: 'Legallas',
+    role: 'Legal Teammate',
+    description: 'Reviews contracts and compliance checklists with human approval gates.',
+    mcpUrl: `${BASE}/mcp`,
+    a2aUrl: `${BASE}/a2a`,
+    avatarUrl: 'https://coloradostartups.org/art/avatars/legallas.png',
+    mcpApps: true,
+    skills: [
+      { id: 'review_nda', name: 'Review NDA', description: 'Flag non-standard clauses.', tags: ['legal'] },
+    ],
+    handoffTargets: ['assistwen', 'linken'],
+  });
+
+  const res = await handler(new Request(`${BASE}/.well-known/agent-card.json`));
+  assert.equal(res?.status, 200);
+  assert.equal(res?.headers.get('content-type'), AGENT_CARD_MEDIA_TYPE);
+  assert.equal(res?.headers.get('access-control-allow-origin'), '*');
+  const etag = res?.headers.get('etag');
+  assert.ok(etag);
+  const body = await res?.json();
+  assert.equal(body.schemaVersion, 'a2a/1.0');
+  assert.equal(body.slug, 'legallas');
+  assert.equal(body.supportedInterfaces[0].url, `${BASE}/a2a`);
+  assert.equal(body.supportedInterfaces[0].protocolBinding, 'HTTP+JSON');
+  assert.equal(body.supportedInterfaces[0].protocolVersion, '1.0');
+  assert.deepEqual(body.defaultInputModes, ['text/plain', 'application/json']);
+  assert.deepEqual(body.defaultOutputModes, ['text/plain', 'application/json']);
+  assert.equal(body.securitySchemes.oauth2.type, 'oauth2');
+  assert.equal(body.capabilities.humanApprovalGate, true);
+  assert.equal(body.capabilities.mcpApps, true);
+  assert.deepEqual(body.handoffTargets, ['assistwen', 'linken']);
+
+  const cached = await handler(new Request(`${BASE}/.well-known/agent-card.json`, {
+    headers: { 'if-none-match': etag },
+  }));
+  assert.equal(cached?.status, 304);
+
+  const unrelated = await handler(new Request(`${BASE}/other`));
+  assert.equal(unrelated, null);
+
+  for (const badUrl of [
+    'https://deepseek.com/mcp',
+    'https://moonshot.ai/mcp',
+    'https://zhipuai.com/mcp',
+    'https://not a url',
+  ]) {
+    assert.throws(() => buildAgentCard({
+      slug: 'bad',
+      name: 'Bad',
+      role: 'Role',
+      description: 'Desc',
+      mcpUrl: badUrl,
+    }), TypeError);
+  }
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
+    name: 'Bad\u2028Line',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: `${BASE}/mcp`,
+  }), TypeError);
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
+    name: 'Bad\uD800Surrogate',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: `${BASE}/mcp`,
+  }), TypeError);
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
+    name: 'Bad',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: `${BASE}/mcp`,
+    authSchemes: ['oauth2', 'bad\nscheme'],
+  }), TypeError);
+});
+
+test('MCP Apps SEP-1865 cards expose _meta.ui.resourceUri in tools/list, serve ui:// resources, and escape HTML safely', async () => {
+  const uiRes = buildMcpAppUiResource({
+    slug: 'linken',
+    name: 'Linken',
+    role: 'Social Teammate',
+    status: 'needs_approval',
+    summary: 'Draft ready for review',
+    xp: 450,
+  });
+  const mcpHandler = createMcpWorkerHandler({
+    server: { name: 'linken-mcp', version: '1.0.0' },
+    tools: [
+      {
+        name: 'show_card',
+        description: 'Show teammate card UI.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { title: 'Show Card', readOnlyHint: true },
+        _meta: buildMcpAppToolMeta('linken'),
+        handler: async () => buildMcpAppToolResult({ ok: true }, { slug: 'linken', name: 'Linken', xp: 450 }),
+      },
+    ],
+    resources: [uiRes],
+  });
+
+  const initRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }));
+  const initJson = await initRes.json();
+  assert.ok(initJson.result.capabilities.resources);
+
+  const listToolsRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+  const listToolsJson = await listToolsRes.json();
+  assert.equal(listToolsJson.result.tools[0]._meta.ui.resourceUri, 'ui://character-kit/linken/card.html');
+
+  const listResourcesRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 3, method: 'resources/list' }));
+  const listResourcesJson = await listResourcesRes.json();
+  assert.equal(listResourcesJson.result.resources[0].uri, 'ui://character-kit/linken/card.html');
+  assert.equal(listResourcesJson.result.resources[0].mimeType, MCP_APP_MIME_TYPE);
+
+  const readRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'ui://character-kit/linken/card.html' } }));
+  const readJson = await readRes.json();
+  assert.equal(readJson.result.contents[0].mimeType, MCP_APP_MIME_TYPE);
+  assert.ok(readJson.result.contents[0].text.includes('450 XP'));
+
+  const result = buildMcpAppToolResult(
+    { ok: true, count: 2 },
+    {
+      slug: 'linken',
+      name: '<script>alert(1)</script>',
+      role: 'Social Teammate',
+      status: 'needs_approval',
+      summary: 'Draft ready for review',
+      xp: 450,
+      pendingAction: 'Publish post',
+      handoffTo: 'webseidon',
+      avatarDataUri: 'data:image/png;base64,iVBORw0KGgo=" onclick="alert(1)',
+    },
+  );
+  assert.equal(result.content.length, 2);
+  assert.equal(result.content[1].type, 'resource');
+  assert.equal(result.content[1].resource.mimeType, MCP_APP_MIME_TYPE);
+  const html = result.content[1].resource.text;
+  assert.equal(html.includes('<script>'), false);
+  assert.equal(html.includes('onclick='), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('>&lt;</div>'));
+
+  const emojiHtml = buildCharacterCardHtml({ name: '🦊Fox' });
+  assert.ok(emojiHtml.includes('>🦊</div>'));
+  const validImgHtml = buildCharacterCardHtml({ name: '🦊Fox', avatarDataUri: 'data:image/png;base64,AAAA' });
+  assert.ok(validImgHtml.includes('src="data:image/png;base64,AAAA"'));
 });

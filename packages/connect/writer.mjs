@@ -11,11 +11,13 @@ const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DARWIN_SYSTEM_SYMLINKS = new Set(['/var', '/tmp', '/etc']);
 
 const JSON_KINDS = Object.freeze({
-  mcpServers: { rootKey: 'mcpServers', mode: 'url' },
-  windsurfServerUrl: { rootKey: 'mcpServers', mode: 'serverUrl' },
-  zedContextServers: { rootKey: 'context_servers', mode: 'url' },
-  opencodeMcp: { rootKey: 'mcp', mode: 'opencode' },
-  vscodeServers: { rootKey: 'servers', mode: 'vscode' },
+  mcpServers: { path: ['mcpServers'], rootKey: 'mcpServers', mode: 'url' },
+  anythingllmMcp: { path: ['mcpServers'], rootKey: 'mcpServers', mode: 'anythingllm' },
+  openclawMcp: { path: ['mcp', 'servers'], rootKey: 'mcp', mode: 'openclaw' },
+  windsurfServerUrl: { path: ['mcpServers'], rootKey: 'mcpServers', mode: 'serverUrl' },
+  zedContextServers: { path: ['context_servers'], rootKey: 'context_servers', mode: 'url' },
+  opencodeMcp: { path: ['mcp'], rootKey: 'mcp', mode: 'opencode' },
+  vscodeServers: { path: ['servers'], rootKey: 'servers', mode: 'vscode' },
 });
 
 function checkSymlinkIfExists(candidate) {
@@ -208,6 +210,10 @@ function jsonEntryForKind(kind, url) {
     case 'mcpServers':
     case 'zedContextServers':
       return { url };
+    case 'anythingllmMcp':
+      return { type: 'streamable', url };
+    case 'openclawMcp':
+      return { url, transport: 'streamable-http', auth: 'oauth' };
     case 'windsurfServerUrl':
       return { serverUrl: url };
     case 'opencodeMcp':
@@ -349,6 +355,58 @@ function insertIntoJsonObject(raw, openBraceIdx, closeBraceIdx, props, propText)
   return `${raw.slice(0, last.valEnd)},\n${propText}${raw.slice(last.valEnd)}`;
 }
 
+function buildNestedSectionObject(pathSegments, slug, entry) {
+  let inner = { [slug]: entry };
+  for (let i = pathSegments.length - 1; i >= 1; i -= 1) {
+    inner = { [pathSegments[i]]: inner };
+  }
+  return inner;
+}
+
+function getAtPath(obj, pathSegments) {
+  let cur = obj;
+  for (const key of pathSegments) {
+    if (cur === undefined) return undefined;
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) {
+      throw new Error(`Existing JSON key "${key}" must be an object`);
+    }
+    cur = cur[key];
+  }
+  if (cur !== undefined && (!cur || typeof cur !== 'object' || Array.isArray(cur))) {
+    throw new Error(`Existing JSON key "${pathSegments.join('.')}" must be an object`);
+  }
+  return cur;
+}
+
+function upsertJsoncAtPath(existingRaw, pathSegments, slug, entry) {
+  const rootOpen = skipJsoncTrivia(existingRaw, 0);
+  if (existingRaw[rootOpen] !== '{') return null;
+
+  let containerOpen = rootOpen;
+  for (let i = 0; i < pathSegments.length; i += 1) {
+    const seg = pathSegments[i];
+    const obj = findJsonObjectProperties(existingRaw, containerOpen);
+    const prop = obj.props.find((p) => p.key === seg);
+    const baseIndent = '  '.repeat(i + 1);
+    if (!prop) {
+      const valueObj = buildNestedSectionObject(pathSegments.slice(i), slug, entry);
+      const formatted = JSON.stringify(valueObj, null, 2).replaceAll('\n', `\n${baseIndent}`);
+      return insertIntoJsonObject(existingRaw, containerOpen, obj.closeBraceIdx, obj.props, `${baseIndent}${JSON.stringify(seg)}: ${formatted}`);
+    }
+    if (existingRaw[prop.valStart] !== '{') return null;
+    containerOpen = prop.valStart;
+  }
+
+  const leafObj = findJsonObjectProperties(existingRaw, containerOpen);
+  const entryIndent = '  '.repeat(pathSegments.length + 1);
+  const slugProp = leafObj.props.find((p) => p.key === slug);
+  const formattedVal = JSON.stringify(entry, null, 2).replaceAll('\n', `\n${entryIndent}`);
+  if (slugProp) {
+    return `${existingRaw.slice(0, slugProp.valStart)}${formattedVal}${existingRaw.slice(slugProp.valEnd)}`;
+  }
+  return insertIntoJsonObject(existingRaw, containerOpen, leafObj.closeBraceIdx, leafObj.props, `${entryIndent}${JSON.stringify(slug)}: ${formattedVal}`);
+}
+
 function upsertJsonConfig(existingRaw, kind, slug, url) {
   const spec = JSON_KINDS[kind];
   if (!spec) {
@@ -356,52 +414,33 @@ function upsertJsonConfig(existingRaw, kind, slug, url) {
   }
   const entry = jsonEntryForKind(kind, url);
   if (existingRaw === null || !existingRaw.trim()) {
-    return `${JSON.stringify({ [spec.rootKey]: { [slug]: entry } }, null, 2)}\n`;
+    return `${JSON.stringify({ [spec.path[0]]: buildNestedSectionObject(spec.path, slug, entry) }, null, 2)}\n`;
   }
   const parsed = parseJsonc(existingRaw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
+    throw new Error(`Existing JSON config root must be an object (${spec.path.join('.')})`);
   }
-  const existingMap = parsed[spec.rootKey];
-  if (existingMap !== undefined && (!existingMap || typeof existingMap !== 'object' || Array.isArray(existingMap))) {
-    throw new Error(`Existing JSON key "${spec.rootKey}" must be an object`);
-  }
-  if (existingMap && Object.hasOwn(existingMap, slug) && jsonDeepEqual(existingMap[slug], entry)) {
+  const existingLeaf = getAtPath(parsed, spec.path);
+  if (existingLeaf && Object.hasOwn(existingLeaf, slug) && jsonDeepEqual(existingLeaf[slug], entry)) {
     return existingRaw;
   }
 
-  const rootOpen = skipJsoncTrivia(existingRaw, 0);
-  if (existingRaw[rootOpen] === '{') {
-    const rootObj = findJsonObjectProperties(existingRaw, rootOpen);
-    const rootProp = rootObj.props.find((p) => p.key === spec.rootKey);
-    let candidate = null;
-    if (!rootProp) {
-      const block = `  ${JSON.stringify(spec.rootKey)}: {\n    ${JSON.stringify(slug)}: ${JSON.stringify(entry, null, 2).replaceAll('\n', '\n    ')}\n  }`;
-      candidate = insertIntoJsonObject(existingRaw, rootOpen, rootObj.closeBraceIdx, rootObj.props, block);
-    } else if (existingRaw[rootProp.valStart] === '{') {
-      const secObj = findJsonObjectProperties(existingRaw, rootProp.valStart);
-      const slugProp = secObj.props.find((p) => p.key === slug);
-      const formattedVal = JSON.stringify(entry, null, 2).replaceAll('\n', '\n    ');
-      if (slugProp) {
-        candidate = `${existingRaw.slice(0, slugProp.valStart)}${formattedVal}${existingRaw.slice(slugProp.valEnd)}`;
-      } else {
-        const line = `    ${JSON.stringify(slug)}: ${formattedVal}`;
-        candidate = insertIntoJsonObject(existingRaw, rootProp.valStart, secObj.closeBraceIdx, secObj.props, line);
-      }
+  const candidate = upsertJsoncAtPath(existingRaw, spec.path, slug, entry);
+  if (candidate !== null) {
+    const validated = parseJsonc(candidate);
+    if (!validated || typeof validated !== 'object' || Array.isArray(validated)) {
+      throw new Error('Failed to validate updated JSONC document');
     }
-    if (candidate !== null) {
-      const validated = parseJsonc(candidate);
-      if (!validated || typeof validated !== 'object' || Array.isArray(validated)) {
-        throw new Error('Failed to validate updated JSONC document');
-      }
-      return candidate;
-    }
+    return candidate;
   }
 
   const doc = sanitizeJsonObject(parsed);
-  const section = existingMap ? sanitizeJsonObject(existingMap) : {};
-  section[slug] = entry;
-  doc[spec.rootKey] = section;
+  let cursor = doc;
+  for (const seg of spec.path) {
+    cursor[seg] = cursor[seg] ? sanitizeJsonObject(cursor[seg]) : {};
+    cursor = cursor[seg];
+  }
+  cursor[slug] = entry;
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
@@ -415,19 +454,28 @@ function removeJsonConfig(existingRaw, kind, slug) {
   }
   const parsed = parseJsonc(existingRaw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`Existing JSON config root must be an object (${spec.rootKey})`);
+    throw new Error(`Existing JSON config root must be an object (${spec.path.join('.')})`);
   }
-  const section = parsed[spec.rootKey];
-  if (!section || typeof section !== 'object' || Array.isArray(section) || !Object.hasOwn(section, slug)) {
+  const section = getAtPath(parsed, spec.path);
+  if (!section || !Object.hasOwn(section, slug)) {
     return { changed: false, content: existingRaw };
   }
 
   const rootOpen = skipJsoncTrivia(existingRaw, 0);
   if (existingRaw[rootOpen] === '{') {
-    const rootObj = findJsonObjectProperties(existingRaw, rootOpen);
-    const rootProp = rootObj.props.find((p) => p.key === spec.rootKey);
-    if (rootProp && existingRaw[rootProp.valStart] === '{') {
-      const secObj = findJsonObjectProperties(existingRaw, rootProp.valStart);
+    let containerOpen = rootOpen;
+    let foundLeafContainer = true;
+    for (const seg of spec.path) {
+      const obj = findJsonObjectProperties(existingRaw, containerOpen);
+      const prop = obj.props.find((p) => p.key === seg);
+      if (!prop || existingRaw[prop.valStart] !== '{') {
+        foundLeafContainer = false;
+        break;
+      }
+      containerOpen = prop.valStart;
+    }
+    if (foundLeafContainer) {
+      const secObj = findJsonObjectProperties(existingRaw, containerOpen);
       const idx = secObj.props.findIndex((p) => p.key === slug);
       if (idx !== -1) {
         const target = secObj.props[idx];
@@ -460,9 +508,14 @@ function removeJsonConfig(existingRaw, kind, slug) {
   }
 
   const doc = sanitizeJsonObject(parsed);
+  let cursor = doc;
+  for (let i = 0; i < spec.path.length - 1; i += 1) {
+    cursor[spec.path[i]] = sanitizeJsonObject(cursor[spec.path[i]]);
+    cursor = cursor[spec.path[i]];
+  }
   const nextSection = sanitizeJsonObject(section);
   delete nextSection[slug];
-  doc[spec.rootKey] = nextSection;
+  cursor[spec.path[spec.path.length - 1]] = nextSection;
   return { changed: true, content: `${JSON.stringify(doc, null, 2)}\n` };
 }
 
@@ -693,14 +746,51 @@ function splitYamlTopLevelHeader(line) {
   return { key, valuePart, commentPart };
 }
 
-function removeYamlExtensionEntry(raw, slug) {
+function measureLeadingSpaces(line) {
+  let count = 0;
+  while (count < line.length && line[count] === ' ') {
+    count += 1;
+  }
+  return count;
+}
+
+function detectYamlSectionChildIndent(lines, rootIdx) {
+  for (let i = rootIdx + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (splitYamlTopLevelHeader(line) !== null) break;
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indentLen = measureLeadingSpaces(line);
+    if (indentLen > 0) {
+      return ' '.repeat(indentLen);
+    }
+  }
+  return '  ';
+}
+
+function findYamlSectionInsertIndex(lines, rootIdx) {
+  let lastContentIdx = rootIdx;
+  for (let i = rootIdx + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (splitYamlTopLevelHeader(line) !== null) {
+      return lastContentIdx + 1;
+    }
+    if (line.trim() !== '' && (measureLeadingSpaces(line) > 0 || !line.startsWith('#'))) {
+      lastContentIdx = i;
+    }
+  }
+  return lastContentIdx + 1;
+}
+
+function removeYamlSectionEntry(raw, slug, rootKey = 'extensions') {
   const lines = raw.replaceAll('\r\n', '\n').split('\n');
-  const startMarker = `  # character-kit:begin ${slug}`;
-  const endMarker = `  # character-kit:end ${slug}`;
-  const targetKey = `  ${slug}:`;
+  const startMarkerText = `# character-kit:begin ${slug}`;
+  const endMarkerText = `# character-kit:end ${slug}`;
+  const targetPrefix = `${slug}:`;
   const out = [];
   let buffered = [];
-  let inExtensions = false;
+  let inSection = false;
+  let sectionChildIndent = null;
   let skipping = false;
   let skippingMarkers = false;
   let removed = false;
@@ -714,13 +804,15 @@ function removeYamlExtensionEntry(raw, slug) {
   };
 
   for (const line of lines) {
-    if (line === startMarker) {
+    const trimmed = line.trim();
+    const indentLen = measureLeadingSpaces(line);
+    if (trimmed === startMarkerText && indentLen > 0) {
       skippingMarkers = true;
       removed = true;
       continue;
     }
     if (skippingMarkers) {
-      if (line === endMarker) {
+      if (trimmed === endMarkerText) {
         skippingMarkers = false;
       }
       continue;
@@ -728,15 +820,19 @@ function removeYamlExtensionEntry(raw, slug) {
 
     const topHeader = splitYamlTopLevelHeader(line);
     if (topHeader !== null) {
-      inExtensions = topHeader.key === 'extensions';
+      inSection = topHeader.key === rootKey;
+      sectionChildIndent = null;
       if (skipping) endSkipAndFlush();
       out.push(line);
       continue;
     }
 
-    if (inExtensions) {
-      const trimmed = line.trim();
-      if (trimmed === '' || (trimmed.startsWith('#') && !line.startsWith('   '))) {
+    if (inSection) {
+      if (sectionChildIndent === null && trimmed !== '' && !trimmed.startsWith('#') && indentLen > 0) {
+        sectionChildIndent = indentLen;
+      }
+      const childIndent = sectionChildIndent ?? 2;
+      if (trimmed === '' || (trimmed.startsWith('#') && (sectionChildIndent === null || indentLen <= childIndent))) {
         if (skipping) {
           buffered.push(line);
         } else {
@@ -744,14 +840,14 @@ function removeYamlExtensionEntry(raw, slug) {
         }
         continue;
       }
-      if (line.startsWith('  ') && !line.startsWith('   ')) {
-        if (line.trimEnd() === targetKey || line.trimEnd().startsWith(`${targetKey} `)) {
-          if (skipping) buffered = [];
-          skipping = true;
-          removed = true;
-          continue;
-        }
-        if (skipping) endSkipAndFlush();
+      if (indentLen === childIndent && (trimmed === targetPrefix || trimmed.startsWith(`${targetPrefix} `))) {
+        if (skipping) buffered = [];
+        skipping = true;
+        removed = true;
+        continue;
+      }
+      if (indentLen === childIndent && skipping) {
+        endSkipAndFlush();
       }
     }
 
@@ -769,47 +865,62 @@ function removeYamlExtensionEntry(raw, slug) {
   return { lines: out, removed };
 }
 
-function upsertYamlConfig(existingRaw, slug, name, url) {
-  const entryLines = [
-    `  # character-kit:begin ${slug}`,
-    `  ${slug}:`,
-    `    name: "${escapeTomlString(name)}"`,
-    '    type: streamable_http',
-    `    uri: "${escapeTomlString(url)}"`,
-    '    enabled: true',
-    `  # character-kit:end ${slug}`,
-  ];
-  if (existingRaw === null || !existingRaw.trim()) {
-    return ['extensions:', ...entryLines, ''].join('\n');
+function yamlEntryLinesForKind(kind, slug, name, url, childIndent = '  ') {
+  const fieldIndent = `${childIndent}  `;
+  if (kind === 'hermesYaml') {
+    return [
+      `${childIndent}# character-kit:begin ${slug}`,
+      `${childIndent}${slug}:`,
+      `${fieldIndent}url: "${escapeTomlString(url)}"`,
+      `${fieldIndent}auth: oauth`,
+      `${childIndent}# character-kit:end ${slug}`,
+    ];
   }
-  const { lines: cleanLines } = removeYamlExtensionEntry(existingRaw, slug);
-  const extIdx = cleanLines.findIndex((line) => splitYamlTopLevelHeader(line)?.key === 'extensions');
+  return [
+    `${childIndent}# character-kit:begin ${slug}`,
+    `${childIndent}${slug}:`,
+    `${fieldIndent}name: "${escapeTomlString(name)}"`,
+    `${fieldIndent}type: streamable_http`,
+    `${fieldIndent}uri: "${escapeTomlString(url)}"`,
+    `${fieldIndent}enabled: true`,
+    `${childIndent}# character-kit:end ${slug}`,
+  ];
+}
+
+function upsertYamlConfig(existingRaw, kind, slug, name, url) {
+  const rootKey = kind === 'hermesYaml' ? 'mcp_servers' : 'extensions';
+  if (existingRaw === null || !existingRaw.trim()) {
+    return [`${rootKey}:`, ...yamlEntryLinesForKind(kind, slug, name, url, '  '), ''].join('\n');
+  }
+  const { lines: cleanLines } = removeYamlSectionEntry(existingRaw, slug, rootKey);
+  const extIdx = cleanLines.findIndex((line) => splitYamlTopLevelHeader(line)?.key === rootKey);
   if (extIdx === -1) {
     const out = [...cleanLines];
     if (out.length > 0 && out[out.length - 1] !== '') out.push('');
-    out.push('extensions:', ...entryLines);
+    out.push(`${rootKey}:`, ...yamlEntryLinesForKind(kind, slug, name, url, '  '));
     return `${out.join('\n').trimEnd()}\n`;
   }
 
   const extHeader = splitYamlTopLevelHeader(cleanLines[extIdx]);
   if (extHeader.valuePart && extHeader.valuePart !== '{}' && extHeader.valuePart !== 'null' && extHeader.valuePart !== '~') {
-    throw new Error(`Unsupported inline YAML value for extensions: ${extHeader.valuePart}`);
+    throw new Error(`Unsupported inline YAML value for ${rootKey}: ${extHeader.valuePart}`);
   }
-  const normalizedHeader = extHeader.commentPart ? `extensions: ${extHeader.commentPart}` : 'extensions:';
-  const next = [
-    ...cleanLines.slice(0, extIdx),
-    normalizedHeader,
-    ...entryLines,
-    ...cleanLines.slice(extIdx + 1),
-  ];
-  return `${next.join('\n').trimEnd()}\n`;
+  const childIndent = detectYamlSectionChildIndent(cleanLines, extIdx);
+  const entryLines = yamlEntryLinesForKind(kind, slug, name, url, childIndent);
+  const normalizedHeader = extHeader.commentPart ? `${rootKey}: ${extHeader.commentPart}` : `${rootKey}:`;
+  const updatedLines = [...cleanLines];
+  updatedLines[extIdx] = normalizedHeader;
+  const insertIdx = findYamlSectionInsertIndex(updatedLines, extIdx);
+  updatedLines.splice(insertIdx, 0, ...entryLines);
+  return `${updatedLines.join('\n').trimEnd()}\n`;
 }
 
-function removeYamlConfig(existingRaw, slug) {
+function removeYamlConfig(existingRaw, kind, slug) {
+  const rootKey = kind === 'hermesYaml' ? 'mcp_servers' : 'extensions';
   if (existingRaw === null) {
     return { changed: false, content: null };
   }
-  const { lines, removed } = removeYamlExtensionEntry(existingRaw, slug);
+  const { lines, removed } = removeYamlSectionEntry(existingRaw, slug, rootKey);
   if (!removed) {
     return { changed: false, content: existingRaw };
   }
@@ -893,7 +1004,7 @@ export function writeClientConfig(opts) {
   } else if (format === 'toml') {
     nextContent = upsertTomlConfig(existingRaw, safeSlug, safeUrl);
   } else if (format === 'yaml') {
-    nextContent = upsertYamlConfig(existingRaw, safeSlug, safeName, safeUrl);
+    nextContent = upsertYamlConfig(existingRaw, remoteConfigKind, safeSlug, safeName, safeUrl);
   } else {
     throw new TypeError(`Unsupported config format: ${format}`);
   }
@@ -956,7 +1067,7 @@ export function removeClientConfig(opts) {
   } else if (format === 'toml') {
     res = removeTomlConfig(existingRaw, slug);
   } else if (format === 'yaml') {
-    res = removeYamlConfig(existingRaw, slug);
+    res = removeYamlConfig(existingRaw, remoteConfigKind, slug);
   } else {
     throw new TypeError(`Unsupported config format: ${format}`);
   }

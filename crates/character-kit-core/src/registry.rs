@@ -56,6 +56,25 @@ pub const PROHIBITED_ENDPOINT_DOMAINS: &[&str] = &[
     "gitee.com",
 ];
 
+/// Prohibited PRC-related hostname tokens blocked even on custom/proxied domains.
+pub const PROHIBITED_HOST_TOKENS: &[&str] = &[
+    "deepseek",
+    "qwen",
+    "kimi",
+    "moonshot",
+    "zhipu",
+    "zhipuai",
+    "bigmodel",
+    "minimax",
+    "minimaxi",
+    "ernie",
+    "doubao",
+    "trae",
+    "baichuan",
+    "sensetime",
+    "lingyiwanwu",
+];
+
 /// Disallowed third-party AI client domains that do not ship a standard MCP connector surface.
 pub const DISALLOWED_CLIENT_DOMAINS: &[&str] = &["bard.google.com", "meta.ai", "ai.meta.com"];
 
@@ -79,6 +98,18 @@ pub struct AiClientEntry {
     pub config_format: String,
     pub transports: Vec<String>,
     pub store_safe: bool,
+    #[serde(default)]
+    pub tier: Option<String>,
+    #[serde(default)]
+    pub oss: bool,
+    #[serde(default)]
+    pub local_open_weight: bool,
+    #[serde(default)]
+    pub mcp_apps: bool,
+    #[serde(default)]
+    pub recommended: bool,
+    #[serde(default)]
+    pub license_note: Option<String>,
     pub doc_url: String,
     pub checked_at: String,
     pub remote_cli_template: Option<String>,
@@ -132,6 +163,12 @@ pub fn is_blocked_mcp_host(host: &str) -> bool {
     }
     if let Ok(ip) = norm.parse::<IpAddr>()
         && net::is_blocked_ip(ip)
+    {
+        return true;
+    }
+    if norm
+        .split('.')
+        .any(|label| label.split('-').any(|part| PROHIBITED_HOST_TOKENS.contains(&part)))
     {
         return true;
     }
@@ -345,9 +382,15 @@ mod tests {
     #[test]
     fn parses_embedded_registry_and_desktop_config_paths() {
         let reg = ai_clients();
-        assert_eq!(reg.clients.len(), 14);
+        assert_eq!(reg.clients.len(), 19);
         assert!(find_client("chatgpt").is_some());
         assert!(find_client("claude-desktop").is_some());
+        assert!(find_client("hermes").is_some());
+        assert!(find_client("openclaw").is_some());
+        assert!(find_client("openhands").is_some());
+        assert!(find_client("jan").is_some());
+        assert!(find_client("anythingllm").is_some());
+        assert!(find_client("openbot").is_none());
 
         let home = desktop_config_paths_home();
         for expected in [
@@ -362,6 +405,9 @@ mod tests {
             ".config/opencode/opencode.json",
             ".config/zed/settings.json",
             ".config/goose/config.yaml",
+            ".hermes/config.yaml",
+            ".openclaw/openclaw.json",
+            "jan/settings/mcp_config.json",
             ".lmstudio/mcp.json",
             "Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
             ".config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
@@ -384,6 +430,8 @@ mod tests {
             "https://minimax.chat/mcp",
             "https://01.ai/mcp",
             "https://zhipuai.com/mcp",
+            "https://deepseek.com/mcp",
+            "https://moonshot.ai/mcp",
             "https://198.18.0.1/mcp",
             "https://224.0.0.1/mcp",
             "https://127.0.0.1/mcp",

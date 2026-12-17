@@ -6,12 +6,14 @@ import test from 'node:test';
 import {
   AI_CLIENTS,
   CHECKED_AT,
+  CLIENT_TIERS,
   DEFAULT_OSS_MODEL_IDS,
   EXCLUDED_OSS_MODEL_TOKENS,
   filterClientsForApp,
   getClient,
   getOssTool,
   getWorkersAiModel,
+  groupClientsByTier,
   isAllowedAiClient,
   isBlockedPrcHost,
   listOssToolsByDomain,
@@ -38,28 +40,37 @@ import {
   validateWorkersAiRegistry as standaloneValidateWorkersAiRegistry,
 } from './workers-ai.mjs';
 
-test('registry/ai-clients.json validates cleanly with 14 non-PRC dated clients and refreshed lmstudio/ollama recipes', () => {
+test('registry/ai-clients.json validates cleanly with 19 non-PRC dated clients and refreshed lmstudio/ollama recipes', () => {
   const summary = validateRegistry();
-  assert.equal(summary.count, 14);
-  assert.equal(summary.checkedAt, '2026-12-16');
+  assert.equal(summary.count, 19);
+  assert.equal(summary.checkedAt, '2026-12-17');
   assert.equal(REGISTRY_VERSION, '1.0.0');
-  assert.equal(CHECKED_AT, '2026-12-16');
-  assert.equal(AI_CLIENTS.length, 14);
+  assert.equal(CHECKED_AT, '2026-12-17');
+  assert.equal(AI_CLIENTS.length, 19);
+  assert.equal(AI_CLIENTS[0]?.id, 'hermes');
   for (const client of AI_CLIENTS) {
     assert.ok(client.docUrl.startsWith('https://'));
     assert.match(client.checkedAt, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(isAllowedAiClient(client.id), true);
   }
+  const groups = groupClientsByTier();
+  assert.deepEqual(Object.keys(groups), [...CLIENT_TIERS]);
+  assert.ok(groups['oss-team'].some((c) => c.id === 'hermes'));
+  assert.ok(groups['oss-team'].some((c) => c.id === 'openclaw'));
+  assert.ok(groups['oss-team'].some((c) => c.id === 'openhands'));
+  assert.ok(groups['oss-local'].some((c) => c.id === 'jan'));
+  assert.ok(groups['oss-local'].some((c) => c.id === 'anythingllm'));
+  assert.equal(getClient('openbot'), null);
 
   const lmstudio = getClient('lmstudio');
-  assert.equal(lmstudio?.checkedAt, '2026-12-16');
+  assert.equal(lmstudio?.checkedAt, '2026-12-17');
   const lmSteps = lmstudio?.stepsTemplate.join(' ') || '';
   assert.ok(lmSteps.includes('Streamable HTTP'));
   assert.ok(lmSteps.includes('OAuth loopback'));
   assert.ok(lmSteps.includes('mcp.json'));
 
   const ollama = getClient('ollama');
-  assert.equal(ollama?.checkedAt, '2026-12-16');
+  assert.equal(ollama?.checkedAt, '2026-12-17');
   const ollamaSteps = ollama?.stepsTemplate.join(' ') || '';
   assert.ok(ollamaSteps.includes('localhost:11434'));
   assert.ok(ollamaSteps.includes('OpenCode'));
@@ -71,7 +82,9 @@ test('registry/ai-clients.json validates cleanly with 14 non-PRC dated clients a
 test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
   assert.equal(resolveClientId('copilot'), 'm365-copilot');
   assert.equal(resolveClientId('grok-build'), 'grok');
-  assert.equal(resolveClientId('anythingllm'), 'lmstudio');
+  assert.equal(resolveClientId('anythingllm'), 'anythingllm');
+  assert.equal(resolveClientId('hermes-agent'), 'hermes');
+  assert.equal(resolveClientId('agent-canvas'), 'openhands');
   assert.equal(resolveClientId('chatgpt'), 'openai');
   assert.equal(getClient('agy')?.id, 'antigravity');
 
@@ -104,12 +117,19 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
   assert.equal(isAllowedAiClient(123), false);
   assert.equal(isAllowedAiClient('v01.air'), true);
   assert.equal(isAllowedAiClient('claude'), true);
+  assert.equal(isAllowedAiClient('hermes'), true);
 });
 
 test('PRC_BLOCKED_DOMAINS matches the 23 Rust domains and isBlockedPrcHost blocks domains, subdomains, .cn, and tokens', () => {
   assert.equal(Object.isFrozen(PRC_BLOCKED_DOMAINS), true);
   assert.equal(PRC_BLOCKED_DOMAINS.length, 23);
-  for (const domain of ['zhipuai.com', 'bcebos.com', 'qcloud.com', 'huaweicloud.com', 'gitee.com']) {
+  for (const domain of [
+    'zhipuai.com',
+    'bcebos.com',
+    'qcloud.com',
+    'huaweicloud.com',
+    'gitee.com',
+  ]) {
     assert.ok(PRC_BLOCKED_DOMAINS.includes(domain), `expected ${domain} in PRC_BLOCKED_DOMAINS`);
     assert.equal(isBlockedPrcHost(domain), true, `expected ${domain} to be blocked`);
     assert.equal(isBlockedPrcHost(`sub.${domain}.`), true, `expected sub.${domain}. to be blocked`);
@@ -161,6 +181,31 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   const goose = renderClientRecipe('goose', cfg);
   assert.ok(goose.deeplink?.startsWith('goose://extension?url=https%3A%2F%2Fdemo.coloradostartups.org%2Fmcp&type=streamable_http&id=demo'));
   assert.ok(goose.remoteConfig.includes('name: "Demo \\"App\\""'));
+
+  const hermes = renderClientRecipe('hermes', cfg);
+  assert.equal(hermes.remoteCli, 'hermes mcp add demo --url https://demo.coloradostartups.org/mcp --auth oauth');
+  assert.ok(hermes.remoteConfig.includes('mcp_servers:\n  demo:\n    url: "https://demo.coloradostartups.org/mcp"\n    auth: oauth'));
+  assert.equal(hermes.tier, 'oss-team');
+  assert.equal(hermes.oss, true);
+
+  const openclaw = renderClientRecipe('openclaw', cfg);
+  assert.equal(openclaw.configPath, '~/.openclaw/openclaw.json');
+  assert.equal(openclaw.remoteCli, 'openclaw mcp add demo --url https://demo.coloradostartups.org/mcp --transport streamable-http');
+  assert.deepEqual(JSON.parse(openclaw.remoteConfig), {
+    mcp: { servers: { demo: { url: cfg.mcpUrl, transport: 'streamable-http', auth: 'oauth' } } },
+  });
+
+  const anythingllm = renderClientRecipe('anythingllm', cfg);
+  assert.deepEqual(JSON.parse(anythingllm.remoteConfig), {
+    mcpServers: { demo: { type: 'streamable', url: cfg.mcpUrl } },
+  });
+
+  const openhands = getClient('openhands');
+  assert.equal(openhands?.configFormat, 'portal');
+  assert.equal(openhands?.configPath, 'Settings > MCP Servers');
+
+  const ollama = getClient('ollama');
+  assert.equal(ollama?.licenseNote, 'MIT (local model engine; pair with ollmcp or any MCP host)');
 
   // Security validation: http://, credentials, PRC hosts, bad slugs, shell metacharacters, or traversal stdio packages fail.
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'http://demo.example.com/mcp' }), TypeError);

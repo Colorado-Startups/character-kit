@@ -12,6 +12,7 @@ import {
   buildMcpbBundle,
   buildOpenAiPluginBundle,
   buildServerJson,
+  buildTeammatePack,
   buildZip,
   isBlockedPrcHost,
   normalizeZipPath,
@@ -463,4 +464,54 @@ test('runPackCli writes requested outputs, blocks symlinks and path escapes, and
   } finally {
     rmSync(outer, { recursive: true, force: true });
   }
+});
+
+test('buildTeammatePack emits deterministic SKILL.md, A2A v1.0 agent-card.json, and prevents frontmatter/handoff injection', () => {
+  const pack = buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web & Edge Teammate',
+    description: 'Builds and audits Cloudflare sites with Boss Audits.',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+    handoffTargets: ['linken', 'legallas'],
+  });
+  assert.equal(pack.agentJson.slug, 'webseidon');
+  assert.equal(pack.agentJson.schemaVersion, 'a2a/1.0');
+  assert.equal(pack.agentJson.supportedInterfaces[0].protocolVersion, '1.0');
+  assert.deepEqual(pack.agentJson.defaultInputModes, ['text/plain', 'application/json']);
+  assert.deepEqual(pack.agentJson.handoffTargets, ['linken', 'legallas']);
+  assert.ok(pack.recipes.some((r) => r.id === 'hermes'));
+  assert.ok(pack.recipes.some((r) => r.id === 'openclaw'));
+  assert.ok(pack.entries.some((e) => e.path === 'agent-card.json'));
+  assert.ok(pack.entries.some((e) => e.path === 'SKILL.md' && String(e.content).includes('name: webseidon')));
+  assert.ok(pack.zip.length > 100);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Line 1\n---\nevil: true',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+  }), TypeError);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon\uD800',
+    role: 'Web',
+    description: 'Desc',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+  }), TypeError);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Desc',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+    handoffTargets: ['bad target!'],
+  }), TypeError);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Desc',
+    mcpUrl: 'https://deepseek.com/mcp',
+  }), TypeError);
 });

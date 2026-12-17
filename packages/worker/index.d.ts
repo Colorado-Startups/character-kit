@@ -24,6 +24,7 @@ export interface McpToolDefinition<TArgs = Record<string, unknown>, TContext = M
   description: string;
   inputSchema: Record<string, unknown>;
   annotations: McpToolAnnotations;
+  _meta?: Record<string, unknown>;
   handler: (args: TArgs, ctx: TContext) => Promise<unknown> | unknown;
 }
 
@@ -312,3 +313,97 @@ export const MAX_WORKERS_AI_IMAGE_DIM: number;
 
 export function isWorkersAiQuotaError(err: unknown): boolean;
 export function createWorkersAiClient(envAi: WorkersAiBinding | null | undefined, options?: WorkersAiClientOptions): WorkersAiClient;
+
+export interface AgentCardSkill {
+  id: string;
+  name: string;
+  description: string;
+  tags?: readonly string[];
+}
+
+export interface AgentCardInterface {
+  readonly url: string;
+  readonly protocolBinding: 'HTTP+JSON' | 'JSONRPC' | 'GRPC';
+  readonly protocolVersion: string;
+}
+
+export interface AgentCardInput {
+  slug: string;
+  name: string;
+  role: string;
+  description: string;
+  version?: string;
+  a2aUrl?: string;
+  url?: string;
+  mcpUrl?: string;
+  protocolBinding?: 'HTTP+JSON' | 'JSONRPC' | 'GRPC';
+  supportedInterfaces?: readonly AgentCardInterface[];
+  defaultInputModes?: readonly string[];
+  defaultOutputModes?: readonly string[];
+  avatarUrl?: string;
+  mcpApps?: boolean;
+  authSchemes?: readonly string[];
+  skills?: readonly AgentCardSkill[];
+  handoffTargets?: readonly string[];
+}
+
+export interface AgentCardDocument {
+  readonly schemaVersion: 'a2a/1.0';
+  readonly slug: string;
+  readonly name: string;
+  readonly role: string;
+  readonly description: string;
+  readonly version: string;
+  readonly supportedInterfaces: readonly AgentCardInterface[];
+  readonly url: string;
+  readonly mcpUrl: string;
+  readonly iconUrl?: string;
+  readonly avatarUrl?: string;
+  readonly capabilities: {
+    readonly streaming: boolean;
+    readonly pushNotifications: boolean;
+    readonly extendedAgentCard: boolean;
+    readonly mcpApps: boolean;
+    readonly humanApprovalGate: boolean;
+  };
+  readonly defaultInputModes: readonly string[];
+  readonly defaultOutputModes: readonly string[];
+  readonly securitySchemes: Readonly<Record<string, Record<string, unknown>>>;
+  readonly skills: readonly AgentCardSkill[];
+  readonly handoffTargets: readonly string[];
+}
+
+export const AGENT_CARD_PATH: string;
+export const AGENT_CARD_MEDIA_TYPE: string;
+export function buildAgentCard(input: AgentCardInput): AgentCardDocument;
+export function createAgentCardHandler(
+  cardInput: AgentCardInput,
+  opts?: {
+    path?: string;
+    cacheControl?: string;
+    checkRateLimit?: (request: Request, info: { slug: string; path: string; runtimeCtx: Record<string, unknown> }) => Promise<boolean> | boolean;
+  },
+): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+
+export interface McpAppCardState {
+  slug?: string;
+  name: string;
+  role?: string;
+  status?: 'sample' | 'idle' | 'drafting' | 'needs_approval' | 'live';
+  summary?: string;
+  xp?: number;
+  pendingAction?: string;
+  handoffTo?: string;
+  avatarDataUri?: string;
+}
+
+export const MCP_APP_MIME_TYPE: string;
+export function buildCharacterCardHtml(cardState: McpAppCardState): string;
+export function buildMcpAppToolMeta(slugOrUri: string): { ui: { resourceUri: string } };
+export function buildMcpAppUiResource(
+  cardState: McpAppCardState,
+  opts?: { uri?: string; name?: string; description?: string },
+): { uri: string; name: string; mimeType: string; description?: string; text: string };
+export function buildMcpAppToolResult(data: unknown, cardState?: McpAppCardState): {
+  content: Array<Record<string, unknown>>;
+};

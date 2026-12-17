@@ -61,13 +61,19 @@ export const PRC_BLOCKED_DOMAINS = Object.freeze([
   'gitee.com',
 ]);
 
+export const CLIENT_TIERS = Object.freeze(['oss-team', 'oss-local', 'everyday', 'ide']);
+
 const VALID_CONFIG_FORMATS = new Set(['json', 'toml', 'yaml', 'portal']);
 const VALID_TRANSPORTS = new Set(['streamable-http', 'stdio']);
+const VALID_TIERS = new Set(CLIENT_TIERS);
 const VALID_REMOTE_KINDS = new Set([
   'mcpServers',
+  'anythingllmMcp',
+  'openclawMcp',
   'zedContextServers',
   'opencodeMcp',
   'gooseYaml',
+  'hermesYaml',
   'tomlMcpServers',
   'vscodeServers',
   'windsurfServerUrl',
@@ -357,12 +363,31 @@ function validateClientEntry(client) {
       throw new TypeError(`Client ${client.id} stepsTemplate[${i}] must be a non-empty string without control characters`);
     }
   }
+  if (client.tier !== undefined && !VALID_TIERS.has(client.tier)) {
+    throw new TypeError(`Client ${client.id} has invalid tier: ${client.tier}`);
+  }
+  for (const flag of ['oss', 'localOpenWeight', 'mcpApps', 'recommended']) {
+    if (client[flag] !== undefined && typeof client[flag] !== 'boolean') {
+      throw new TypeError(`Client ${client.id} ${flag} must be boolean when provided`);
+    }
+  }
+  if (client.licenseNote !== undefined) {
+    assertSafeNullableText(client.licenseNote, `Client ${client.id} licenseNote`);
+  }
 }
 
 function renderRemoteConfig(client, { slug, name, url }) {
   switch (client.remoteConfigKind) {
     case 'mcpServers':
       return JSON.stringify({ mcpServers: { [slug]: { url } } }, null, 2);
+    case 'anythingllmMcp':
+      return JSON.stringify({ mcpServers: { [slug]: { type: 'streamable', url } } }, null, 2);
+    case 'openclawMcp':
+      return JSON.stringify(
+        { mcp: { servers: { [slug]: { url, transport: 'streamable-http', auth: 'oauth' } } } },
+        null,
+        2,
+      );
     case 'zedContextServers':
       return JSON.stringify({ context_servers: { [slug]: { url } } }, null, 2);
     case 'opencodeMcp':
@@ -382,6 +407,13 @@ function renderRemoteConfig(client, { slug, name, url }) {
         `    uri: "${escapeYamlDoubleQuoted(url)}"`,
         '    enabled: true',
       ].join('\n');
+    case 'hermesYaml':
+      return [
+        'mcp_servers:',
+        `  ${slug}:`,
+        `    url: "${escapeYamlDoubleQuoted(url)}"`,
+        '    auth: oauth',
+      ].join('\n');
     default:
       throw new TypeError(`Unsupported remoteConfigKind: ${client.remoteConfigKind}`);
   }
@@ -391,8 +423,11 @@ function renderStdioConfig(client, { slug, name, pkg }) {
   if (!pkg) return null;
   switch (client.remoteConfigKind) {
     case 'mcpServers':
+    case 'anythingllmMcp':
     case 'windsurfServerUrl':
       return JSON.stringify({ mcpServers: { [slug]: { command: 'npx', args: ['-y', pkg] } } }, null, 2);
+    case 'openclawMcp':
+      return JSON.stringify({ mcp: { servers: { [slug]: { command: 'npx', args: ['-y', pkg] } } } }, null, 2);
     case 'zedContextServers':
       return JSON.stringify({ context_servers: { [slug]: { command: 'npx', args: ['-y', pkg] } } }, null, 2);
     case 'opencodeMcp':
@@ -412,6 +447,15 @@ function renderStdioConfig(client, { slug, name, pkg }) {
         '      - "-y"',
         `      - "${escapeYamlDoubleQuoted(pkg)}"`,
         '    enabled: true',
+      ].join('\n');
+    case 'hermesYaml':
+      return [
+        'mcp_servers:',
+        `  ${slug}:`,
+        '    command: npx',
+        '    args:',
+        '      - "-y"',
+        `      - "${escapeYamlDoubleQuoted(pkg)}"`,
       ].join('\n');
     default:
       return null;
@@ -469,6 +513,12 @@ export function renderClientRecipe(clientOrId, appConfig) {
     configFormat: client.configFormat,
     docUrl: client.docUrl,
     checkedAt: client.checkedAt,
+    tier: client.tier ?? 'everyday',
+    oss: Boolean(client.oss),
+    localOpenWeight: Boolean(client.localOpenWeight),
+    mcpApps: Boolean(client.mcpApps),
+    recommended: Boolean(client.recommended),
+    licenseNote: client.licenseNote ?? null,
     deeplink: fillTemplate(client.deeplinkTemplate, vars),
     remoteCli: fillTemplate(client.remoteCliTemplate, vars),
     stdioCli: supportsStdio && pkg ? fillTemplate(client.stdioCliTemplate, vars) : null,
@@ -476,6 +526,23 @@ export function renderClientRecipe(clientOrId, appConfig) {
     stdioConfig: supportsStdio ? renderStdioConfig(client, { slug, name, pkg }) : null,
     steps: client.stepsTemplate.map((step) => fillTemplate(step, vars)),
   };
+}
+
+export function groupClientsByTier(clients = AI_CLIENTS) {
+  if (!Array.isArray(clients)) {
+    throw new TypeError('groupClientsByTier requires an array of clients');
+  }
+  const groups = {
+    'oss-team': [],
+    'oss-local': [],
+    everyday: [],
+    ide: [],
+  };
+  for (const client of clients) {
+    const tier = VALID_TIERS.has(client?.tier) ? client.tier : 'everyday';
+    groups[tier].push(client);
+  }
+  return groups;
 }
 
 export function validateRegistry(registry = registryData) {

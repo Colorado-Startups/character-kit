@@ -21,6 +21,7 @@ export interface CfDeployRequest {
   healthPath?: string | null;
   secretKeys?: string[];
   addingCrons?: number;
+  bundleKey?: string | null;
 }
 
 export interface CfDeployResult {
@@ -40,6 +41,21 @@ export interface GhCreateRepoRequest {
   commitMessage?: string | null;
   files?: Array<{ path: string; content: string }>;
   enableActionsPr?: boolean;
+}
+
+export interface IapSkuEntry {
+  id: string;
+  title: string;
+  kind: 'character' | 'bundle';
+  unlocks: string[];
+  priceLabel?: string | null;
+}
+
+export interface EntitlementSnapshot {
+  mode: 'always_unlocked' | 'store_kit2' | 'winrt_store' | 'sample_only';
+  fullTeam: boolean;
+  unlockedSlugs: string[];
+  purchasedSkus: string[];
 }
 
 export interface HttpBridgeRequest {
@@ -76,6 +92,10 @@ export interface CharacterKitIpc {
   saveDownload(name: string, bytes: Uint8Array | number[]): Promise<string>;
   stateLoad(): Promise<string | null>;
   stateSave(stateJson: string): Promise<void>;
+  iapCatalog(): Promise<IapSkuEntry[]>;
+  iapEntitlements(): Promise<EntitlementSnapshot>;
+  iapPurchase(skuId: string): Promise<EntitlementSnapshot>;
+  iapRestore(): Promise<EntitlementSnapshot>;
 }
 
 export function createCharacterKitIpc(opts?: CharacterKitIpcOptions): CharacterKitIpc;
@@ -183,6 +203,64 @@ export function buildClientCards(opts: {
   appConfig: AppRecipeConfig;
   distribution?: 'store' | 'linux';
 }): ClientUiCard[];
+
+export type RosterStatus = 'sample' | 'idle' | 'drafting' | 'needs_approval' | 'live';
+
+export const ROSTER_STATUSES: readonly RosterStatus[];
+
+export interface RosterCharacterInput {
+  slug: string;
+  name?: string;
+  role?: string;
+  handoffTargets?: readonly string[];
+}
+
+export interface RosterCharacterState {
+  slug: string;
+  name: string;
+  role: string;
+  unlocked: boolean;
+  status: RosterStatus;
+  workerUrl: string | null;
+  handoffTargets: string[];
+  lastNote: string | null;
+}
+
+export interface RosterHandoff {
+  id: string;
+  from: string;
+  to: string;
+  summary: string;
+  payload: unknown;
+  status: 'pending' | 'completed';
+  createdAt: string;
+}
+
+export function createRosterState(
+  characters: readonly RosterCharacterInput[],
+  initial?: {
+    unlockedSlugs?: readonly string[];
+    allUnlocked?: boolean;
+    selectedSlug?: string;
+    statuses?: Record<string, RosterStatus>;
+    workerUrls?: Record<string, string>;
+  },
+): {
+  select(slug: string): RosterCharacterState;
+  setUnlocked(unlockedSlugs: readonly string[], allUnlocked?: boolean): void;
+  setStatus(slug: string, status: RosterStatus, note?: string | null): RosterCharacterState;
+  setWorkerUrl(slug: string, workerUrl: string): RosterCharacterState;
+  enqueueHandoff(input: { from: string; to: string; summary: string; payload?: unknown; createdAt?: string }): RosterHandoff;
+  completeHandoff(id: string): RosterHandoff;
+  snapshot(): {
+    selectedSlug: string;
+    selected: RosterCharacterState;
+    unlockedCount: number;
+    totalCount: number;
+    characters: RosterCharacterState[];
+    handoffs: RosterHandoff[];
+  };
+};
 
 export function disconnectAll(
   ipc: Partial<CharacterKitIpc>,

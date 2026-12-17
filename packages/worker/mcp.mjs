@@ -123,6 +123,24 @@ function validateAgainstSchema(schema, value, path = 'arguments') {
   return null;
 }
 
+function sanitizeMetaValue(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeMetaValue(item));
+  }
+  if (isPlainObject(value)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (v !== undefined) out[k] = sanitizeMetaValue(v);
+    }
+    return out;
+  }
+  throw new TypeError('Tool _meta must contain JSON-serializable values only');
+}
+
 function validateTools(tools) {
   if (!Array.isArray(tools)) {
     throw new TypeError('config.tools must be an array');
@@ -148,11 +166,19 @@ function validateTools(tools) {
     if (typeof tool.handler !== 'function') {
       throw new TypeError(`Tool "${tool.name}" must define a handler function`);
     }
+    let sanitizedMeta;
+    if (tool._meta !== undefined) {
+      if (!isPlainObject(tool._meta)) {
+        throw new TypeError(`Tool "${tool.name}" _meta must be an object when provided`);
+      }
+      sanitizedMeta = sanitizeMetaValue(tool._meta);
+    }
     const spec = {
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
       annotations: { ...tool.annotations },
+      ...(sanitizedMeta ? { _meta: sanitizedMeta } : {}),
     };
     listed.push(spec);
     map.set(tool.name, { spec, handler: tool.handler });
@@ -508,6 +534,7 @@ export function createMcpWorkerHandler(config) {
             uri: staticRes.uri,
             ...(staticRes.mimeType ? { mimeType: staticRes.mimeType } : {}),
             ...(staticRes.text !== undefined ? { text: staticRes.text } : { blob: staticRes.blob }),
+            ...(isPlainObject(staticRes._meta) ? { _meta: sanitizeMetaValue(staticRes._meta) } : {}),
           };
           return { status: 200, payload: { jsonrpc: '2.0', id, result: { contents: [item] } } };
         }
