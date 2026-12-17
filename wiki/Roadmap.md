@@ -1,6 +1,6 @@
 # Consolidation Roadmap
 
-Work proceeds in priority order so each shared layer proves itself on a canary app before rolling out across all `20` product repositories (`10` OSS engines + `10` `-app` Store companions; `21/21` Boards & Wikis live with `character-kit`). Phase 3 runs in parallel to feed the active `website` Phase 3 seam.
+Work proceeds in priority order so each shared layer proves itself on a canary app before rolling out across all product repositories (`23/23` Product Boards & Wikis live with `character-kit`). Phase 3 runs in parallel to feed the active `website` Phase 3 seam.
 
 ```mermaid
 flowchart LR
@@ -12,9 +12,10 @@ flowchart LR
   WE --> V12["#15 v1.2.0: /game · /scaffold · 10/10 Gameia Avatar (Done)"]
   V12 --> V13["#16 v1.3.0: OSS Stack · Game Conformance · Win ARM64 · E2E (Done)"]
   V13 --> V14["#17 v1.4.0: WebKit Fix · Blender + SoulCraft · Workers AI · Stage & Arena (Done)"]
-  V14 --> T6D["#18 Track 6D: Upstream Bastion >= feedd40"]
-  V14 --> Q6["#19 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
-  V14 --> T7B["#20 Track 7B: Downstream Bundle & Client-List Slimming"]
+  V14 --> V15["#18 v1.5.0: Hermes #1 · 19 Hosts · A2A v1.0 · Entitlements · Direct Desk (Done)"]
+  V15 --> T6D["#19 Track 6D: Upstream Bastion >= feedd40"]
+  V15 --> Q6["#20 Track 6E (Q6): Store Portals (On Hold 2026-12-14)"]
+  V15 --> T7B["#21 Track 7B: Downstream Bundle & Native StoreKit2/WinRT"]
 ```
 
 ## Ordered Execution Queue
@@ -29,9 +30,10 @@ flowchart LR
 | `#15` | **Release `v1.2.0`. Game, Scaffold & Gameia Avatar** | `packages/game/`, `packages/scaffold/`, `10/10` avatars | ✅ [`PR #59`](https://github.com/Colorado-Startups/character-kit/pull/59) (`/game`), [`PR #60`](https://github.com/Colorado-Startups/character-kit/pull/60) (`/scaffold`), [`PR #61`](https://github.com/Colorado-Startups/character-kit/pull/61) (`avatars/gameia-{512,1024}.png`) |
 | `#16` | **Release `v1.3.0`. `-app` Naming, `8`-Domain OSS Stack, Game Conformance & Win ARM64** | `registry/oss-stack.json`, `conformance/game.mjs`, `store-build.yml`, `packages/{game,scaffold}/`, Rust core | ✅ PRs `#63`, `#69`-`#76`, Issues `#65`-`#68` closed; `23` PRC domains unified, `healthPath` validated, `85/85` Node + `87` Rust tests + 3-OS `sample-app` green, Win `arm64` MSIX packaging, offline symlink scaffold E2E |
 | `#17` | **Release `v1.4.0`. WebKit Fix `#78`, Blender + SoulCraft Pipeline, Cardless `$0` Workers AI & 3-Layer Stage/Arena** | `registry/{index,oss-stack,workers-ai}`, `packages/{worker,game,scaffold}/`, `conformance/game.mjs`, Rust `bundle.rs`/`commands.rs` | ✅ PRs `#79`-`#83`, Issue `#78` closed; `99/99` Node tests + `91` Rust tests (`81` core + `10` plugin) green; `scripts/blender-export-glb.py`, `briaFibo2` opt-in, `10,000` Neurons/day `env.AI` + zero-retry client, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, strict CSP |
-| `#18` | **6D. Upstream CI Standard** | `1` engine, `1` Store app (+ `gameia` alignment) | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18` baseline callers) |
-| `#19` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center Tax/Payout & submissions paused per Owner |
-| `#20` | **7B. Downstream Bundle Slimming** | Product repos (`Issue #64` Wave 5 follow-up) | ⏳ Downstream bundle slimming and slimming `client_lists` (`17` files in `10` repos, mostly `dist`/generated) |
+| `#18` | **Release `v1.5.0`. Hermes-First `19`-Host Registry, A2A v1.0, SEP-1865 MCP Apps, Entitlements & Direct Desk IPC** | `registry/ai-clients.json`, `packages/{connect,app,pack,worker,scaffold}/`, `crates/{character-kit-core,tauri-plugin-character-kit}/` | ✅ PRs `#86`-`#88`, `release.yml` OIDC `1.5.0` passed; `103/103` Node tests + `98` Rust tests (`85` core + `13` plugin) green; `30` native commands (`iap_*`, `character_desk_chat` + `desk_http` no-redirect client, Apple `5.1.2(i)` consent) |
+| `#19` | **6D. Upstream CI Standard** | `1` engine, `1` Store app (+ `gameia` alignment) | ⏳ Waits upstream `SoulCraft-Org/bastion` tag `>= feedd40` (`16/18 -> 18/18` baseline callers) |
+| `#20` | **6E. Store Portals (`Q6` Owner Gate)** | Apple + MS Store Portals | ⏸️ **On Hold (`2026-12-14`):** Apple Developer org verification & Microsoft Partner Center Tax/Payout & submissions paused per Owner |
+| `#21` | **7B. Downstream Bundle Slimming & Native IAP Bridge** | Product repos (`Issue #64` follow-up) & StoreKit 2 / WinRT backend | ⏳ Wire native StoreKit 2 / WinRT `StoreContext` `EntitlementBackend` once Store IAP IDs live, plus `client_lists` slimming |
 
 ## Phase 1 Execution Slices (`1a.1` to `1c`)
 
