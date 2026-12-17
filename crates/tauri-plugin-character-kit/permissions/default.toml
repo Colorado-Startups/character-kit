@@ -30,4 +30,5 @@ permissions = [
   "allow-iap-entitlements",
   "allow-iap-purchase",
   "allow-iap-restore",
+  "allow-character-desk-chat",
 ]

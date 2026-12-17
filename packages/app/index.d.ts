@@ -58,6 +58,25 @@ export interface EntitlementSnapshot {
   purchasedSkus: string[];
 }
 
+export type DeskProvider = 'ollama_local' | 'anthropic' | 'openai' | 'gemini' | 'openrouter';
+
+export interface DeskChatRequest {
+  provider: DeskProvider;
+  model: string;
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
+  systemPrompt?: string | null;
+  characterSlug?: string | null;
+  cloudConsentGranted?: boolean;
+  ollamaBaseUrl?: string | null;
+}
+
+export interface DeskChatResponse {
+  provider: DeskProvider;
+  model: string;
+  reply: string;
+  usageTokens?: number | null;
+}
+
 export interface HttpBridgeRequest {
   method: string;
   url: string;
@@ -96,6 +115,7 @@ export interface CharacterKitIpc {
   iapEntitlements(): Promise<EntitlementSnapshot>;
   iapPurchase(skuId: string): Promise<EntitlementSnapshot>;
   iapRestore(): Promise<EntitlementSnapshot>;
+  characterDeskChat(req: DeskChatRequest): Promise<DeskChatResponse>;
 }
 
 export function createCharacterKitIpc(opts?: CharacterKitIpcOptions): CharacterKitIpc;

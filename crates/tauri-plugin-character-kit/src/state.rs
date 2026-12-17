@@ -83,6 +83,7 @@ pub struct PluginState {
     pub entitlement_backend: Arc<dyn EntitlementBackend>,
     pub http_allowlist: HostAllowlist,
     pub http: reqwest::Client,
+    pub desk_http: reqwest::Client,
 }
 
 impl PluginState {
@@ -115,6 +116,11 @@ impl PluginState {
             .timeout(HTTP_TIMEOUT)
             .build()
             .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+        let desk_http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| format!("Failed to initialize desk HTTP client: {e}"))?;
         let shared = SharedStore(store);
         let secrets = AllowlistStore::new(shared.clone(), &config.writable_secrets);
         let readable_secrets = config.readable_secrets.iter().cloned().collect();
@@ -134,6 +140,7 @@ impl PluginState {
             entitlement_backend,
             http_allowlist,
             http,
+            desk_http,
         };
         if let Some(cf) = state.load_persisted_token(CF_TOKEN_KEY) {
             *state.cf_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(cf);
