@@ -14,3 +14,4 @@ export {
   validateToolAnnotations,
 } from './manifests.mjs';
 export { buildZip, crc32, normalizeZipPath } from './zip.mjs';
+export { buildTeammatePack } from './teammate-pack.mjs';

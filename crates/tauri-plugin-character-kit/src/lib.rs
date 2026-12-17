@@ -66,6 +66,10 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
             commands::save_download,
             commands::state_load,
             commands::state_save,
+            commands::iap_catalog,
+            commands::iap_entitlements,
+            commands::iap_purchase,
+            commands::iap_restore,
         ])
         .build())
 }
@@ -498,5 +502,59 @@ mod tests {
 
         let restored = PluginState::with_shared_store(cfg, store).unwrap();
         assert_eq!(restored.gh_bearer().unwrap(), "prior-gh-secret");
+    }
+
+    #[test]
+    fn multi_bundle_config_and_iap_backend_validate_and_resolve_cleanly() {
+        use character_kit_core::bundle::{Bundle, Module, sha256_hex};
+        use character_kit_core::entitlements::{
+            EntitlementBackend, EntitlementsMode, MemoryEntitlementBackend, SkuEntry, SkuKind,
+        };
+
+        let mut cfg = PluginConfig::new("Sample Multi", "org.example.sample");
+        cfg.entitlements_mode = EntitlementsMode::StoreKit2;
+        cfg.iap_catalog = vec![
+            SkuEntry {
+                id: String::from("org.example.sample.legallas"),
+                title: String::from("Legallas"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("legallas")],
+                price_label: Some(String::from("$99.99")),
+            },
+            SkuEntry {
+                id: String::from("org.example.sample.linken"),
+                title: String::from("Linken"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("linken")],
+                price_label: Some(String::from("$99.99")),
+            },
+        ];
+        let mut bundle = Bundle {
+            main_module: String::from("worker.mjs"),
+            modules: vec![Module {
+                name: String::from("worker.mjs"),
+                content_type: String::from("application/javascript+module"),
+                content_base64: String::from("ZXhwb3J0IGRlZmF1bHQge30="),
+                sha256: sha256_hex(b"export default {}"),
+            }],
+            metadata: serde_json::json!({ "compatibility_date": "2026-12-01" }),
+            migrations: Vec::new(),
+            manifest_sha256: String::new(),
+        };
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+        cfg.bundles.insert(String::from("legallas"), serde_json::to_string(&bundle).unwrap());
+        cfg.validate().unwrap();
+
+        let secrets = Arc::new(MemoryStore::new());
+        let entitlements = Arc::new(MemoryEntitlementBackend::default());
+        let state = PluginState::with_backends(cfg.clone(), secrets, entitlements.clone()).unwrap();
+
+        assert!(state.current_entitlements().unwrap().unlocked_slugs.is_empty());
+        let snap = entitlements
+            .purchase(cfg.entitlements_mode, &cfg.iap_catalog, "org.example.sample.legallas")
+            .unwrap();
+        assert!(snap.is_unlocked("legallas"));
+        assert!(!snap.is_unlocked("linken"));
+        assert!(state.current_entitlements().unwrap().is_unlocked("legallas"));
     }
 }

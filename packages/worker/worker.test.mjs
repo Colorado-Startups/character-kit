@@ -4,9 +4,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  AGENT_CARD_MEDIA_TYPE,
   applySecurityHeaders,
+  buildAgentCard,
+  buildCharacterCardHtml,
+  buildMcpAppToolResult,
   buildServerCard,
   checkOriginAndCsrf,
+  createAgentCardHandler,
   createMcpWorkerHandler,
   createRateLimiter,
   createServerCardHandler,
@@ -26,6 +31,7 @@ import {
   LEGACY_PROTOCOL_VERSION,
   makeServerCardEtag,
   MAX_WORKERS_AI_IMAGE_DIM,
+  MCP_APP_MIME_TYPE,
   MIN_WORKERS_AI_IMAGE_DIM,
   parseCookies,
   readBoundedBody,
@@ -1247,4 +1253,94 @@ test('createWorkersAiClient handles missing binding, zero-retry daily quota erro
     globalThis.setTimeout = originalSetTimeout;
     globalThis.clearTimeout = originalClearTimeout;
   }
+});
+
+test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, authSchemes validation, and PRC checks', async () => {
+  const handler = createAgentCardHandler({
+    slug: 'legallas',
+    name: 'Legallas',
+    role: 'Legal Teammate',
+    description: 'Reviews contracts and compliance checklists with human approval gates.',
+    mcpUrl: `${BASE}/mcp`,
+    avatarUrl: 'https://coloradostartups.org/art/avatars/legallas.png',
+    mcpApps: true,
+    skills: [
+      { id: 'review_nda', name: 'Review NDA', description: 'Flag non-standard clauses.', tags: ['legal'] },
+    ],
+    handoffTargets: ['assistwen', 'linken'],
+  });
+
+  const res = await handler(new Request(`${BASE}/.well-known/agent.json`));
+  assert.equal(res?.status, 200);
+  assert.equal(res?.headers.get('content-type'), AGENT_CARD_MEDIA_TYPE);
+  assert.equal(res?.headers.get('access-control-allow-origin'), '*');
+  const etag = res?.headers.get('etag');
+  assert.ok(etag);
+  const body = await res?.json();
+  assert.equal(body.schemaVersion, 'a2a/1.0');
+  assert.equal(body.slug, 'legallas');
+  assert.equal(body.capabilities.humanApprovalGate, true);
+  assert.equal(body.capabilities.mcpApps, true);
+  assert.deepEqual(body.handoffTargets, ['assistwen', 'linken']);
+
+  const cached = await handler(new Request(`${BASE}/.well-known/agent.json`, {
+    headers: { 'if-none-match': etag },
+  }));
+  assert.equal(cached?.status, 304);
+
+  const unrelated = await handler(new Request(`${BASE}/other`));
+  assert.equal(unrelated, null);
+
+  for (const badUrl of [
+    'https://cherry-ai.com/mcp',
+    'https://cherry-studio.example.com/mcp',
+    'https://zhipuai.com/mcp',
+    'https://not a url',
+  ]) {
+    assert.throws(() => buildAgentCard({
+      slug: 'bad',
+      name: 'Bad',
+      role: 'Role',
+      description: 'Desc',
+      mcpUrl: badUrl,
+    }), TypeError);
+  }
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
+    name: 'Bad',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: `${BASE}/mcp`,
+    authSchemes: ['oauth2', 'bad\nscheme'],
+  }), TypeError);
+});
+
+test('MCP Apps card builder escapes HTML safely, handles emoji/tag initials, and validates base64 avatars', () => {
+  const result = buildMcpAppToolResult(
+    { ok: true, count: 2 },
+    {
+      slug: 'linken',
+      name: '<script>alert(1)</script>',
+      role: 'Social Teammate',
+      status: 'needs_approval',
+      summary: 'Draft ready for review',
+      xp: 450,
+      pendingAction: 'Publish post',
+      handoffTo: 'webseidon',
+      avatarDataUri: 'data:image/png;base64,iVBORw0KGgo=" onclick="alert(1)',
+    },
+  );
+  assert.equal(result.content.length, 2);
+  assert.equal(result.content[1].type, 'resource');
+  assert.equal(result.content[1].resource.mimeType, MCP_APP_MIME_TYPE);
+  const html = result.content[1].resource.text;
+  assert.equal(html.includes('<script>'), false);
+  assert.equal(html.includes('onclick='), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('>&lt;</div>'));
+
+  const emojiHtml = buildCharacterCardHtml({ name: '🦊Fox' });
+  assert.ok(emojiHtml.includes('>🦊</div>'));
+  const validImgHtml = buildCharacterCardHtml({ name: '🦊Fox', avatarDataUri: 'data:image/png;base64,AAAA' });
+  assert.ok(validImgHtml.includes('src="data:image/png;base64,AAAA"'));
 });

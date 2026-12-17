@@ -1,11 +1,13 @@
-//! Shared 25-command native Tauri interface enforcing custody, approval digests, and allowlists.
+//! Shared 29-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
 
 use std::time::Duration;
 
 use character_kit_core::{
     approval::ApprovalView,
     bundle::{self, Bundle},
-    cloudflare, files,
+    cloudflare,
+    entitlements::{EntitlementSnapshot, SkuEntry},
+    files,
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
     oauth::{self, Flow},
@@ -64,6 +66,8 @@ pub struct CfDeployRequest {
     pub secret_keys: Vec<String>,
     #[serde(default)]
     pub adding_crons: usize,
+    #[serde(default)]
+    pub bundle_key: Option<String>,
 }
 
 /// Result returned by `cf_deploy` after health check confirmation.
@@ -278,17 +282,30 @@ pub async fn cf_accounts(
     api.accounts().await.map_err(|e| e.to_string())
 }
 
+fn resolve_bundle_raw<'a>(
+    config: &'a crate::config::PluginConfig,
+    bundle_key: Option<&str>,
+) -> Result<&'a str, String> {
+    match bundle_key.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => config
+            .bundles
+            .get(key)
+            .map(String::as_str)
+            .ok_or_else(|| format!("Unknown Worker bundle key: {key}")),
+        None => config
+            .bundle_json
+            .as_deref()
+            .ok_or_else(|| String::from("No verified Worker bundle configured for this app")),
+    }
+}
+
 #[tauri::command]
 pub async fn cf_deploy<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, PluginState>,
     req: CfDeployRequest,
 ) -> Result<CfDeployResult, String> {
-    let bundle_raw = state
-        .config
-        .bundle_json
-        .as_deref()
-        .ok_or_else(|| String::from("No verified Worker bundle configured for this app"))?;
+    let bundle_raw = resolve_bundle_raw(&state.config, req.bundle_key.as_deref())?;
     let bundle = Bundle::from_json(bundle_raw).map_err(|e| e.to_string())?;
     let clean_script =
         cloudflare::validate_script_name(&req.script_name).map_err(|e| e.to_string())?;
@@ -752,6 +769,35 @@ pub fn state_save<R: Runtime>(
     store.save(&state_json).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn iap_catalog(state: State<'_, PluginState>) -> Vec<SkuEntry> {
+    state.config.iap_catalog.clone()
+}
+
+#[tauri::command]
+pub fn iap_entitlements(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
+    state.current_entitlements()
+}
+
+#[tauri::command]
+pub fn iap_purchase(
+    state: State<'_, PluginState>,
+    sku_id: String,
+) -> Result<EntitlementSnapshot, String> {
+    state
+        .entitlement_backend
+        .purchase(state.config.entitlements_mode, &state.config.iap_catalog, sku_id.trim())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn iap_restore(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
+    state
+        .entitlement_backend
+        .restore(state.config.entitlements_mode, &state.config.iap_catalog)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use character_kit_core::{
@@ -875,5 +921,20 @@ mod tests {
         };
         let res_json: Value = serde_json::to_value(res).unwrap();
         assert_eq!(res_json["workersAiBinding"], "AI");
+    }
+
+    #[test]
+    fn resolve_bundle_raw_supports_multi_bundle_keys_and_fallback() {
+        let mut cfg = crate::config::PluginConfig::new("Sample Multi", "org.example.multi");
+        cfg.bundle_json = Some(String::from("default-bundle"));
+        cfg.bundles.insert(String::from("legallas"), String::from("legallas-bundle"));
+
+        assert_eq!(resolve_bundle_raw(&cfg, None).unwrap(), "default-bundle");
+        assert_eq!(resolve_bundle_raw(&cfg, Some(" legallas ")).unwrap(), "legallas-bundle");
+        assert!(
+            resolve_bundle_raw(&cfg, Some("missing"))
+                .unwrap_err()
+                .contains("Unknown Worker bundle key")
+        );
     }
 }

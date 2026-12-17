@@ -2,7 +2,11 @@
 
 use std::{collections::HashMap, fmt};
 
-use character_kit_core::{bundle::Bundle, files, oauth};
+use character_kit_core::{
+    bundle::Bundle,
+    entitlements::{self, EntitlementsMode, SkuEntry},
+    files, oauth,
+};
 
 /// Key prefix reserved for internal native provider session persistence in OS keychain storage.
 pub const RESERVED_SECRET_PREFIX: &str = "__character_kit_";
@@ -20,6 +24,9 @@ pub struct PluginConfig {
     pub allowed_http_hosts: Vec<String>,
     pub allowed_save_extensions: Vec<String>,
     pub bundle_json: Option<String>,
+    pub bundles: HashMap<String, String>,
+    pub entitlements_mode: EntitlementsMode,
+    pub iap_catalog: Vec<SkuEntry>,
     pub approval_path: String,
     pub state_filename: String,
     pub user_agent: String,
@@ -38,6 +45,9 @@ impl fmt::Debug for PluginConfig {
             .field("allowed_http_hosts", &self.allowed_http_hosts)
             .field("allowed_save_extensions", &self.allowed_save_extensions)
             .field("bundle_bytes", &self.bundle_json.as_ref().map(String::len))
+            .field("bundle_count", &self.bundles.len())
+            .field("entitlements_mode", &self.entitlements_mode)
+            .field("iap_catalog_count", &self.iap_catalog.len())
             .field("approval_path", &self.approval_path)
             .field("state_filename", &self.state_filename)
             .field("user_agent", &self.user_agent)
@@ -59,6 +69,9 @@ impl PluginConfig {
             allowed_http_hosts: Vec::new(),
             allowed_save_extensions: vec![String::from("zip"), String::from("json")],
             bundle_json: None,
+            bundles: HashMap::new(),
+            entitlements_mode: EntitlementsMode::AlwaysUnlocked,
+            iap_catalog: Vec::new(),
             approval_path: String::from("approve.html"),
             state_filename: String::from("state.json"),
             user_agent: String::from("tauri-plugin-character-kit/0.1"),
@@ -99,6 +112,14 @@ impl PluginConfig {
         if let Some(raw) = self.bundle_json.as_deref() {
             Bundle::from_json(raw).map_err(|e| format!("Invalid bundled Worker artifact: {e}"))?;
         }
+        for (key, raw) in &self.bundles {
+            if key.trim().is_empty() {
+                return Err(String::from("PluginConfig.bundles keys cannot be empty"));
+            }
+            Bundle::from_json(raw)
+                .map_err(|e| format!("Invalid bundled Worker artifact for {key}: {e}"))?;
+        }
+        entitlements::validate_catalog(&self.iap_catalog).map_err(|e| e.to_string())?;
         Ok(())
     }
 }

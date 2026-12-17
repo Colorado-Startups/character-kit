@@ -183,3 +183,21 @@ export function runPackCli(argv: string[], cwd?: string): {
   outDir: string;
   written: string[];
 };
+
+export interface TeammatePackConfig {
+  slug: string;
+  name: string;
+  role: string;
+  description: string;
+  mcpUrl: string;
+  stdioPackage?: string | null;
+  clientIds?: readonly string[];
+  handoffTargets?: readonly string[];
+}
+
+export function buildTeammatePack(config: TeammatePackConfig): {
+  agentJson: Record<string, unknown>;
+  recipes: unknown[];
+  entries: ZipEntry[];
+  zip: Uint8Array;
+};

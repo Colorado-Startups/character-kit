@@ -8,3 +8,4 @@ export { createQuestEngine, levelFromXp } from './quests.mjs';
 export { createStatePersistence, sanitizePlainData } from './persist.mjs';
 export { buildClientCards, DISTRIBUTIONS } from './ai-clients.mjs';
 export { disconnectAll } from './disconnect.mjs';
+export { createRosterState, ROSTER_STATUSES } from './roster.mjs';

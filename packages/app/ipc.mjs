@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure Web Standards typed IPC client over the 25 tauri-plugin-character-kit commands.
+// Pure Web Standards typed IPC client over the 29 tauri-plugin-character-kit commands.
 
 export const PLUGIN_PREFIX = 'plugin:character-kit|';
 
@@ -29,6 +29,10 @@ export const COMMAND_NAMES = Object.freeze([
   'save_download',
   'state_load',
   'state_save',
+  'iap_catalog',
+  'iap_entitlements',
+  'iap_purchase',
+  'iap_restore',
 ]);
 
 function requireNonEmptyString(value, label) {
@@ -181,6 +185,18 @@ export function createCharacterKitIpc(opts = {}) {
         throw new TypeError('stateJson must be a JSON string');
       }
       return call('state_save', { stateJson });
+    },
+    iapCatalog() {
+      return call('iap_catalog', {});
+    },
+    iapEntitlements() {
+      return call('iap_entitlements', {});
+    },
+    iapPurchase(skuId) {
+      return call('iap_purchase', { skuId: requireNonEmptyString(skuId, 'skuId') });
+    },
+    iapRestore() {
+      return call('iap_restore', {});
     },
   });
 }

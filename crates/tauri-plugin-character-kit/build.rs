@@ -24,6 +24,10 @@ const COMMANDS: &[&str] = &[
     "save_download",
     "state_load",
     "state_save",
+    "iap_catalog",
+    "iap_entitlements",
+    "iap_purchase",
+    "iap_restore",
 ];
 
 fn main() {

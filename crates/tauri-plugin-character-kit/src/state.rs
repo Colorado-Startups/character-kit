@@ -8,6 +8,7 @@ use std::{
 
 use character_kit_core::{
     approval::ApprovalGate,
+    entitlements::{DefaultEntitlementBackend, EntitlementBackend, EntitlementSnapshot},
     github::{GitHubAuth, PendingAuthorization},
     net::HostAllowlist,
     oauth::{Flow, SignInSlot, Token},
@@ -79,6 +80,7 @@ pub struct PluginState {
     pub oauth_pending: Mutex<HashMap<String, PendingOAuth>>,
     pub oauth_tokens: Mutex<HashMap<String, Token>>,
     pub approval: ApprovalGate,
+    pub entitlement_backend: Arc<dyn EntitlementBackend>,
     pub http_allowlist: HostAllowlist,
     pub http: reqwest::Client,
 }
@@ -98,6 +100,15 @@ impl PluginState {
     pub fn with_shared_store(
         config: PluginConfig,
         store: Arc<dyn SecretStore>,
+    ) -> Result<Self, String> {
+        Self::with_backends(config, store, Arc::new(DefaultEntitlementBackend))
+    }
+
+    /// Initializes managed plugin state using injected secret and Store entitlement backends.
+    pub fn with_backends(
+        config: PluginConfig,
+        store: Arc<dyn SecretStore>,
+        entitlement_backend: Arc<dyn EntitlementBackend>,
     ) -> Result<Self, String> {
         config.validate()?;
         let http = reqwest::Client::builder()
@@ -120,6 +131,7 @@ impl PluginState {
             oauth_pending: Mutex::new(HashMap::new()),
             oauth_tokens: Mutex::new(HashMap::new()),
             approval: ApprovalGate::new(),
+            entitlement_backend,
             http_allowlist,
             http,
         };
@@ -257,6 +269,13 @@ impl PluginState {
     /// Returns a current GitHub App bearer token from memory.
     pub fn gh_bearer(&self) -> Result<String, String> {
         self.gh_auth.bearer().map_err(|e| e.to_string())
+    }
+
+    /// Returns current resolved character entitlements from the configured Store/OSS backend.
+    pub fn current_entitlements(&self) -> Result<EntitlementSnapshot, String> {
+        self.entitlement_backend
+            .current_entitlements(self.config.entitlements_mode, &self.config.iap_catalog)
+            .map_err(|e| e.to_string())
     }
 
     /// Opens an isolated `approve-*` window showing `payload` and waits for explicit approval.

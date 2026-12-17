@@ -693,14 +693,14 @@ function splitYamlTopLevelHeader(line) {
   return { key, valuePart, commentPart };
 }
 
-function removeYamlExtensionEntry(raw, slug) {
+function removeYamlSectionEntry(raw, slug, rootKey = 'extensions') {
   const lines = raw.replaceAll('\r\n', '\n').split('\n');
   const startMarker = `  # character-kit:begin ${slug}`;
   const endMarker = `  # character-kit:end ${slug}`;
   const targetKey = `  ${slug}:`;
   const out = [];
   let buffered = [];
-  let inExtensions = false;
+  let inSection = false;
   let skipping = false;
   let skippingMarkers = false;
   let removed = false;
@@ -728,13 +728,13 @@ function removeYamlExtensionEntry(raw, slug) {
 
     const topHeader = splitYamlTopLevelHeader(line);
     if (topHeader !== null) {
-      inExtensions = topHeader.key === 'extensions';
+      inSection = topHeader.key === rootKey;
       if (skipping) endSkipAndFlush();
       out.push(line);
       continue;
     }
 
-    if (inExtensions) {
+    if (inSection) {
       const trimmed = line.trim();
       if (trimmed === '' || (trimmed.startsWith('#') && !line.startsWith('   '))) {
         if (skipping) {
@@ -769,8 +769,17 @@ function removeYamlExtensionEntry(raw, slug) {
   return { lines: out, removed };
 }
 
-function upsertYamlConfig(existingRaw, slug, name, url) {
-  const entryLines = [
+function yamlEntryLinesForKind(kind, slug, name, url) {
+  if (kind === 'hermesYaml') {
+    return [
+      `  # character-kit:begin ${slug}`,
+      `  ${slug}:`,
+      `    url: "${escapeTomlString(url)}"`,
+      '    auth: oauth',
+      `  # character-kit:end ${slug}`,
+    ];
+  }
+  return [
     `  # character-kit:begin ${slug}`,
     `  ${slug}:`,
     `    name: "${escapeTomlString(name)}"`,
@@ -779,23 +788,28 @@ function upsertYamlConfig(existingRaw, slug, name, url) {
     '    enabled: true',
     `  # character-kit:end ${slug}`,
   ];
+}
+
+function upsertYamlConfig(existingRaw, kind, slug, name, url) {
+  const rootKey = kind === 'hermesYaml' ? 'mcp_servers' : 'extensions';
+  const entryLines = yamlEntryLinesForKind(kind, slug, name, url);
   if (existingRaw === null || !existingRaw.trim()) {
-    return ['extensions:', ...entryLines, ''].join('\n');
+    return [`${rootKey}:`, ...entryLines, ''].join('\n');
   }
-  const { lines: cleanLines } = removeYamlExtensionEntry(existingRaw, slug);
-  const extIdx = cleanLines.findIndex((line) => splitYamlTopLevelHeader(line)?.key === 'extensions');
+  const { lines: cleanLines } = removeYamlSectionEntry(existingRaw, slug, rootKey);
+  const extIdx = cleanLines.findIndex((line) => splitYamlTopLevelHeader(line)?.key === rootKey);
   if (extIdx === -1) {
     const out = [...cleanLines];
     if (out.length > 0 && out[out.length - 1] !== '') out.push('');
-    out.push('extensions:', ...entryLines);
+    out.push(`${rootKey}:`, ...entryLines);
     return `${out.join('\n').trimEnd()}\n`;
   }
 
   const extHeader = splitYamlTopLevelHeader(cleanLines[extIdx]);
   if (extHeader.valuePart && extHeader.valuePart !== '{}' && extHeader.valuePart !== 'null' && extHeader.valuePart !== '~') {
-    throw new Error(`Unsupported inline YAML value for extensions: ${extHeader.valuePart}`);
+    throw new Error(`Unsupported inline YAML value for ${rootKey}: ${extHeader.valuePart}`);
   }
-  const normalizedHeader = extHeader.commentPart ? `extensions: ${extHeader.commentPart}` : 'extensions:';
+  const normalizedHeader = extHeader.commentPart ? `${rootKey}: ${extHeader.commentPart}` : `${rootKey}:`;
   const next = [
     ...cleanLines.slice(0, extIdx),
     normalizedHeader,
@@ -805,11 +819,12 @@ function upsertYamlConfig(existingRaw, slug, name, url) {
   return `${next.join('\n').trimEnd()}\n`;
 }
 
-function removeYamlConfig(existingRaw, slug) {
+function removeYamlConfig(existingRaw, kind, slug) {
+  const rootKey = kind === 'hermesYaml' ? 'mcp_servers' : 'extensions';
   if (existingRaw === null) {
     return { changed: false, content: null };
   }
-  const { lines, removed } = removeYamlExtensionEntry(existingRaw, slug);
+  const { lines, removed } = removeYamlSectionEntry(existingRaw, slug, rootKey);
   if (!removed) {
     return { changed: false, content: existingRaw };
   }
@@ -893,7 +908,7 @@ export function writeClientConfig(opts) {
   } else if (format === 'toml') {
     nextContent = upsertTomlConfig(existingRaw, safeSlug, safeUrl);
   } else if (format === 'yaml') {
-    nextContent = upsertYamlConfig(existingRaw, safeSlug, safeName, safeUrl);
+    nextContent = upsertYamlConfig(existingRaw, remoteConfigKind, safeSlug, safeName, safeUrl);
   } else {
     throw new TypeError(`Unsupported config format: ${format}`);
   }
@@ -956,7 +971,7 @@ export function removeClientConfig(opts) {
   } else if (format === 'toml') {
     res = removeTomlConfig(existingRaw, slug);
   } else if (format === 'yaml') {
-    res = removeYamlConfig(existingRaw, slug);
+    res = removeYamlConfig(existingRaw, remoteConfigKind, slug);
   } else {
     throw new TypeError(`Unsupported config format: ${format}`);
   }

@@ -2,11 +2,13 @@
 
 export type ClientConfigFormat = 'json' | 'toml' | 'yaml' | 'portal';
 export type ClientTransport = 'streamable-http' | 'stdio';
+export type ClientTier = 'oss-team' | 'oss-local' | 'everyday' | 'ide';
 export type RemoteConfigKind =
   | 'mcpServers'
   | 'zedContextServers'
   | 'opencodeMcp'
   | 'gooseYaml'
+  | 'hermesYaml'
   | 'tomlMcpServers'
   | 'vscodeServers'
   | 'windsurfServerUrl';
@@ -19,6 +21,12 @@ export interface AiClientEntry {
   readonly configFormat: ClientConfigFormat;
   readonly transports: readonly ClientTransport[];
   readonly storeSafe: boolean;
+  readonly tier?: ClientTier;
+  readonly oss?: boolean;
+  readonly localOpenWeight?: boolean;
+  readonly mcpApps?: boolean;
+  readonly recommended?: boolean;
+  readonly licenseNote?: string | null;
   readonly docUrl: string;
   readonly checkedAt: string;
   readonly remoteCliTemplate: string | null;
@@ -48,6 +56,12 @@ export interface RenderedClientRecipe {
   configFormat: ClientConfigFormat;
   docUrl: string;
   checkedAt: string;
+  tier: ClientTier;
+  oss: boolean;
+  localOpenWeight: boolean;
+  mcpApps: boolean;
+  recommended: boolean;
+  licenseNote: string | null;
   deeplink: string | null;
   remoteCli: string | null;
   stdioCli: string | null;
@@ -59,7 +73,9 @@ export interface RenderedClientRecipe {
 export const REGISTRY_VERSION: string;
 export const CHECKED_AT: string;
 export const AI_CLIENTS: readonly AiClientEntry[];
+export const CLIENT_TIERS: readonly ClientTier[];
 export const PRC_EXCLUDED_TOKENS: ReadonlySet<string>;
+export const PRC_EXCLUDED_PHRASES: readonly string[];
 export const PRC_BLOCKED_DOMAINS: readonly string[];
 
 export function isBlockedPrcHost(hostname: string): boolean;
@@ -67,6 +83,7 @@ export function isAllowedAiClient(nameOrId: string): boolean;
 export function resolveClientId(idOrAlias: string): string | null;
 export function getClient(idOrAlias: string): AiClientEntry | null;
 export function filterClientsForApp(ids: readonly string[]): AiClientEntry[];
+export function groupClientsByTier<T extends { tier?: ClientTier }>(clients?: readonly T[]): Record<ClientTier, T[]>;
 export function renderClientRecipe(clientOrId: string | AiClientEntry, appConfig: AppRecipeConfig): RenderedClientRecipe;
 export function validateRegistry(registry?: AiClientsRegistry): { count: number; checkedAt: string };
 

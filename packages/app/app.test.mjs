@@ -10,6 +10,7 @@ import {
   createCharacterKitIpc,
   createQuestEngine,
   createRecallQueue,
+  createRosterState,
   createStatePersistence,
   createWizardState,
   disconnectAll,
@@ -17,12 +18,13 @@ import {
   levelFromXp,
   PLUGIN_PREFIX,
   reconcileHydratedQueue,
+  ROSTER_STATUSES,
   sanitizePlainData,
   verifyApprovalEnvelope,
   WIZARD_STEPS,
 } from './index.mjs';
 
-test('createCharacterKitIpc maps all 25 plugin commands with exact camelCase arguments', async () => {
+test('createCharacterKitIpc maps all 29 plugin commands with exact camelCase arguments', async () => {
   const calls = [];
   const ipc = createCharacterKitIpc({
     invoke: async (cmd, args) => {
@@ -31,7 +33,7 @@ test('createCharacterKitIpc maps all 25 plugin commands with exact camelCase arg
     },
   });
 
-  assert.equal(COMMAND_NAMES.length, 25);
+  assert.equal(COMMAND_NAMES.length, 29);
   assert.equal(PLUGIN_PREFIX, 'plugin:character-kit|');
 
   await ipc.secretHas('cf_token');
@@ -60,8 +62,12 @@ test('createCharacterKitIpc maps all 25 plugin commands with exact camelCase arg
   await ipc.saveDownload('pack.zip', new Uint8Array([80, 75, 5, 6]));
   await ipc.stateLoad();
   await ipc.stateSave('{"ok":true}');
+  await ipc.iapCatalog();
+  await ipc.iapEntitlements();
+  await ipc.iapPurchase('org.example.sample.legallas');
+  await ipc.iapRestore();
 
-  assert.equal(calls.length, 26);
+  assert.equal(calls.length, 30);
   assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
   assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
   assert.deepEqual(calls[11].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
@@ -183,4 +189,41 @@ test('quests, persistence, AI client cards, and disconnectAll behave determinist
   assert.equal(dc.ok, true);
   assert.equal(removed.length, 4);
   await assert.rejects(() => disconnectAll({ cfRemove: async () => {} }, { removeWorker: true }), TypeError);
+});
+
+test('createRosterState validates workerUrls, preserves lastNote on undefined, and handles handoffs', () => {
+  assert.deepEqual(ROSTER_STATUSES, ['sample', 'idle', 'drafting', 'needs_approval', 'live']);
+  assert.throws(() => createRosterState(
+    [{ slug: 'legallas', name: 'Legallas' }],
+    { workerUrls: { legallas: 'https://cherry-ai.com/mcp' } },
+  ), TypeError);
+
+  const roster = createRosterState(
+    [
+      { slug: 'legallas', name: 'Legallas', role: 'Legal', handoffTargets: ['assistwen'] },
+      { slug: 'assistwen', name: 'Assistwen', role: 'Executive', handoffTargets: ['linken'] },
+    ],
+    { unlockedSlugs: ['legallas'] },
+  );
+  assert.equal(roster.snapshot().unlockedCount, 1);
+  assert.throws(() => roster.setStatus('assistwen', 'live'), /Sample Mode/);
+  assert.throws(() => roster.setWorkerUrl('legallas', 'https://user:pass@example.workers.dev/mcp'), TypeError);
+  assert.throws(() => roster.setWorkerUrl('legallas', 'https://deepseek.com/mcp'), TypeError);
+
+  roster.setWorkerUrl('legallas', 'https://legallas.example.workers.dev/mcp');
+  roster.setStatus('legallas', 'needs_approval', 'NDA review waiting');
+  roster.setStatus('legallas', 'drafting', undefined);
+  assert.equal(roster.select('legallas').lastNote, 'NDA review waiting');
+
+  const handoff = roster.enqueueHandoff({
+    from: 'legallas',
+    to: 'assistwen',
+    summary: 'Send signed summary email',
+    createdAt: '2026-12-17T00:00:00Z',
+  });
+  assert.equal(handoff.status, 'pending');
+  roster.setUnlocked(['legallas', 'assistwen']);
+  assert.equal(roster.snapshot().unlockedCount, 2);
+  assert.equal(roster.completeHandoff(handoff.id).status, 'completed');
+  assert.throws(() => roster.enqueueHandoff({ from: 'legallas', to: 'legallas', summary: 'self' }), TypeError);
 });

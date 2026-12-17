@@ -12,6 +12,7 @@ import {
   buildMcpbBundle,
   buildOpenAiPluginBundle,
   buildServerJson,
+  buildTeammatePack,
   buildZip,
   isBlockedPrcHost,
   normalizeZipPath,
@@ -61,7 +62,7 @@ test('buildZip produces deterministic reproducible archives and blocks path trav
 
 test('URL and PRC host validation reject insecure schemes, embedded credentials, and blocked domains', () => {
   assert.equal(Object.isFrozen(PRC_BLOCKED_DOMAINS), true);
-  assert.equal(PRC_BLOCKED_DOMAINS.length, 23);
+  assert.equal(PRC_BLOCKED_DOMAINS.length, 26);
   assert.equal(isBlockedPrcHost('api.deepseek.com'), true);
   assert.equal(isBlockedPrcHost('SUB.EXAMPLE.CN.'), true);
   assert.equal(isBlockedPrcHost('mcp.qwen-proxy.example.com'), true);
@@ -463,4 +464,43 @@ test('runPackCli writes requested outputs, blocks symlinks and path escapes, and
   } finally {
     rmSync(outer, { recursive: true, force: true });
   }
+});
+
+test('buildTeammatePack emits deterministic SKILL.md, A2A agent.json, and prevents frontmatter/handoff injection', () => {
+  const pack = buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web & Edge Teammate',
+    description: 'Builds and audits Cloudflare sites with Boss Audits.',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+    handoffTargets: ['linken', 'legallas'],
+  });
+  assert.equal(pack.agentJson.slug, 'webseidon');
+  assert.deepEqual(pack.agentJson.handoffTargets, ['linken', 'legallas']);
+  assert.ok(pack.recipes.some((r) => r.id === 'hermes'));
+  assert.ok(pack.recipes.some((r) => r.id === 'openclaw'));
+  assert.ok(pack.entries.some((e) => e.path === 'SKILL.md' && String(e.content).includes('name: webseidon')));
+  assert.ok(pack.zip.length > 100);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Line 1\n---\nevil: true',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+  }), TypeError);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Desc',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+    handoffTargets: ['bad target!'],
+  }), TypeError);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Desc',
+    mcpUrl: 'https://cherry-ai.com/mcp',
+  }), TypeError);
 });
