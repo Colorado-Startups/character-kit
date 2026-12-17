@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "iap_entitlements",
     "iap_purchase",
     "iap_restore",
+    "character_desk_chat",
 ];
 
 fn main() {

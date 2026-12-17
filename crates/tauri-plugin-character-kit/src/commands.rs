@@ -1,4 +1,4 @@
-//! Shared 29-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
+//! Shared 30-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
 
 use std::time::Duration;
 
@@ -6,6 +6,7 @@ use character_kit_core::{
     approval::ApprovalView,
     bundle::{self, Bundle},
     cloudflare,
+    desk::{self, DeskChatRequest, DeskChatResponse},
     entitlements::{EntitlementSnapshot, SkuEntry},
     files,
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
@@ -798,6 +799,47 @@ pub fn iap_restore(state: State<'_, PluginState>) -> Result<EntitlementSnapshot,
         .map_err(|e| e.to_string())
 }
 
+/// Runs native Direct Desk chat with entitlement enforcement and keychain-only BYOK resolution.
+pub async fn execute_character_desk_chat(
+    state: &PluginState,
+    req: DeskChatRequest,
+) -> Result<DeskChatResponse, String> {
+    let snapshot = state.current_entitlements()?;
+    match req.character_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(slug) => {
+            if !snapshot.is_unlocked(slug) {
+                return Err(format!(
+                    "Character {slug} is in Sample Mode; unlock it before using live inference"
+                ));
+            }
+        }
+        None => {
+            if !snapshot.full_team && snapshot.unlocked_slugs.is_empty() {
+                return Err(String::from(
+                    "Unlock at least one character or the Full Team Pack before calling live inference",
+                ));
+            }
+        }
+    }
+
+    let api_key = match desk::keychain_account_for_provider(req.provider) {
+        Some(key_name) => state.secrets.get(&state.config.service_id, key_name).map_err(|e| {
+            format!("Configure {key_name} in Settings before calling this provider ({e})")
+        })?,
+        None => None,
+    };
+
+    desk::run_desk_chat(&state.desk_http, &req, api_key.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn character_desk_chat(
+    state: State<'_, PluginState>,
+    req: DeskChatRequest,
+) -> Result<DeskChatResponse, String> {
+    execute_character_desk_chat(&state, req).await
+}
+
 #[cfg(test)]
 mod tests {
     use character_kit_core::{
@@ -936,5 +978,103 @@ mod tests {
                 .unwrap_err()
                 .contains("Unknown Worker bundle key")
         );
+    }
+
+    #[test]
+    fn execute_character_desk_chat_enforces_entitlements_including_none_slug_and_runs_mock_ollama()
+    {
+        use character_kit_core::{
+            desk::{DeskMessage, DeskProvider, DeskRole},
+            entitlements::{EntitlementsMode, MemoryEntitlementBackend, SkuKind},
+            secrets::MemoryStore,
+        };
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let mut cfg = crate::config::PluginConfig::new("Sample Desk", "org.example.desk");
+        cfg.entitlements_mode = EntitlementsMode::SampleOnly;
+        cfg.iap_catalog = vec![SkuEntry {
+            id: String::from("org.example.desk.legallas"),
+            title: String::from("Legallas"),
+            kind: SkuKind::Character,
+            unlocks: vec![String::from("legallas")],
+            price_label: Some(String::from("$99.99")),
+        }];
+
+        let locked_state = PluginState::with_backends(
+            cfg.clone(),
+            Arc::new(MemoryStore::new()),
+            Arc::new(MemoryEntitlementBackend::default()),
+        )
+        .unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            // Locked slug AND omitted slug must both fail closed in SampleOnly mode.
+            for slug in [Some(String::from("legallas")), None] {
+                let err = execute_character_desk_chat(
+                    &locked_state,
+                    DeskChatRequest {
+                        provider: DeskProvider::OllamaLocal,
+                        model: String::from("llama3.2"),
+                        messages: vec![DeskMessage {
+                            role: DeskRole::User,
+                            content: String::from("Hi"),
+                        }],
+                        system_prompt: None,
+                        character_slug: slug,
+                        cloud_consent_granted: false,
+                        ollama_base_url: None,
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(err.contains("Sample Mode") || err.contains("Unlock"));
+            }
+
+            // AlwaysUnlocked passes and hits local loopback Ollama mock.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let srv = tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await.unwrap();
+                let body = r#"{"message":{"role":"assistant","content":"Unlocked reply."}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            });
+
+            cfg.entitlements_mode = EntitlementsMode::AlwaysUnlocked;
+            let unlocked_state = PluginState::with_backends(
+                cfg,
+                Arc::new(MemoryStore::new()),
+                Arc::new(MemoryEntitlementBackend::default()),
+            )
+            .unwrap();
+            let reply = execute_character_desk_chat(
+                &unlocked_state,
+                DeskChatRequest {
+                    provider: DeskProvider::OllamaLocal,
+                    model: String::from("qwen3:8b"),
+                    messages: vec![DeskMessage {
+                        role: DeskRole::User,
+                        content: String::from("Hello"),
+                    }],
+                    system_prompt: None,
+                    character_slug: None,
+                    cloud_consent_granted: false,
+                    ollama_base_url: Some(format!("http://{addr}")),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(reply.reply, "Unlocked reply.");
+            srv.await.unwrap();
+        });
     }
 }

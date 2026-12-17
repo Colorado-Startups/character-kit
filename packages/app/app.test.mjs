@@ -24,7 +24,7 @@ import {
   WIZARD_STEPS,
 } from './index.mjs';
 
-test('createCharacterKitIpc maps all 29 plugin commands with exact camelCase arguments', async () => {
+test('createCharacterKitIpc maps all 30 plugin commands with exact camelCase arguments', async () => {
   const calls = [];
   const ipc = createCharacterKitIpc({
     invoke: async (cmd, args) => {
@@ -33,7 +33,7 @@ test('createCharacterKitIpc maps all 29 plugin commands with exact camelCase arg
     },
   });
 
-  assert.equal(COMMAND_NAMES.length, 29);
+  assert.equal(COMMAND_NAMES.length, 30);
   assert.equal(PLUGIN_PREFIX, 'plugin:character-kit|');
 
   await ipc.secretHas('cf_token');
@@ -66,14 +66,20 @@ test('createCharacterKitIpc maps all 29 plugin commands with exact camelCase arg
   await ipc.iapEntitlements();
   await ipc.iapPurchase('org.example.sample.legallas');
   await ipc.iapRestore();
+  await ipc.characterDeskChat({
+    provider: 'ollama_local',
+    model: 'llama3.2',
+    messages: [{ role: 'user', content: 'Hello' }],
+  });
 
-  assert.equal(calls.length, 30);
+  assert.equal(calls.length, 31);
   assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
   assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
   assert.deepEqual(calls[11].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
   assert.deepEqual(calls[20].args, { req: { method: 'GET', url: 'https://api.example.com', headers: [['accept', 'application/json']] } });
   assert.deepEqual(calls[21].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
   assert.deepEqual(calls[23].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
+  assert.equal(calls[30].cmd, 'plugin:character-kit|character_desk_chat');
   await assert.rejects(() => ipc.call('not_a_command'), TypeError);
 });
 
