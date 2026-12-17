@@ -24,6 +24,8 @@ const PRC_EXCLUDED_TOKENS = new Set([
   'baichuan',
   'sensetime',
   'lingyiwanwu',
+  'cherrystudio',
+  'cherryhq',
 ]);
 
 const UNSAFE_URL_CHARS = new Set(['`', '$', '\\', ';', '|', '<', '>', '{', '}', '"', "'", ' ']);
@@ -60,6 +62,9 @@ const PRC_BLOCKED_DOMAINS = [
   'tencent.com',
   'sensetime.com',
   'lingyiwanwu.com',
+  'cherry-ai.com',
+  'cherryhq.com',
+  'cherry-studio.com',
 ];
 
 function stripTrailingDots(value) {

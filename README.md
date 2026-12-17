@@ -46,9 +46,9 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`75` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `8` tests; `83` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.1.8` (`oauth::Loopback`, `registry`, `gh_store_lock`) |
-| Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` | ✅ live (`9/9` Store `/app`, `18/18` repos on kit) |
-| Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ `v1.1.8` (`9/9` `/worker` & `/pack`, `1` MCP version set, `5` crons) |
+| Native shell | `crates/character-kit-core` (`81` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `9` tests; `90` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.3.0` (`entitlements`, `desk`, `bundles`, `oauth::Loopback`) |
+| Setup UI | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `roster`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`20` non-PRC AI hosts) | ✅ `v1.3.0` (`9/9` Store `/app`, `18/18` repos on kit) |
+| Worker base | `packages/worker/` (`/mcp`, SEP-2127 `server-card`, `agent-card`, `mcp-apps`, gates, headers, 3 auth modes), `packages/pack/` (`teammate-pack`), `registry/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`) | ✅ `v1.3.0` (`A2A`, `MCP Apps`, `Teammate Pack`) |
 | Build and store | Reusable `store-build.yml`, `linux-build.yml`, `release.yml`, `bump.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.1.8` (Trusted Publisher OIDC live) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`v1.2.0`) |
@@ -178,6 +178,8 @@ Every app calls the same native commands.
 | Other sign-ins | `oauth_loopback_start` · `oauth_loopback_wait` |
 | Web and files | `http_request` (fixed host list) · `fetch_public_https` · `save_download` |
 | Progress | `state_load` · `state_save` |
+| Entitlements | `iap_catalog` · `iap_entitlements` · `iap_purchase` · `iap_restore` |
+| Character Desk | `character_desk_chat` (local Ollama `127.0.0.1:11434` and fixed non-PRC BYOK hosts, consent-gated) |
 
 ### One AI-client list
 

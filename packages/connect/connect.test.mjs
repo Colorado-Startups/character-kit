@@ -72,6 +72,25 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     assert.ok(afterRmYaml.includes('keep_me:'));
     assert.equal(afterRmYaml.includes('guildalf:'), false);
 
+    // 3b. Hermes YAML (`mcp_servers:` section upsert & clean uninstall)
+    const hermesPath = path.join(dir, 'hermes.yaml');
+    fs.writeFileSync(hermesPath, 'mcp_servers:\n  keep_hermes:\n    url: "https://keep.example.com/mcp"\n    auth: oauth\n');
+    writeClientConfig({
+      filePath: hermesPath,
+      clientId: 'hermes',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    const hermesText = fs.readFileSync(hermesPath, 'utf8');
+    assert.ok(hermesText.includes('keep_hermes:'));
+    assert.ok(hermesText.includes('url: "https://guildalf.workers.dev/mcp"'));
+    assert.ok(hermesText.includes('auth: oauth'));
+    removeClientConfig({ filePath: hermesPath, slug: 'guildalf', clientId: 'hermes' });
+    const afterRmHermes = fs.readFileSync(hermesPath, 'utf8');
+    assert.ok(afterRmHermes.includes('keep_hermes:'));
+    assert.equal(afterRmHermes.includes('guildalf:'), false);
+
     // 4. Client aliases & case sensitivity use canonical remoteConfigKind; VS Code JSONC comments & trailing commas parse cleanly AND comments survive edits & reconnects.
     const vscodePath = path.join(dir, 'vscode.json');
     fs.writeFileSync(

@@ -3,9 +3,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AGENT_CARD_MEDIA_TYPE,
   applySecurityHeaders,
+  buildAgentCard,
+  buildCharacterCardHtml,
+  buildMcpAppToolResult,
   buildServerCard,
   checkOriginAndCsrf,
+  createAgentCardHandler,
   createMcpWorkerHandler,
   createRateLimiter,
   createServerCardHandler,
@@ -18,6 +23,7 @@ import {
   LATEST_PROTOCOL_VERSION,
   LEGACY_PROTOCOL_VERSION,
   makeServerCardEtag,
+  MCP_APP_MIME_TYPE,
   parseCookies,
   readBoundedBody,
   SERVER_CARD_MEDIA_TYPE,
@@ -795,4 +801,74 @@ test('dual-spec protocol version constants preserve backwards-compatible orderin
   assert.equal(LEGACY_PROTOCOL_VERSION, '2025-06-18');
   assert.equal(DUAL_SPEC_PROTOCOL_VERSIONS[0], '2026-07-28');
   assert.deepEqual(DUAL_SPEC_PROTOCOL_VERSIONS.slice(1), SUPPORTED_PROTOCOL_VERSIONS);
+});
+
+test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, and PRC checks', async () => {
+  const handler = createAgentCardHandler({
+    slug: 'legallas',
+    name: 'Legallas',
+    role: 'Legal Teammate',
+    description: 'Reviews contracts and compliance checklists with human approval gates.',
+    mcpUrl: `${BASE}/mcp`,
+    avatarUrl: 'https://coloradostartups.org/art/avatars/legallas.png',
+    mcpApps: true,
+    skills: [
+      { id: 'review_nda', name: 'Review NDA', description: 'Flag non-standard clauses.', tags: ['legal'] },
+    ],
+    handoffTargets: ['assistwen', 'linken'],
+  });
+
+  const res = await handler(new Request(`${BASE}/.well-known/agent.json`));
+  assert.equal(res?.status, 200);
+  assert.equal(res?.headers.get('content-type'), AGENT_CARD_MEDIA_TYPE);
+  assert.equal(res?.headers.get('access-control-allow-origin'), '*');
+  const etag = res?.headers.get('etag');
+  assert.ok(etag);
+  const body = await res?.json();
+  assert.equal(body.schemaVersion, 'a2a/1.0');
+  assert.equal(body.slug, 'legallas');
+  assert.equal(body.capabilities.humanApprovalGate, true);
+  assert.equal(body.capabilities.mcpApps, true);
+  assert.deepEqual(body.handoffTargets, ['assistwen', 'linken']);
+
+  const cached = await handler(new Request(`${BASE}/.well-known/agent.json`, {
+    headers: { 'if-none-match': etag },
+  }));
+  assert.equal(cached?.status, 304);
+
+  const unrelated = await handler(new Request(`${BASE}/other`));
+  assert.equal(unrelated, null);
+
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
+    name: 'Bad',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: 'https://cherry-ai.com/mcp',
+  }), TypeError);
+});
+
+test('MCP Apps card builder escapes HTML safely and embeds interactive resource block', () => {
+  const result = buildMcpAppToolResult(
+    { ok: true, count: 2 },
+    {
+      slug: 'linken',
+      name: 'Linken <script>alert(1)</script>',
+      role: 'Social Teammate',
+      status: 'needs_approval',
+      summary: 'Draft ready for review',
+      xp: 450,
+      pendingAction: 'Publish post',
+      handoffTo: 'webseidon',
+    },
+  );
+  assert.equal(result.content.length, 2);
+  assert.equal(result.content[1].type, 'resource');
+  assert.equal(result.content[1].resource.mimeType, MCP_APP_MIME_TYPE);
+  const html = result.content[1].resource.text;
+  assert.equal(html.includes('<script>'), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Needs Approval'));
+  assert.ok(html.includes('450 XP'));
+  assert.ok(html.includes('Next handoff: webseidon'));
 });

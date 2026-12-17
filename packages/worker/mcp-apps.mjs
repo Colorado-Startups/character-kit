@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// CSP-safe interactive MCP Apps UI card builder for supporting desktop hosts.
+
+import { escapeHtml } from './headers.mjs';
+
+export const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app';
+
+const VALID_STATUSES = new Set(['sample', 'idle', 'drafting', 'needs_approval', 'live']);
+
+function normalizeStatus(status) {
+  const clean = String(status || 'idle').trim().toLowerCase();
+  return VALID_STATUSES.has(clean) ? clean : 'idle';
+}
+
+function statusLabel(status) {
+  switch (status) {
+    case 'sample':
+      return 'Sample Mode';
+    case 'drafting':
+      return 'Drafting';
+    case 'needs_approval':
+      return 'Needs Approval';
+    case 'live':
+      return 'Connected Live';
+    default:
+      return 'Ready at Desk';
+  }
+}
+
+/**
+ * Builds a strict, self-contained HTML card (no external scripts or remote images) for MCP Apps hosts.
+ */
+export function buildCharacterCardHtml(cardState) {
+  if (!cardState || typeof cardState !== 'object' || Array.isArray(cardState)) {
+    throw new TypeError('buildCharacterCardHtml expects a cardState object');
+  }
+  const name = escapeHtml(String(cardState.name || 'Character').trim());
+  const role = escapeHtml(String(cardState.role || 'AI Teammate').trim());
+  const status = normalizeStatus(cardState.status);
+  const badge = escapeHtml(statusLabel(status));
+  const summary = escapeHtml(String(cardState.summary || '').trim());
+  const xp = Number.isFinite(Number(cardState.xp)) ? Math.max(0, Math.floor(Number(cardState.xp))) : 0;
+  const pendingAction = cardState.pendingAction ? escapeHtml(String(cardState.pendingAction).trim()) : '';
+  const handoffTo = cardState.handoffTo ? escapeHtml(String(cardState.handoffTo).trim()) : '';
+  const avatarDataUri = typeof cardState.avatarDataUri === 'string' && cardState.avatarDataUri.startsWith('data:image/png;base64,')
+    ? escapeHtml(cardState.avatarDataUri)
+    : '';
+
+  const avatarMarkup = avatarDataUri
+    ? `<img src="${avatarDataUri}" alt="${name}" width="48" height="48" style="border-radius:12px;object-fit:cover;border:1px solid #d5e2f5;">`
+    : `<div style="width:48px;height:48px;border-radius:12px;background:#001970;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;">${name.slice(0, 1) || 'C'}</div>`;
+
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    `<title>${name}</title>`,
+    '<style>',
+    'body{margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;background:#f8fbff;color:#0f172a;}',
+    '.card{border:1px solid #cbd5e1;border-radius:14px;padding:14px;background:#ffffff;max-width:460px;}',
+    '.row{display:flex;align-items:center;gap:12px;}',
+    '.meta{flex:1;min-width:0;}',
+    '.name{font-size:15px;font-weight:700;margin:0;color:#001970;}',
+    '.role{font-size:12px;color:#475569;margin:2px 0 0;}',
+    '.badge{font-size:11px;font-weight:600;padding:4px 8px;border-radius:999px;background:#e0f2fe;color:#0369a1;white-space:nowrap;}',
+    '.badge.needs_approval{background:#fef3c7;color:#92400e;}',
+    '.badge.live{background:#dcfce7;color:#166534;}',
+    '.summary{margin:10px 0 0;font-size:13px;line-height:1.45;color:#1e293b;}',
+    '.foot{margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;font-size:11px;color:#475569;}',
+    '</style>',
+    '</head>',
+    '<body>',
+    '<article class="card">',
+    '<div class="row">',
+    avatarMarkup,
+    '<div class="meta">',
+    `<h2 class="name">${name}</h2>`,
+    `<p class="role">${role}</p>`,
+    '</div>',
+    `<span class="badge ${escapeHtml(status)}">${badge}</span>`,
+    '</div>',
+    summary ? `<p class="summary">${summary}</p>` : '',
+    pendingAction ? `<p class="summary"><strong>Approval waiting in Desktop App:</strong> ${pendingAction}</p>` : '',
+    '<div class="foot">',
+    `<span>${xp} XP</span>`,
+    handoffTo ? `<span>Next handoff: ${handoffTo}</span>` : '<span>Protected by human approval gate</span>',
+    '</div>',
+    '</article>',
+    '</body>',
+    '</html>',
+  ].join('');
+}
+
+/**
+ * Formats an MCP tool result combining structured JSON text and an optional MCP Apps HTML resource block.
+ */
+export function buildMcpAppToolResult(data, cardState) {
+  const content = [
+    {
+      type: 'text',
+      text: JSON.stringify(data, null, 2),
+    },
+  ];
+  if (cardState) {
+    const html = buildCharacterCardHtml(cardState);
+    const slug = String(cardState.slug || 'character').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    content.push({
+      type: 'resource',
+      resource: {
+        uri: `ui://character-kit/${slug || 'character'}/card.html`,
+        mimeType: MCP_APP_MIME_TYPE,
+        text: html,
+      },
+    });
+  }
+  return { content };
+}

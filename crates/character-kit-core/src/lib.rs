@@ -6,6 +6,8 @@
 pub mod approval;
 pub mod bundle;
 pub mod cloudflare;
+pub mod desk;
+pub mod entitlements;
 pub mod files;
 pub mod github;
 pub mod net;

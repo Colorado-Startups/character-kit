@@ -5,8 +5,10 @@ import test from 'node:test';
 import {
   AI_CLIENTS,
   CHECKED_AT,
+  CLIENT_TIERS,
   filterClientsForApp,
   getClient,
+  groupClientsByTier,
   isAllowedAiClient,
   REGISTRY_VERSION,
   renderClientRecipe,
@@ -14,23 +16,35 @@ import {
   validateRegistry,
 } from './index.mjs';
 
-test('registry/ai-clients.json validates cleanly with 14 non-PRC dated clients and zero app identifiers', () => {
+test('registry/ai-clients.json validates cleanly with 20 non-PRC dated clients and zero app identifiers', () => {
   const summary = validateRegistry();
-  assert.equal(summary.count, 14);
+  assert.equal(summary.count, 20);
   assert.equal(REGISTRY_VERSION, '1.0.0');
   assert.match(CHECKED_AT, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(AI_CLIENTS.length, 14);
+  assert.equal(AI_CLIENTS.length, 20);
   for (const client of AI_CLIENTS) {
     assert.ok(client.docUrl.startsWith('https://'));
     assert.match(client.checkedAt, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(isAllowedAiClient(client.id), true);
   }
+  const groups = groupClientsByTier();
+  assert.deepEqual(Object.keys(groups), [...CLIENT_TIERS]);
+  assert.ok(groups['oss-team'].some((c) => c.id === 'hermes'));
+  assert.ok(groups['oss-team'].some((c) => c.id === 'openclaw'));
+  assert.ok(groups['oss-team'].some((c) => c.id === 'openhands'));
+  assert.ok(groups['oss-local'].some((c) => c.id === 'jan'));
+  assert.ok(groups['oss-local'].some((c) => c.id === 'anythingllm'));
+  const openbot = getClient('openbot');
+  assert.equal(openbot?.recommended, false);
+  assert.match(openbot?.licenseNote || '', /PolyForm Noncommercial/);
 });
 
 test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
   assert.equal(resolveClientId('copilot'), 'm365-copilot');
   assert.equal(resolveClientId('grok-build'), 'grok');
-  assert.equal(resolveClientId('anythingllm'), 'lmstudio');
+  assert.equal(resolveClientId('anythingllm'), 'anythingllm');
+  assert.equal(resolveClientId('hermes-agent'), 'hermes');
+  assert.equal(resolveClientId('agent-canvas'), 'openhands');
   assert.equal(resolveClientId('chatgpt'), 'openai');
   assert.equal(getClient('agy')?.id, 'antigravity');
 
@@ -50,6 +64,11 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
     'ernie',
     'doubao',
     'trae',
+    'cherrystudio',
+    'cherry-studio',
+    'Cherry Studio',
+    'cherryhq',
+    'cherry-ai.com',
     'example.cn',
     'example.cn:8080',
     'https://api.example.cn:8443/mcp',
@@ -63,6 +82,7 @@ test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
   assert.equal(isAllowedAiClient(123), false);
   assert.equal(isAllowedAiClient('v01.air'), true);
   assert.equal(isAllowedAiClient('claude'), true);
+  assert.equal(isAllowedAiClient('hermes'), true);
 });
 
 test('filterClientsForApp deduplicates aliases, keeps order, and rejects unknown or blocked IDs', () => {
@@ -107,10 +127,16 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   assert.ok(goose.deeplink?.startsWith('goose://extension?url=https%3A%2F%2Fdemo.coloradostartups.org%2Fmcp&type=streamable_http&id=demo'));
   assert.ok(goose.remoteConfig.includes('name: "Demo \\"App\\""'));
 
+  const hermes = renderClientRecipe('hermes', cfg);
+  assert.equal(hermes.remoteCli, 'hermes mcp add demo --url https://demo.coloradostartups.org/mcp --auth oauth');
+  assert.ok(hermes.remoteConfig.includes('mcp_servers:\n  demo:\n    url: "https://demo.coloradostartups.org/mcp"\n    auth: oauth'));
+  assert.equal(hermes.tier, 'oss-team');
+  assert.equal(hermes.oss, true);
+
   // Security validation: http://, credentials, PRC hosts, bad slugs, shell metacharacters, or traversal stdio packages fail.
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'http://demo.example.com/mcp' }), TypeError);
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'https://user:pass@demo.example.com/mcp' }), TypeError);
-  for (const host of ['chat.deepseek.com', 'api.baichuan-ai.com', 'api.minimaxi.com', 'api.01.ai', 'mcp.aliyun.com', 'open.bigmodel.cn']) {
+  for (const host of ['chat.deepseek.com', 'api.baichuan-ai.com', 'api.minimaxi.com', 'api.01.ai', 'mcp.aliyun.com', 'open.bigmodel.cn', 'cherry-ai.com']) {
     assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: `https://${host}/mcp` }), TypeError);
   }
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'https://demo.example.com/mcp;rm' }), TypeError);

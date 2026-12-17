@@ -12,6 +12,7 @@ import {
   buildMcpbBundle,
   buildOpenAiPluginBundle,
   buildServerJson,
+  buildTeammatePack,
   buildZip,
   isBlockedPrcHost,
   normalizeZipPath,
@@ -408,4 +409,28 @@ test('runPackCli writes requested outputs, blocks symlinks and path escapes, and
   } finally {
     rmSync(outer, { recursive: true, force: true });
   }
+});
+
+test('buildTeammatePack emits deterministic SKILL.md, A2A agent.json, and non-PRC recipes', () => {
+  const pack = buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web & Edge Teammate',
+    description: 'Builds and audits Cloudflare sites with Boss Audits.',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+    handoffTargets: ['linken', 'legallas'],
+  });
+  assert.equal(pack.agentJson.slug, 'webseidon');
+  assert.deepEqual(pack.agentJson.handoffTargets, ['linken', 'legallas']);
+  assert.ok(pack.recipes.some((r) => r.id === 'hermes'));
+  assert.ok(pack.recipes.some((r) => r.id === 'openclaw'));
+  assert.ok(pack.entries.some((e) => e.path === 'SKILL.md' && String(e.content).includes('name: webseidon')));
+  assert.ok(pack.zip.length > 100);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon',
+    role: 'Web',
+    description: 'Desc',
+    mcpUrl: 'https://cherry-ai.com/mcp',
+  }), TypeError);
 });

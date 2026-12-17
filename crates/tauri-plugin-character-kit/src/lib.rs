@@ -66,6 +66,11 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
             commands::save_download,
             commands::state_load,
             commands::state_save,
+            commands::iap_catalog,
+            commands::iap_entitlements,
+            commands::iap_purchase,
+            commands::iap_restore,
+            commands::character_desk_chat,
         ])
         .build())
 }
@@ -498,5 +503,117 @@ mod tests {
 
         let restored = PluginState::with_shared_store(cfg, store).unwrap();
         assert_eq!(restored.gh_bearer().unwrap(), "prior-gh-secret");
+    }
+
+    #[test]
+    fn multi_bundle_entitlements_and_character_desk_enforce_unlocks_and_consent() {
+        use character_kit_core::desk::{DeskMessage, DeskProvider, DeskRequest};
+        use character_kit_core::entitlements::{
+            EntitlementBackend, EntitlementsMode, MemoryEntitlementBackend, SkuEntry, SkuKind,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut cfg = PluginConfig::new("Sample Desk", "org.example.sample");
+        cfg.writable_secrets = vec![String::from("anthropic-key")];
+        cfg.entitlements_mode = EntitlementsMode::StoreKit2;
+        cfg.iap_catalog = vec![
+            SkuEntry {
+                id: String::from("org.example.sample.legallas"),
+                title: String::from("Legallas"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("legallas")],
+                price_label: Some(String::from("$99.99")),
+            },
+            SkuEntry {
+                id: String::from("org.example.sample.linken"),
+                title: String::from("Linken"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("linken")],
+                price_label: Some(String::from("$99.99")),
+            },
+        ];
+        let mut bundle = character_kit_core::bundle::Bundle {
+            main_module: String::from("worker.mjs"),
+            modules: vec![character_kit_core::bundle::Module {
+                name: String::from("worker.mjs"),
+                content_type: String::from("application/javascript+module"),
+                content_base64: String::from("ZXhwb3J0IGRlZmF1bHQge30="),
+                sha256: character_kit_core::bundle::sha256_hex(b"export default {}"),
+            }],
+            metadata: serde_json::json!({ "compatibility_date": "2026-12-01" }),
+            migrations: Vec::new(),
+            manifest_sha256: String::new(),
+        };
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+        cfg.bundles.insert(String::from("legallas"), serde_json::to_string(&bundle).unwrap());
+        cfg.validate().unwrap();
+
+        let secrets = Arc::new(MemoryStore::new());
+        let entitlements = Arc::new(MemoryEntitlementBackend::default());
+        let state = PluginState::with_backends(cfg.clone(), secrets, entitlements.clone()).unwrap();
+
+        // Locked character refuses live Character Desk calls until unlocked.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let locked_req = DeskRequest {
+            provider: DeskProvider::OllamaLocal,
+            model: String::from("llama3.2"),
+            character_slug: Some(String::from("legallas")),
+            system_prompt: None,
+            messages: vec![DeskMessage {
+                role: String::from("user"),
+                content: String::from("Hi Legallas"),
+            }],
+            ai_consent_accepted: false,
+            api_key_secret_name: None,
+        };
+        let locked_err =
+            rt.block_on(commands::run_character_desk_chat(&state, &locked_req, None)).unwrap_err();
+        assert!(locked_err.contains("Unlock legallas"));
+
+        // Purchase unlocks legallas while linken stays locked.
+        let snap = entitlements
+            .purchase(cfg.entitlements_mode, &cfg.iap_catalog, "org.example.sample.legallas")
+            .unwrap();
+        assert_eq!(snap.unlocked_slugs, vec!["legallas"]);
+
+        // Remote BYOK provider requires explicit Apple 5.1.2(i) consent.
+        let remote_no_consent = DeskRequest {
+            provider: DeskProvider::Anthropic,
+            model: String::from("claude-sonnet-4-5"),
+            character_slug: Some(String::from("legallas")),
+            system_prompt: None,
+            messages: vec![DeskMessage { role: String::from("user"), content: String::from("Hi") }],
+            ai_consent_accepted: false,
+            api_key_secret_name: Some(String::from("anthropic-key")),
+        };
+        let consent_err = rt
+            .block_on(commands::run_character_desk_chat(&state, &remote_no_consent, None))
+            .unwrap_err();
+        assert!(consent_err.contains("third-party AI data disclosure"));
+
+        // Unlocked character succeeds against local Ollama mock.
+        let res = rt
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let server = tokio::spawn(async move {
+                    let (mut sock, _) = listener.accept().await.unwrap();
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await.unwrap();
+                    let body = r#"{"message":{"role":"assistant","content":"Legallas desk ready"}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    sock.write_all(resp.as_bytes()).await.unwrap();
+                });
+                let base = format!("http://{addr}");
+                let out = commands::run_character_desk_chat(&state, &locked_req, Some(&base)).await;
+                server.await.unwrap();
+                out
+            })
+            .unwrap();
+        assert_eq!(res.reply, "Legallas desk ready");
     }
 }

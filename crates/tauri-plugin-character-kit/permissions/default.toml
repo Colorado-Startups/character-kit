@@ -26,4 +26,9 @@ permissions = [
   "allow-save-download",
   "allow-state-load",
   "allow-state-save",
+  "allow-iap-catalog",
+  "allow-iap-entitlements",
+  "allow-iap-purchase",
+  "allow-iap-restore",
+  "allow-character-desk-chat",
 ]

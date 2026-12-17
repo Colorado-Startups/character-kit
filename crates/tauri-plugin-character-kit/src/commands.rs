@@ -1,11 +1,14 @@
-//! Shared 25-command native Tauri interface enforcing custody, approval digests, and allowlists.
+//! Shared 30-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
 
 use std::time::Duration;
 
 use character_kit_core::{
     approval::ApprovalView,
     bundle::Bundle,
-    cloudflare, files,
+    cloudflare,
+    desk::{self, DeskRequest, DeskResponse},
+    entitlements::{EntitlementSnapshot, SkuEntry},
+    files,
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
     oauth::{self, Flow},
@@ -60,6 +63,8 @@ pub struct CfDeployRequest {
     pub secret_keys: Vec<String>,
     #[serde(default)]
     pub adding_crons: usize,
+    #[serde(default)]
+    pub bundle_key: Option<String>,
 }
 
 /// Result returned by `cf_deploy` after health check confirmation.
@@ -229,11 +234,19 @@ pub async fn cf_deploy<R: Runtime>(
     state: State<'_, PluginState>,
     req: CfDeployRequest,
 ) -> Result<CfDeployResult, String> {
-    let bundle_raw = state
-        .config
-        .bundle_json
-        .as_deref()
-        .ok_or_else(|| String::from("No verified Worker bundle configured for this app"))?;
+    let bundle_raw = match req.bundle_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => state
+            .config
+            .bundles
+            .get(key)
+            .map(String::as_str)
+            .ok_or_else(|| format!("Unknown Worker bundle key: {key}"))?,
+        None => state
+            .config
+            .bundle_json
+            .as_deref()
+            .ok_or_else(|| String::from("No verified Worker bundle configured for this app"))?,
+    };
     let bundle = Bundle::from_json(bundle_raw).map_err(|e| e.to_string())?;
     let clean_script =
         cloudflare::validate_script_name(&req.script_name).map_err(|e| e.to_string())?;
@@ -687,4 +700,75 @@ pub fn state_save<R: Runtime>(
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let store = StateStore::new(dir.join(&state.config.state_filename));
     store.save(&state_json).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn iap_catalog(state: State<'_, PluginState>) -> Vec<SkuEntry> {
+    state.config.iap_catalog.clone()
+}
+
+#[tauri::command]
+pub fn iap_entitlements(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
+    state.current_entitlements()
+}
+
+#[tauri::command]
+pub fn iap_purchase(
+    state: State<'_, PluginState>,
+    sku_id: String,
+) -> Result<EntitlementSnapshot, String> {
+    state
+        .entitlement_backend
+        .purchase(state.config.entitlements_mode, &state.config.iap_catalog, sku_id.trim())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn iap_restore(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
+    state
+        .entitlement_backend
+        .restore(state.config.entitlements_mode, &state.config.iap_catalog)
+        .map_err(|e| e.to_string())
+}
+
+/// Validates entitlement unlocks and runs a Character Desk request without exposing BYOK keys.
+pub async fn run_character_desk_chat(
+    state: &PluginState,
+    req: &DeskRequest,
+    ollama_base_override: Option<&str>,
+) -> Result<DeskResponse, String> {
+    if let Some(slug) = req.character_slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let entitlements = state.current_entitlements()?;
+        let unlocked =
+            entitlements.full_team || entitlements.unlocked_slugs.iter().any(|u| u == slug);
+        if !unlocked {
+            return Err(desk::DeskError::LockedCharacter(slug.to_owned()).to_string());
+        }
+    }
+
+    let api_key = if req.provider.is_remote() {
+        let key_name = req
+            .api_key_secret_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!("Add your {} API key in Settings before chatting", req.provider.as_str())
+            })?;
+        state.secrets.get(&state.config.service_id, key_name).map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+
+    desk::send_desk_chat(req, api_key.as_deref(), &state.config.user_agent, ollama_base_override)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn character_desk_chat(
+    state: State<'_, PluginState>,
+    req: DeskRequest,
+) -> Result<DeskResponse, String> {
+    run_character_desk_chat(&state, &req, None).await
 }

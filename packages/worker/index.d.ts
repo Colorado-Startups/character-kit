@@ -171,3 +171,73 @@ export function createServerCardHandler(
   cardsByTarget: Record<string, ServerCardInput | ServerCardDocument>,
   opts?: ServerCardHandlerOptions,
 ): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+
+export interface AgentCardSkill {
+  id: string;
+  name: string;
+  description: string;
+  tags?: readonly string[];
+}
+
+export interface AgentCardInput {
+  slug: string;
+  name: string;
+  role: string;
+  description: string;
+  version?: string;
+  mcpUrl: string;
+  avatarUrl?: string;
+  mcpApps?: boolean;
+  authSchemes?: readonly string[];
+  skills?: readonly AgentCardSkill[];
+  handoffTargets?: readonly string[];
+}
+
+export interface AgentCardDocument {
+  readonly schemaVersion: 'a2a/1.0';
+  readonly slug: string;
+  readonly name: string;
+  readonly role: string;
+  readonly description: string;
+  readonly version: string;
+  readonly url: string;
+  readonly avatarUrl?: string;
+  readonly capabilities: {
+    readonly streaming: boolean;
+    readonly mcpApps: boolean;
+    readonly humanApprovalGate: boolean;
+  };
+  readonly authentication: { readonly schemes: readonly string[] };
+  readonly skills: readonly AgentCardSkill[];
+  readonly handoffTargets: readonly string[];
+}
+
+export const AGENT_CARD_PATH: string;
+export const AGENT_CARD_MEDIA_TYPE: string;
+export function buildAgentCard(input: AgentCardInput): AgentCardDocument;
+export function createAgentCardHandler(
+  cardInput: AgentCardInput,
+  opts?: {
+    path?: string;
+    cacheControl?: string;
+    checkRateLimit?: (request: Request, info: { slug: string; path: string; runtimeCtx: Record<string, unknown> }) => Promise<boolean> | boolean;
+  },
+): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+
+export interface McpAppCardState {
+  slug?: string;
+  name: string;
+  role?: string;
+  status?: 'sample' | 'idle' | 'drafting' | 'needs_approval' | 'live';
+  summary?: string;
+  xp?: number;
+  pendingAction?: string;
+  handoffTo?: string;
+  avatarDataUri?: string;
+}
+
+export const MCP_APP_MIME_TYPE: string;
+export function buildCharacterCardHtml(cardState: McpAppCardState): string;
+export function buildMcpAppToolResult(data: unknown, cardState?: McpAppCardState): {
+  content: Array<Record<string, unknown>>;
+};

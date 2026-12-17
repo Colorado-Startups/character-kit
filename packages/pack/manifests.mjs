@@ -24,6 +24,9 @@ export const PRC_BLOCKED_DOMAINS = Object.freeze([
   'tencent.com',
   'sensetime.com',
   'lingyiwanwu.com',
+  'cherry-ai.com',
+  'cherryhq.com',
+  'cherry-studio.com',
 ]);
 
 function isPlainObject(value) {
