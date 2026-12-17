@@ -46,13 +46,21 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`81` Rust tests) + `crates/tauri-plugin-character-kit` (`25` commands, `10` tests; `91` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.4.0` (`oauth::Loopback`, `registry`, `gh_store_lock`, `healthPath`, `env.AI` binding validation) |
-| Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`14` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}`) | ✅ `v1.4.0` (`Issue #78` WebKit `< 15.4` fix, Blender + SoulCraft pipeline, `10/10` engines + Store apps, `21/21` Boards & Wikis) |
-| Worker & Conformance | `packages/worker/` (`/mcp`, `createWorkersAiClient` zero-retry `env.AI`, SEP-2127 `server-card`, gates, headers, 3 auth modes), `packages/pack/`, `conformance/` (`runMcpConformance`, `runSkeletonConformance`, `runGameConformance`) | ✅ `v1.4.0` (`1` MCP version set, `99` Node tests green) |
+| Native shell | `crates/character-kit-core` (`85` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `13` tests; `98` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.5.0` (`desk.rs` + `character_desk_chat`, `entitlements.rs`, `bundle_key`) |
+| Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `roster`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`19` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}`) | ✅ `v1.5.0` (`hermes` featured first, `openclaw` `mcp.servers`, `anythingllm` streamable) |
+| Worker & Conformance | `packages/worker/` (`/mcp`, `agent-card.mjs`, `mcp-apps.mjs`, `createWorkersAiClient` zero-retry `env.AI`, SEP-2127 `server-card`), `packages/pack/` (`teammate-pack.mjs`), `conformance/` | ✅ `v1.5.0` (A2A v1.0, SEP-1865 `_meta`, `103` Node tests green) |
 | Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.4.0` (Win ARM64 MSIX + Trusted Publisher OIDC) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`Gameia` ready) |
 | Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.4.0` (`PRs #79-#83`, `Issue #78` closed) |
+
+### What `v1.5.0` adds
+
+| Area | Highlight | Where |
+|---|---|---|
+| OSS Host Registry & Writers | Expanded `ai-clients.json` to `19` non-PRC hosts led by **Hermes Desktop (MIT)**, nested `openclaw` (`mcp.servers`), `anythingllm` (`type: streamable`), indent-aware YAML writers, and `23` PRC domains | [`registry/ai-clients.json`](registry/ai-clients.json), [`packages/connect/writer.mjs`](packages/connect/writer.mjs) |
+| A2A v1.0, MCP Apps & Teammate Pack | Added A2A v1.0 `/.well-known/agent-card.json`, SEP-1865 `_meta.ui.resourceUri` + `ui://` resource serving, and portable `teammate-pack.mjs` ZIPs | [`packages/worker/`](packages/worker/), [`packages/pack/teammate-pack.mjs`](packages/pack/teammate-pack.mjs) |
+| Roster, IAP & Keychain Inference | Added `roster.mjs`, `entitlements.rs` (`AlwaysUnlocked`, `StoreKit2`, `WinRtStore`, `SampleOnly`), `bundle_key` routing, and 30th command `character_desk_chat` (`desk_http` no-redirect client, Apple `5.1.2(i)` consent) | [`crates/character-kit-core/`](crates/character-kit-core/), [`packages/app/`](packages/app/) |
 
 ### What `v1.4.0` adds
 
