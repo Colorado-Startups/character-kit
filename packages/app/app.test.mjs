@@ -209,6 +209,16 @@ test('createRosterState validates workerUrls, preserves lastNote on undefined, a
   assert.throws(() => roster.setStatus('assistwen', 'live'), /Sample Mode/);
   assert.throws(() => roster.setWorkerUrl('legallas', 'https://user:pass@example.workers.dev/mcp'), TypeError);
   assert.throws(() => roster.setWorkerUrl('legallas', 'https://deepseek.com/mcp'), TypeError);
+  for (const unsafeUrl of [
+    'https://localhost/mcp',
+    'https://127.0.0.1/mcp',
+    'https://169.254.169.254/latest/meta-data',
+    'https://[::1]/mcp',
+    'https://internal.service.local/mcp',
+    'https://example.workers.dev/mcp?q="bad"',
+  ]) {
+    assert.throws(() => roster.setWorkerUrl('legallas', unsafeUrl), TypeError);
+  }
 
   roster.setWorkerUrl('legallas', 'https://legallas.example.workers.dev/mcp');
   roster.setStatus('legallas', 'needs_approval', 'NDA review waiting');

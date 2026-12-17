@@ -68,6 +68,8 @@ const VALID_TRANSPORTS = new Set(['streamable-http', 'stdio']);
 const VALID_TIERS = new Set(CLIENT_TIERS);
 const VALID_REMOTE_KINDS = new Set([
   'mcpServers',
+  'anythingllmMcp',
+  'openclawMcp',
   'zedContextServers',
   'opencodeMcp',
   'gooseYaml',
@@ -378,6 +380,14 @@ function renderRemoteConfig(client, { slug, name, url }) {
   switch (client.remoteConfigKind) {
     case 'mcpServers':
       return JSON.stringify({ mcpServers: { [slug]: { url } } }, null, 2);
+    case 'anythingllmMcp':
+      return JSON.stringify({ mcpServers: { [slug]: { type: 'streamable', url } } }, null, 2);
+    case 'openclawMcp':
+      return JSON.stringify(
+        { mcp: { servers: { [slug]: { url, transport: 'streamable-http', auth: 'oauth' } } } },
+        null,
+        2,
+      );
     case 'zedContextServers':
       return JSON.stringify({ context_servers: { [slug]: { url } } }, null, 2);
     case 'opencodeMcp':
@@ -413,8 +423,11 @@ function renderStdioConfig(client, { slug, name, pkg }) {
   if (!pkg) return null;
   switch (client.remoteConfigKind) {
     case 'mcpServers':
+    case 'anythingllmMcp':
     case 'windsurfServerUrl':
       return JSON.stringify({ mcpServers: { [slug]: { command: 'npx', args: ['-y', pkg] } } }, null, 2);
+    case 'openclawMcp':
+      return JSON.stringify({ mcp: { servers: { [slug]: { command: 'npx', args: ['-y', pkg] } } } }, null, 2);
     case 'zedContextServers':
       return JSON.stringify({ context_servers: { [slug]: { command: 'npx', args: ['-y', pkg] } } }, null, 2);
     case 'opencodeMcp':

@@ -47,6 +47,8 @@ export {
 } from './agent-card.mjs';
 export {
   buildCharacterCardHtml,
+  buildMcpAppToolMeta,
   buildMcpAppToolResult,
+  buildMcpAppUiResource,
   MCP_APP_MIME_TYPE,
 } from './mcp-apps.mjs';

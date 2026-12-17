@@ -5,6 +5,8 @@ export type ClientTransport = 'streamable-http' | 'stdio';
 export type ClientTier = 'oss-team' | 'oss-local' | 'everyday' | 'ide';
 export type RemoteConfigKind =
   | 'mcpServers'
+  | 'anythingllmMcp'
+  | 'openclawMcp'
   | 'zedContextServers'
   | 'opencodeMcp'
   | 'gooseYaml'

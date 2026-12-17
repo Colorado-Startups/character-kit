@@ -5,10 +5,13 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   AGENT_CARD_MEDIA_TYPE,
+  AGENT_CARD_PATH,
   applySecurityHeaders,
   buildAgentCard,
   buildCharacterCardHtml,
+  buildMcpAppToolMeta,
   buildMcpAppToolResult,
+  buildMcpAppUiResource,
   buildServerCard,
   checkOriginAndCsrf,
   createAgentCardHandler,
@@ -1255,13 +1258,15 @@ test('createWorkersAiClient handles missing binding, zero-retry daily quota erro
   }
 });
 
-test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, authSchemes validation, and PRC checks', async () => {
+test('A2A agent card handler serves /.well-known/agent-card.json with ETag, CORS, v1.0 fields, authSchemes, and PRC checks', async () => {
+  assert.equal(AGENT_CARD_PATH, '/.well-known/agent-card.json');
   const handler = createAgentCardHandler({
     slug: 'legallas',
     name: 'Legallas',
     role: 'Legal Teammate',
     description: 'Reviews contracts and compliance checklists with human approval gates.',
     mcpUrl: `${BASE}/mcp`,
+    a2aUrl: `${BASE}/a2a`,
     avatarUrl: 'https://coloradostartups.org/art/avatars/legallas.png',
     mcpApps: true,
     skills: [
@@ -1270,7 +1275,7 @@ test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, aut
     handoffTargets: ['assistwen', 'linken'],
   });
 
-  const res = await handler(new Request(`${BASE}/.well-known/agent.json`));
+  const res = await handler(new Request(`${BASE}/.well-known/agent-card.json`));
   assert.equal(res?.status, 200);
   assert.equal(res?.headers.get('content-type'), AGENT_CARD_MEDIA_TYPE);
   assert.equal(res?.headers.get('access-control-allow-origin'), '*');
@@ -1279,11 +1284,17 @@ test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, aut
   const body = await res?.json();
   assert.equal(body.schemaVersion, 'a2a/1.0');
   assert.equal(body.slug, 'legallas');
+  assert.equal(body.supportedInterfaces[0].url, `${BASE}/a2a`);
+  assert.equal(body.supportedInterfaces[0].protocolBinding, 'HTTP+JSON');
+  assert.equal(body.supportedInterfaces[0].protocolVersion, '1.0');
+  assert.deepEqual(body.defaultInputModes, ['text/plain', 'application/json']);
+  assert.deepEqual(body.defaultOutputModes, ['text/plain', 'application/json']);
+  assert.equal(body.securitySchemes.oauth2.type, 'oauth2');
   assert.equal(body.capabilities.humanApprovalGate, true);
   assert.equal(body.capabilities.mcpApps, true);
   assert.deepEqual(body.handoffTargets, ['assistwen', 'linken']);
 
-  const cached = await handler(new Request(`${BASE}/.well-known/agent.json`, {
+  const cached = await handler(new Request(`${BASE}/.well-known/agent-card.json`, {
     headers: { 'if-none-match': etag },
   }));
   assert.equal(cached?.status, 304);
@@ -1307,6 +1318,20 @@ test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, aut
   }
   assert.throws(() => buildAgentCard({
     slug: 'bad',
+    name: 'Bad\u2028Line',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: `${BASE}/mcp`,
+  }), TypeError);
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
+    name: 'Bad\uD800Surrogate',
+    role: 'Role',
+    description: 'Desc',
+    mcpUrl: `${BASE}/mcp`,
+  }), TypeError);
+  assert.throws(() => buildAgentCard({
+    slug: 'bad',
     name: 'Bad',
     role: 'Role',
     description: 'Desc',
@@ -1315,7 +1340,48 @@ test('A2A agent card handler serves /.well-known/agent.json with ETag, CORS, aut
   }), TypeError);
 });
 
-test('MCP Apps card builder escapes HTML safely, handles emoji/tag initials, and validates base64 avatars', () => {
+test('MCP Apps SEP-1865 cards expose _meta.ui.resourceUri in tools/list, serve ui:// resources, and escape HTML safely', async () => {
+  const uiRes = buildMcpAppUiResource({
+    slug: 'linken',
+    name: 'Linken',
+    role: 'Social Teammate',
+    status: 'needs_approval',
+    summary: 'Draft ready for review',
+    xp: 450,
+  });
+  const mcpHandler = createMcpWorkerHandler({
+    server: { name: 'linken-mcp', version: '1.0.0' },
+    tools: [
+      {
+        name: 'show_card',
+        description: 'Show teammate card UI.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { title: 'Show Card', readOnlyHint: true },
+        _meta: buildMcpAppToolMeta('linken'),
+        handler: async () => buildMcpAppToolResult({ ok: true }, { slug: 'linken', name: 'Linken', xp: 450 }),
+      },
+    ],
+    resources: [uiRes],
+  });
+
+  const initRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } }));
+  const initJson = await initRes.json();
+  assert.ok(initJson.result.capabilities.resources);
+
+  const listToolsRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+  const listToolsJson = await listToolsRes.json();
+  assert.equal(listToolsJson.result.tools[0]._meta.ui.resourceUri, 'ui://character-kit/linken/card.html');
+
+  const listResourcesRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 3, method: 'resources/list' }));
+  const listResourcesJson = await listResourcesRes.json();
+  assert.equal(listResourcesJson.result.resources[0].uri, 'ui://character-kit/linken/card.html');
+  assert.equal(listResourcesJson.result.resources[0].mimeType, MCP_APP_MIME_TYPE);
+
+  const readRes = await mcpHandler(rpcReq(`${BASE}/mcp`, { jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'ui://character-kit/linken/card.html' } }));
+  const readJson = await readRes.json();
+  assert.equal(readJson.result.contents[0].mimeType, MCP_APP_MIME_TYPE);
+  assert.ok(readJson.result.contents[0].text.includes('450 XP'));
+
   const result = buildMcpAppToolResult(
     { ok: true, count: 2 },
     {

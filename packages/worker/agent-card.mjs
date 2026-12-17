@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A2A-compatible Agent Card builder and Worker handler (/.well-known/agent.json).
+// A2A v1.0 Agent Card builder and Worker handler (/.well-known/agent-card.json).
 
 import { isBlockedPrcHost } from '../../registry/index.mjs';
 import { applySecurityHeaders } from './headers.mjs';
@@ -10,10 +10,11 @@ import {
   SERVER_CARD_CORS_HEADERS,
 } from './server-card.mjs';
 
-export const AGENT_CARD_PATH = '/.well-known/agent.json';
+export const AGENT_CARD_PATH = '/.well-known/agent-card.json';
 export const AGENT_CARD_MEDIA_TYPE = 'application/json; charset=utf-8';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const VALID_BINDINGS = new Set(['HTTP+JSON', 'JSONRPC', 'GRPC']);
 const UNSAFE_URL_CHARS = new Set(['`', '$', '\\', ';', '|', '<', '>', '{', '}', '"', "'", ' ']);
 
 function stripTrailingSlashes(value) {
@@ -24,15 +25,28 @@ function stripTrailingSlashes(value) {
   return value.slice(0, end);
 }
 
-function requireSafeText(value, label) {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new TypeError(`${label} must be a non-empty string`);
-  }
-  for (let i = 0; i < value.length; i += 1) {
-    const c = value.charCodeAt(i);
-    if (c <= 0x1f || (c >= 0x7f && c <= 0x9f)) {
-      throw new TypeError(`${label} cannot contain control characters`);
+export function hasControlOrLoneSurrogate(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      return true;
     }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (Number.isNaN(next) || next < 0xdc00 || next > 0xdfff) {
+        return true;
+      }
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function requireSafeText(value, label) {
+  if (typeof value !== 'string' || !value.trim() || hasControlOrLoneSurrogate(value)) {
+    throw new TypeError(`${label} must be a non-empty string without control characters or unpaired surrogates`);
   }
   return value.trim();
 }
@@ -76,8 +90,69 @@ function normalizeSkill(skill, idx) {
   });
 }
 
+function normalizeInterfaces(input, fallbackUrl) {
+  if (input.supportedInterfaces === undefined) {
+    const binding = VALID_BINDINGS.has(input.protocolBinding) ? input.protocolBinding : 'HTTP+JSON';
+    return Object.freeze([
+      Object.freeze({
+        url: fallbackUrl,
+        protocolBinding: binding,
+        protocolVersion: '1.0',
+      }),
+    ]);
+  }
+  if (!Array.isArray(input.supportedInterfaces) || input.supportedInterfaces.length === 0) {
+    throw new TypeError('agentCard.supportedInterfaces must be a non-empty array when provided');
+  }
+  return Object.freeze(
+    input.supportedInterfaces.map((iface, idx) => {
+      if (!iface || typeof iface !== 'object' || Array.isArray(iface)) {
+        throw new TypeError(`agentCard.supportedInterfaces[${idx}] must be an object`);
+      }
+      const url = assertSafeHttpsUrl(iface.url, `agentCard.supportedInterfaces[${idx}].url`);
+      const binding = requireSafeText(
+        iface.protocolBinding || 'HTTP+JSON',
+        `agentCard.supportedInterfaces[${idx}].protocolBinding`,
+      );
+      if (!VALID_BINDINGS.has(binding)) {
+        throw new TypeError(`Unsupported A2A protocolBinding: ${binding}`);
+      }
+      const protocolVersion = requireSafeText(
+        iface.protocolVersion || '1.0',
+        `agentCard.supportedInterfaces[${idx}].protocolVersion`,
+      );
+      return Object.freeze({ url, protocolBinding: binding, protocolVersion });
+    }),
+  );
+}
+
+const FORBIDDEN_SCHEME_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function buildSecuritySchemes(schemes) {
+  const out = Object.create(null);
+  for (const scheme of schemes) {
+    if (FORBIDDEN_SCHEME_KEYS.has(scheme)) {
+      throw new TypeError(`Invalid auth scheme name: ${scheme}`);
+    }
+    if (scheme === 'oauth2') {
+      out.oauth2 = Object.freeze({
+        type: 'oauth2',
+        description: 'OAuth 2.1 Authorization Code with PKCE and Dynamic Client Registration',
+      });
+    } else if (scheme === 'bearer') {
+      out.bearer = Object.freeze({
+        type: 'http',
+        scheme: 'bearer',
+      });
+    } else {
+      out[scheme] = Object.freeze({ type: scheme });
+    }
+  }
+  return Object.freeze(out);
+}
+
 /**
- * Builds an immutable A2A-compatible Agent Card manifest for a character teammate.
+ * Builds an immutable A2A v1.0 compliant Agent Card manifest for a character teammate.
  */
 export function buildAgentCard(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -91,9 +166,19 @@ export function buildAgentCard(input) {
   const role = requireSafeText(input.role, 'agentCard.role');
   const description = requireSafeText(input.description, 'agentCard.description');
   const version = requireSafeText(input.version || '1.0.0', 'agentCard.version');
-  const mcpUrl = assertSafeHttpsUrl(input.mcpUrl, 'agentCard.mcpUrl');
+  const endpointRaw = input.a2aUrl || input.url || input.mcpUrl;
+  const endpointUrl = assertSafeHttpsUrl(endpointRaw, 'agentCard.a2aUrl');
+  const mcpUrl = input.mcpUrl ? assertSafeHttpsUrl(input.mcpUrl, 'agentCard.mcpUrl') : endpointUrl;
   const avatarUrl = input.avatarUrl ? assertSafeHttpsUrl(input.avatarUrl, 'agentCard.avatarUrl') : null;
+  const supportedInterfaces = normalizeInterfaces(input, endpointUrl);
   const skills = Array.isArray(input.skills) ? input.skills.map(normalizeSkill) : [];
+  const defaultInputModes = Array.isArray(input.defaultInputModes) && input.defaultInputModes.length > 0
+    ? Object.freeze(input.defaultInputModes.map((m, idx) => requireSafeText(m, `agentCard.defaultInputModes[${idx}]`)))
+    : Object.freeze(['text/plain', 'application/json']);
+  const defaultOutputModes = Array.isArray(input.defaultOutputModes) && input.defaultOutputModes.length > 0
+    ? Object.freeze(input.defaultOutputModes.map((m, idx) => requireSafeText(m, `agentCard.defaultOutputModes[${idx}]`)))
+    : Object.freeze(['text/plain', 'application/json']);
+
   const handoffTargets = Array.isArray(input.handoffTargets)
     ? input.handoffTargets.map((target, idx) => {
         const clean = requireSafeText(target, `agentCard.handoffTargets[${idx}]`).toLowerCase();
@@ -119,16 +204,20 @@ export function buildAgentCard(input) {
     role,
     description,
     version,
-    url: mcpUrl,
-    ...(avatarUrl ? { avatarUrl } : {}),
+    supportedInterfaces,
+    url: supportedInterfaces[0].url,
+    mcpUrl,
+    ...(avatarUrl ? { iconUrl: avatarUrl, avatarUrl } : {}),
     capabilities: Object.freeze({
       streaming: false,
+      pushNotifications: false,
+      extendedAgentCard: false,
       mcpApps: Boolean(input.mcpApps),
       humanApprovalGate: true,
     }),
-    authentication: Object.freeze({
-      schemes: Object.freeze(schemes),
-    }),
+    defaultInputModes,
+    defaultOutputModes,
+    securitySchemes: buildSecuritySchemes(schemes),
     skills: Object.freeze(skills),
     handoffTargets: Object.freeze(handoffTargets),
   });
@@ -142,7 +231,7 @@ function applyCorsHeaders(headers) {
 }
 
 /**
- * Creates a Worker handler serving `/.well-known/agent.json` with ETag, CORS, and security headers.
+ * Creates a Worker handler serving `/.well-known/agent-card.json` with ETag, CORS, and security headers.
  */
 export function createAgentCardHandler(cardInput, opts = {}) {
   const card = buildAgentCard(cardInput);

@@ -72,7 +72,7 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     assert.ok(afterRmYaml.includes('keep_me:'));
     assert.equal(afterRmYaml.includes('guildalf:'), false);
 
-    // 3b. Hermes YAML (`mcp_servers:` section upsert & clean uninstall)
+    // 3b. Hermes YAML (`mcp_servers:` section upsert & clean uninstall) + 4-space YAML indentation safety
     const hermesPath = path.join(dir, 'hermes.yaml');
     fs.writeFileSync(hermesPath, 'mcp_servers:\n  keep_hermes:\n    url: "https://keep.example.com/mcp"\n    auth: oauth\n');
     writeClientConfig({
@@ -90,6 +90,74 @@ test('writeClientConfig and removeClientConfig enforce 0600, backups, and format
     const afterRmHermes = fs.readFileSync(hermesPath, 'utf8');
     assert.ok(afterRmHermes.includes('keep_hermes:'));
     assert.equal(afterRmHermes.includes('guildalf:'), false);
+
+    // 3c. 4-space YAML sections preserve sibling indentation and cleanly remove unmarked 4-space entries.
+    const fourSpaceYamlPath = path.join(dir, 'four-space.yaml');
+    fs.writeFileSync(
+      fourSpaceYamlPath,
+      'mcp_servers:\n    keep_four:\n        url: "https://keep4.example.com/mcp"\n    guildalf:\n        url: "https://old.example.com/mcp"\n        auth: oauth\n',
+    );
+    writeClientConfig({
+      filePath: fourSpaceYamlPath,
+      clientId: 'hermes',
+      slug: 'linken',
+      name: 'Linken',
+      mcpUrl: 'https://linken.workers.dev/mcp',
+    });
+    const fourAfterWrite = fs.readFileSync(fourSpaceYamlPath, 'utf8');
+    assert.ok(fourAfterWrite.includes('    keep_four:\n        url: "https://keep4.example.com/mcp"'));
+    assert.ok(fourAfterWrite.includes('    linken:\n      url: "https://linken.workers.dev/mcp"\n      auth: oauth'));
+    removeClientConfig({ filePath: fourSpaceYamlPath, slug: 'guildalf', clientId: 'hermes' });
+    const fourAfterRm = fs.readFileSync(fourSpaceYamlPath, 'utf8');
+    assert.equal(fourAfterRm.includes('guildalf:'), false);
+    assert.ok(fourAfterRm.includes('    keep_four:'));
+    assert.ok(fourAfterRm.includes('    linken:'));
+
+    // 3d. OpenClaw nested `mcp.servers` and AnythingLLM `type: streamable` JSON writers.
+    const openclawPath = path.join(dir, 'openclaw.json');
+    fs.writeFileSync(openclawPath, JSON.stringify({ theme: 'light', mcp: { servers: { keep: { url: 'https://keep.example.com/mcp', transport: 'streamable-http' } } } }, null, 2));
+    writeClientConfig({
+      filePath: openclawPath,
+      clientId: 'openclaw',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    const parsedOpenclaw = JSON.parse(fs.readFileSync(openclawPath, 'utf8'));
+    assert.deepEqual(parsedOpenclaw.mcp.servers.guildalf, {
+      url: 'https://guildalf.workers.dev/mcp',
+      transport: 'streamable-http',
+      auth: 'oauth',
+    });
+    assert.equal(parsedOpenclaw.mcp.servers.keep.url, 'https://keep.example.com/mcp');
+    const freshOpenclawPath = path.join(dir, 'openclaw-fresh.json');
+    fs.writeFileSync(freshOpenclawPath, JSON.stringify({ theme: 'dark' }, null, 2));
+    writeClientConfig({
+      filePath: freshOpenclawPath,
+      clientId: 'openclaw',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      mcpUrl: 'https://guildalf.workers.dev/mcp',
+    });
+    const parsedFreshOpenclaw = JSON.parse(fs.readFileSync(freshOpenclawPath, 'utf8'));
+    assert.equal(parsedFreshOpenclaw.theme, 'dark');
+    assert.equal(parsedFreshOpenclaw.mcp.servers.guildalf.transport, 'streamable-http');
+    removeClientConfig({ filePath: openclawPath, slug: 'guildalf', clientId: 'openclaw' });
+    const openclawAfterRm = JSON.parse(fs.readFileSync(openclawPath, 'utf8'));
+    assert.equal(Object.hasOwn(openclawAfterRm.mcp.servers, 'guildalf'), false);
+    assert.equal(openclawAfterRm.mcp.servers.keep.url, 'https://keep.example.com/mcp');
+
+    const anythingPath = path.join(dir, 'anythingllm_mcp_servers.json');
+    writeClientConfig({
+      filePath: anythingPath,
+      clientId: 'anythingllm',
+      slug: 'linken',
+      name: 'Linken',
+      mcpUrl: 'https://linken.workers.dev/mcp',
+    });
+    assert.deepEqual(JSON.parse(fs.readFileSync(anythingPath, 'utf8')), {
+      mcpServers: { linken: { type: 'streamable', url: 'https://linken.workers.dev/mcp' } },
+    });
 
     // 4. Client aliases & case sensitivity use canonical remoteConfigKind; VS Code JSONC comments & trailing commas parse cleanly AND comments survive edits & reconnects.
     const vscodePath = path.join(dir, 'vscode.json');

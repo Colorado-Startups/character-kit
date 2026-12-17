@@ -95,6 +95,42 @@ export function buildCharacterCardHtml(cardState) {
   ].join('');
 }
 
+function normalizeUiUri(slugOrUri) {
+  const raw = String(slugOrUri || 'character').trim();
+  if (raw.startsWith('ui://')) {
+    return raw;
+  }
+  const slug = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'character';
+  return `ui://character-kit/${slug}/card.html`;
+}
+
+/**
+ * Builds SEP-1865 `_meta.ui.resourceUri` tool metadata linking a tool to its interactive UI resource.
+ */
+export function buildMcpAppToolMeta(slugOrUri) {
+  return {
+    ui: {
+      resourceUri: normalizeUiUri(slugOrUri),
+    },
+  };
+}
+
+/**
+ * Builds a static `resources/list` + `resources/read` MCP Apps resource entry for `createMcpWorkerHandler`.
+ */
+export function buildMcpAppUiResource(cardState, opts = {}) {
+  const html = buildCharacterCardHtml(cardState);
+  const uri = normalizeUiUri(opts.uri || cardState.slug || 'character');
+  const title = String(opts.name || cardState.name || 'Character Card').trim() || 'Character Card';
+  return {
+    uri,
+    name: title,
+    mimeType: MCP_APP_MIME_TYPE,
+    ...(opts.description ? { description: String(opts.description).trim() } : {}),
+    text: html,
+  };
+}
+
 /**
  * Formats an MCP tool result combining structured JSON text and an optional MCP Apps HTML resource block.
  */
@@ -107,11 +143,10 @@ export function buildMcpAppToolResult(data, cardState) {
   ];
   if (cardState) {
     const html = buildCharacterCardHtml(cardState);
-    const slug = String(cardState.slug || 'character').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
     content.push({
       type: 'resource',
       resource: {
-        uri: `ui://character-kit/${slug || 'character'}/card.html`,
+        uri: normalizeUiUri(cardState.slug || 'character'),
         mimeType: MCP_APP_MIME_TYPE,
         text: html,
       },

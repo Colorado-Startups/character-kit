@@ -24,6 +24,7 @@ export interface McpToolDefinition<TArgs = Record<string, unknown>, TContext = M
   description: string;
   inputSchema: Record<string, unknown>;
   annotations: McpToolAnnotations;
+  _meta?: Record<string, unknown>;
   handler: (args: TArgs, ctx: TContext) => Promise<unknown> | unknown;
 }
 
@@ -320,13 +321,25 @@ export interface AgentCardSkill {
   tags?: readonly string[];
 }
 
+export interface AgentCardInterface {
+  readonly url: string;
+  readonly protocolBinding: 'HTTP+JSON' | 'JSONRPC' | 'GRPC';
+  readonly protocolVersion: string;
+}
+
 export interface AgentCardInput {
   slug: string;
   name: string;
   role: string;
   description: string;
   version?: string;
-  mcpUrl: string;
+  a2aUrl?: string;
+  url?: string;
+  mcpUrl?: string;
+  protocolBinding?: 'HTTP+JSON' | 'JSONRPC' | 'GRPC';
+  supportedInterfaces?: readonly AgentCardInterface[];
+  defaultInputModes?: readonly string[];
+  defaultOutputModes?: readonly string[];
   avatarUrl?: string;
   mcpApps?: boolean;
   authSchemes?: readonly string[];
@@ -341,14 +354,21 @@ export interface AgentCardDocument {
   readonly role: string;
   readonly description: string;
   readonly version: string;
+  readonly supportedInterfaces: readonly AgentCardInterface[];
   readonly url: string;
+  readonly mcpUrl: string;
+  readonly iconUrl?: string;
   readonly avatarUrl?: string;
   readonly capabilities: {
     readonly streaming: boolean;
+    readonly pushNotifications: boolean;
+    readonly extendedAgentCard: boolean;
     readonly mcpApps: boolean;
     readonly humanApprovalGate: boolean;
   };
-  readonly authentication: { readonly schemes: readonly string[] };
+  readonly defaultInputModes: readonly string[];
+  readonly defaultOutputModes: readonly string[];
+  readonly securitySchemes: Readonly<Record<string, Record<string, unknown>>>;
   readonly skills: readonly AgentCardSkill[];
   readonly handoffTargets: readonly string[];
 }
@@ -379,6 +399,11 @@ export interface McpAppCardState {
 
 export const MCP_APP_MIME_TYPE: string;
 export function buildCharacterCardHtml(cardState: McpAppCardState): string;
+export function buildMcpAppToolMeta(slugOrUri: string): { ui: { resourceUri: string } };
+export function buildMcpAppUiResource(
+  cardState: McpAppCardState,
+  opts?: { uri?: string; name?: string; description?: string },
+): { uri: string; name: string; mimeType: string; description?: string; text: string };
 export function buildMcpAppToolResult(data: unknown, cardState?: McpAppCardState): {
   content: Array<Record<string, unknown>>;
 };

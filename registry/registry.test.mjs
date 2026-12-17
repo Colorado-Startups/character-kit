@@ -188,6 +188,25 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   assert.equal(hermes.tier, 'oss-team');
   assert.equal(hermes.oss, true);
 
+  const openclaw = renderClientRecipe('openclaw', cfg);
+  assert.equal(openclaw.configPath, '~/.openclaw/openclaw.json');
+  assert.equal(openclaw.remoteCli, 'openclaw mcp add demo --url https://demo.coloradostartups.org/mcp --transport streamable-http');
+  assert.deepEqual(JSON.parse(openclaw.remoteConfig), {
+    mcp: { servers: { demo: { url: cfg.mcpUrl, transport: 'streamable-http', auth: 'oauth' } } },
+  });
+
+  const anythingllm = renderClientRecipe('anythingllm', cfg);
+  assert.deepEqual(JSON.parse(anythingllm.remoteConfig), {
+    mcpServers: { demo: { type: 'streamable', url: cfg.mcpUrl } },
+  });
+
+  const openhands = getClient('openhands');
+  assert.equal(openhands?.configFormat, 'portal');
+  assert.equal(openhands?.configPath, 'Settings > MCP Servers');
+
+  const ollama = getClient('ollama');
+  assert.equal((ollama?.licenseNote || '').includes('Character Desk'), false);
+
   // Security validation: http://, credentials, PRC hosts, bad slugs, shell metacharacters, or traversal stdio packages fail.
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'http://demo.example.com/mcp' }), TypeError);
   assert.throws(() => renderClientRecipe('claude', { ...cfg, mcpUrl: 'https://user:pass@demo.example.com/mcp' }), TypeError);

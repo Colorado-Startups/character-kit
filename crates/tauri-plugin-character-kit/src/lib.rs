@@ -1,4 +1,4 @@
-//! Shared Tauri 2 plugin providing the 25 standard native commands across all character apps.
+//! Shared Tauri 2 plugin providing the 29 standard native commands across all character apps.
 //!
 //! Host apps must also register companion plugins `tauri_plugin_opener::init()` (used by
 //! `cf_connect` and `oauth_loopback_start`) and `tauri_plugin_dialog::init()` (used by
@@ -21,7 +21,7 @@ use tauri::{
 pub use config::PluginConfig;
 pub use state::PluginState;
 
-/// Registers the 25 shared native commands and approval-window cleanup hooks on Tauri.
+/// Registers the 29 shared native commands and approval-window cleanup hooks on Tauri.
 ///
 /// Hosts must register `tauri_plugin_opener::init()` and `tauri_plugin_dialog::init()` so
 /// browser sign-in and file save dialogs have managed state available at runtime.

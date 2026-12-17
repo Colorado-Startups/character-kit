@@ -466,7 +466,7 @@ test('runPackCli writes requested outputs, blocks symlinks and path escapes, and
   }
 });
 
-test('buildTeammatePack emits deterministic SKILL.md, A2A agent.json, and prevents frontmatter/handoff injection', () => {
+test('buildTeammatePack emits deterministic SKILL.md, A2A v1.0 agent-card.json, and prevents frontmatter/handoff injection', () => {
   const pack = buildTeammatePack({
     slug: 'webseidon',
     name: 'Webseidon',
@@ -476,9 +476,13 @@ test('buildTeammatePack emits deterministic SKILL.md, A2A agent.json, and preven
     handoffTargets: ['linken', 'legallas'],
   });
   assert.equal(pack.agentJson.slug, 'webseidon');
+  assert.equal(pack.agentJson.schemaVersion, 'a2a/1.0');
+  assert.equal(pack.agentJson.supportedInterfaces[0].protocolVersion, '1.0');
+  assert.deepEqual(pack.agentJson.defaultInputModes, ['text/plain', 'application/json']);
   assert.deepEqual(pack.agentJson.handoffTargets, ['linken', 'legallas']);
   assert.ok(pack.recipes.some((r) => r.id === 'hermes'));
   assert.ok(pack.recipes.some((r) => r.id === 'openclaw'));
+  assert.ok(pack.entries.some((e) => e.path === 'agent-card.json'));
   assert.ok(pack.entries.some((e) => e.path === 'SKILL.md' && String(e.content).includes('name: webseidon')));
   assert.ok(pack.zip.length > 100);
   assert.throws(() => buildTeammatePack({
@@ -486,6 +490,13 @@ test('buildTeammatePack emits deterministic SKILL.md, A2A agent.json, and preven
     name: 'Webseidon',
     role: 'Web',
     description: 'Line 1\n---\nevil: true',
+    mcpUrl: 'https://webseidon.example.workers.dev/mcp',
+  }), TypeError);
+  assert.throws(() => buildTeammatePack({
+    slug: 'webseidon',
+    name: 'Webseidon\uD800',
+    role: 'Web',
+    description: 'Desc',
     mcpUrl: 'https://webseidon.example.workers.dev/mcp',
   }), TypeError);
   assert.throws(() => buildTeammatePack({

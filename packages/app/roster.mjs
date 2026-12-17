@@ -21,11 +21,57 @@ function requireSlug(value, label = 'slug') {
   return clean;
 }
 
+const UNSAFE_URL_CHARS = new Set(['`', '$', '\\', ';', '|', '<', '>', '{', '}', '"', "'", ' ']);
+
+function isPrivateOrLoopbackHost(hostname) {
+  const norm = hostname.trim().replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  if (!norm) return true;
+  if (
+    norm === 'localhost'
+    || norm.endsWith('.localhost')
+    || norm.endsWith('.local')
+    || norm.endsWith('.internal')
+    || norm.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  const v4 = norm.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [, a, b] = v4.map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
+  }
+  if (norm.includes(':')) {
+    if (
+      norm === '::'
+      || norm === '::1'
+      || norm.startsWith('fc')
+      || norm.startsWith('fd')
+      || norm.startsWith('fe80')
+      || norm.startsWith('::ffff:')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function validateSafeWorkerUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
     throw new TypeError('workerUrl must be a non-empty https:// URL');
   }
   const clean = rawUrl.trim();
+  for (let i = 0; i < clean.length; i += 1) {
+    const c = clean.charCodeAt(i);
+    if (c <= 32 || (c >= 0x7f && c <= 0x9f) || UNSAFE_URL_CHARS.has(clean[i])) {
+      throw new TypeError('workerUrl contains unsafe or control characters');
+    }
+  }
   let parsed;
   try {
     parsed = new URL(clean);
@@ -34,6 +80,9 @@ function validateSafeWorkerUrl(rawUrl) {
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !parsed.hostname) {
     throw new TypeError('workerUrl must use https:// without embedded credentials');
+  }
+  if (isPrivateOrLoopbackHost(parsed.hostname)) {
+    throw new TypeError(`workerUrl cannot target local or private host: ${parsed.hostname}`);
   }
   if (isBlockedPrcHost(parsed.hostname)) {
     throw new TypeError(`workerUrl cannot target blocked PRC host: ${parsed.hostname}`);

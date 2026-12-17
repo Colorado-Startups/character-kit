@@ -170,9 +170,6 @@ pub fn resolve_entitlements(
     for entry in catalog {
         if purchased_set.contains(entry.id.as_str()) {
             valid_skus.push(entry.id.clone());
-            if entry.kind == SkuKind::Bundle {
-                full_team = true;
-            }
             for slug in &entry.unlocks {
                 if seen_unlocked.insert(slug.clone()) {
                     unlocked.push(slug.clone());
@@ -376,6 +373,22 @@ mod tests {
             backend.purchase(EntitlementsMode::StoreKit2, &catalog, "org.example.app.missing"),
             Err(EntitlementError::UnknownSku(_))
         ));
+
+        let mut partial_catalog = catalog;
+        partial_catalog.push(SkuEntry {
+            id: String::from("org.example.app.webseidon"),
+            title: String::from("Webseidon"),
+            kind: SkuKind::Character,
+            unlocks: vec![String::from("webseidon")],
+            price_label: Some(String::from("$99.99")),
+        });
+        let partial_backend = MemoryEntitlementBackend::default();
+        let partial_bundle = partial_backend
+            .purchase(EntitlementsMode::StoreKit2, &partial_catalog, "org.example.app.full_team")
+            .unwrap();
+        assert!(!partial_bundle.full_team);
+        assert!(!partial_bundle.is_unlocked("webseidon"));
+        assert!(partial_bundle.is_unlocked("legallas"));
     }
 
     #[test]

@@ -58,7 +58,7 @@
       "id": "openclaw",
       "aliases": ["openclaw-desktop"],
       "name": "OpenClaw Desktop",
-      "configPath": "~/.openclaw/config.json",
+      "configPath": "~/.openclaw/openclaw.json",
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -70,22 +70,22 @@
       "licenseNote": "MIT",
       "docUrl": "https://openclaw.ai/docs/mcp",
       "checkedAt": "2026-12-17",
-      "remoteCliTemplate": "openclaw mcp login {slug}",
+      "remoteCliTemplate": "openclaw mcp add {slug} --url {url} --transport streamable-http",
       "stdioCliTemplate": "openclaw mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
+      "remoteConfigKind": "openclawMcp",
       "stepsTemplate": [
-        "Add mcpServers.{slug} in ~/.openclaw/config.json or OpenClaw Desktop Settings.",
-        "Run openclaw mcp login {slug} to finish OAuth PKCE pairing.",
-        "Approve write actions in the {name} app window when prompted."
+        "Run openclaw mcp add or edit mcp.servers.{slug} in ~/.openclaw/openclaw.json.",
+        "Keep transport set to streamable-http and auth set to oauth.",
+        "Run openclaw mcp login {slug} and approve write actions in the {name} app window."
       ]
     },
     {
       "id": "openhands",
       "aliases": ["agent-canvas"],
       "name": "OpenHands Desktop (Agent Canvas)",
-      "configPath": "~/.openhands/mcp_config.json",
-      "configFormat": "json",
+      "configPath": "Settings > MCP Servers",
+      "configFormat": "portal",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
       "tier": "oss-team",
@@ -177,10 +177,10 @@
       "remoteCliTemplate": null,
       "stdioCliTemplate": null,
       "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
+      "remoteConfigKind": "anythingllmMcp",
       "stepsTemplate": [
         "Open Agent Skills > MCP Servers in AnythingLLM Desktop.",
-        "Add mcpServers.{slug} with your {name} /mcp URL and start the server.",
+        "Add mcpServers.{slug} with type set to streamable and your {name} /mcp URL.",
         "Approve sign-in in the {name} app window when connected."
       ]
     },
@@ -197,7 +197,7 @@
       "localOpenWeight": true,
       "mcpApps": false,
       "recommended": true,
-      "licenseNote": "MIT (local model engine; pair with built-in Character Desk or ollmcp)",
+      "licenseNote": "MIT (local model engine; pair with ollmcp or any MCP host)",
       "docUrl": "https://ollama.com",
       "checkedAt": "2026-12-17",
       "remoteCliTemplate": "ollmcp mcp add --transport http {slug} {url}",
