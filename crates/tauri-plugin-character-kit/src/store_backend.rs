@@ -33,6 +33,15 @@ pub fn map_bridge_status(code: i32, sku_id: &str, err_msg: Option<&str>) -> Enti
     }
 }
 
+/// Extracts the base Microsoft Store product ID from a SKU Store ID (`<product_id>/<sku_suffix>`).
+pub fn normalize_windows_store_id(sku_store_id: &str) -> &str {
+    let clean = sku_store_id.trim();
+    match clean.split_once('/') {
+        Some((product_id, _suffix)) if !product_id.is_empty() => product_id,
+        _ => clean,
+    }
+}
+
 #[cfg(all(target_os = "macos", feature = "storekit2"))]
 mod macos {
     use std::ffi::{CStr, CString, c_char};
@@ -188,10 +197,12 @@ mod windows_store {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicIsize, Ordering};
 
+    use super::normalize_windows_store_id;
     use character_kit_core::entitlements::{
         EntitlementBackend, EntitlementError, EntitlementSnapshot, EntitlementsMode, SkuEntry,
         resolve_entitlements,
     };
+    use windows::Foundation::Collections::IIterable;
     use windows::Services::Store::{StoreContext, StoreProductQueryResult, StorePurchaseStatus};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::IInitializeWithWindow;
@@ -210,7 +221,7 @@ mod windows_store {
             self.hwnd.store(hwnd, Ordering::Release);
         }
 
-        fn init_window(&self, context: &StoreContext) {
+        fn init_window(&self, context: &StoreContext) -> Result<(), EntitlementError> {
             let saved = self.hwnd.load(Ordering::Acquire);
             let hwnd = if saved != 0 {
                 HWND(saved as *mut c_void)
@@ -218,12 +229,22 @@ mod windows_store {
                 // SAFETY: GetForegroundWindow takes no pointers and returns a handle or null.
                 unsafe { GetForegroundWindow() }
             };
-            if !hwnd.0.is_null()
-                && let Ok(init) = context.cast::<IInitializeWithWindow>()
-            {
-                // SAFETY: hwnd is non-null and initialized for the Store purchase modal.
-                let _ = unsafe { init.Initialize(hwnd) };
+            if hwnd.0.is_null() {
+                return Err(EntitlementError::StoreUnavailable(String::from(
+                    "Missing window handle for Microsoft Store checkout",
+                )));
             }
+            let init = context.cast::<IInitializeWithWindow>().map_err(|e| {
+                EntitlementError::StoreUnavailable(format!(
+                    "Microsoft Store window initialization unavailable: {e}"
+                ))
+            })?;
+            // SAFETY: hwnd is non-null and initialized for the Store purchase modal.
+            unsafe { init.Initialize(hwnd) }.map_err(|e| {
+                EntitlementError::StoreUnavailable(format!(
+                    "Failed to initialize Microsoft Store dialog owner: {e}"
+                ))
+            })
         }
 
         fn fetch_active_skus(&self) -> Result<Vec<String>, EntitlementError> {
@@ -255,8 +276,14 @@ mod windows_store {
                     }
                     if let Ok(store_id) = addon.SkuStoreId() {
                         let s = store_id.to_string();
-                        if !s.is_empty() && !active.iter().any(|x| x == &s) {
-                            active.push(s);
+                        if !s.is_empty() {
+                            if !active.iter().any(|x| x == &s) {
+                                active.push(s.clone());
+                            }
+                            let product_id = normalize_windows_store_id(&s);
+                            if !product_id.is_empty() && !active.iter().any(|x| x == product_id) {
+                                active.push(product_id.to_owned());
+                            }
                         }
                     }
                 }
@@ -268,7 +295,7 @@ mod windows_store {
             context: &StoreContext,
             sku_id: &str,
         ) -> Result<String, EntitlementError> {
-            let kinds = [HSTRING::from("Durable")];
+            let kinds: IIterable<HSTRING> = vec![HSTRING::from("Durable")].into();
             let query: StoreProductQueryResult = context
                 .GetAssociatedStoreProductsAsync(&kinds)
                 .and_then(|op| op.join())
@@ -343,7 +370,7 @@ mod windows_store {
                             "Microsoft Store context unavailable: {e}"
                         ))
                     })?;
-                    self.init_window(&context);
+                    self.init_window(&context)?;
                     let store_id = Self::find_product_store_id(&context, sku_id)?;
                     let res = context
                         .RequestPurchaseAsync(&HSTRING::from(store_id))
@@ -433,6 +460,8 @@ mod tests {
             map_bridge_status(3, "sku", Some("offline")),
             EntitlementError::StoreUnavailable(msg) if msg == "offline"
         ));
+        assert_eq!(normalize_windows_store_id("9NBLGGH4NNS1/0010"), "9NBLGGH4NNS1");
+        assert_eq!(normalize_windows_store_id("org.example.legallas"), "org.example.legallas");
     }
 
     #[test]
