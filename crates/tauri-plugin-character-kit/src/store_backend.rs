@@ -196,55 +196,69 @@ pub use macos::StoreKit2Backend;
 mod windows_store {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
 
     use super::normalize_windows_store_id;
     use character_kit_core::entitlements::{
         EntitlementBackend, EntitlementError, EntitlementSnapshot, EntitlementsMode, SkuEntry,
         resolve_entitlements,
     };
-    use windows::Foundation::Collections::IIterable;
     use windows::Services::Store::{StoreContext, StoreProductQueryResult, StorePurchaseStatus};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::IInitializeWithWindow;
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     use windows::core::{HSTRING, Interface};
+    use windows_collections::IIterable;
+
+    pub type UiDispatch = Arc<dyn Fn(Box<dyn FnOnce() + Send>) -> Result<(), String> + Send + Sync>;
+
+    fn init_window_for_hwnd(
+        context: &StoreContext,
+        hwnd_val: isize,
+    ) -> Result<(), EntitlementError> {
+        let hwnd = if hwnd_val != 0 {
+            HWND(hwnd_val as *mut c_void)
+        } else {
+            // SAFETY: GetForegroundWindow takes no pointers and returns a handle or null.
+            unsafe { GetForegroundWindow() }
+        };
+        if hwnd.0.is_null() {
+            return Err(EntitlementError::StoreUnavailable(String::from(
+                "Missing window handle for Microsoft Store checkout",
+            )));
+        }
+        let init = context.cast::<IInitializeWithWindow>().map_err(|e| {
+            EntitlementError::StoreUnavailable(format!(
+                "Microsoft Store window initialization unavailable: {e}"
+            ))
+        })?;
+        // SAFETY: hwnd is non-null and initialized for the Store purchase modal.
+        unsafe { init.Initialize(hwnd) }.map_err(|e| {
+            EntitlementError::StoreUnavailable(format!(
+                "Failed to initialize Microsoft Store dialog owner: {e}"
+            ))
+        })
+    }
 
     /// Native Microsoft Store backend powered by WinRT `StoreContext` Durable Add-ons.
-    #[derive(Debug, Default)]
+    #[derive(Default)]
     pub struct WinRtStoreBackend {
         hwnd: AtomicIsize,
+        ui_dispatch: Mutex<Option<UiDispatch>>,
     }
 
     impl WinRtStoreBackend {
+        /// Records the host window handle and UI-thread dispatcher for Store purchase sheets.
+        pub fn configure_ui_host(&self, hwnd: isize, dispatch: UiDispatch) {
+            if hwnd != 0 {
+                self.hwnd.store(hwnd, Ordering::Release);
+            }
+            *self.ui_dispatch.lock().unwrap_or_else(|e| e.into_inner()) = Some(dispatch);
+        }
+
         /// Records the host window handle used by `IInitializeWithWindow` during purchase sheets.
         pub fn set_hwnd(&self, hwnd: isize) {
             self.hwnd.store(hwnd, Ordering::Release);
-        }
-
-        fn init_window(&self, context: &StoreContext) -> Result<(), EntitlementError> {
-            let saved = self.hwnd.load(Ordering::Acquire);
-            let hwnd = if saved != 0 {
-                HWND(saved as *mut c_void)
-            } else {
-                // SAFETY: GetForegroundWindow takes no pointers and returns a handle or null.
-                unsafe { GetForegroundWindow() }
-            };
-            if hwnd.0.is_null() {
-                return Err(EntitlementError::StoreUnavailable(String::from(
-                    "Missing window handle for Microsoft Store checkout",
-                )));
-            }
-            let init = context.cast::<IInitializeWithWindow>().map_err(|e| {
-                EntitlementError::StoreUnavailable(format!(
-                    "Microsoft Store window initialization unavailable: {e}"
-                ))
-            })?;
-            // SAFETY: hwnd is non-null and initialized for the Store purchase modal.
-            unsafe { init.Initialize(hwnd) }.map_err(|e| {
-                EntitlementError::StoreUnavailable(format!(
-                    "Failed to initialize Microsoft Store dialog owner: {e}"
-                ))
-            })
         }
 
         fn fetch_active_skus(&self) -> Result<Vec<String>, EntitlementError> {
@@ -370,29 +384,76 @@ mod windows_store {
                             "Microsoft Store context unavailable: {e}"
                         ))
                     })?;
-                    self.init_window(&context)?;
                     let store_id = Self::find_product_store_id(&context, sku_id)?;
-                    let res = context
-                        .RequestPurchaseAsync(&HSTRING::from(store_id))
-                        .and_then(|op| op.join())
-                        .map_err(|e| {
+                    let hwnd_val = self.hwnd.load(Ordering::Acquire);
+                    let dispatch =
+                        self.ui_dispatch.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let (tx, rx) = mpsc::sync_channel::<Result<StorePurchaseStatus, String>>(1);
+
+                    let start_checkout = move || {
+                        let tx_err = tx.clone();
+                        let result = (|| -> Result<(), EntitlementError> {
+                            let ui_ctx = StoreContext::GetDefault().map_err(|e| {
+                                EntitlementError::StoreUnavailable(format!(
+                                    "Microsoft Store context unavailable: {e}"
+                                ))
+                            })?;
+                            init_window_for_hwnd(&ui_ctx, hwnd_val)?;
+                            let op = ui_ctx
+                                .RequestPurchaseAsync(&HSTRING::from(store_id))
+                                .map_err(|e| {
+                                    EntitlementError::StoreUnavailable(format!(
+                                        "Microsoft Store purchase request failed: {e}"
+                                    ))
+                                })?;
+                            op.when(move |res| {
+                                let mapped =
+                                    res.and_then(|p| p.Status()).map_err(|e| e.to_string());
+                                let _ = tx.send(mapped);
+                            })
+                            .map_err(|e| {
+                                EntitlementError::StoreUnavailable(format!(
+                                    "Failed to attach Microsoft Store completion handler: {e}"
+                                ))
+                            })?;
+                            Ok(())
+                        })();
+                        if let Err(err) = result {
+                            let _ = tx_err.send(Err(err.to_string()));
+                        }
+                    };
+
+                    if let Some(dispatch_fn) = dispatch {
+                        dispatch_fn(Box::new(start_checkout)).map_err(|e| {
                             EntitlementError::StoreUnavailable(format!(
-                                "Microsoft Store purchase request failed: {e}"
+                                "Failed to dispatch Microsoft Store checkout to UI thread: {e}"
                             ))
                         })?;
-                    match res.Status() {
-                        Ok(StorePurchaseStatus::Succeeded)
-                        | Ok(StorePurchaseStatus::AlreadyPurchased) => {
+                    } else {
+                        start_checkout();
+                    }
+
+                    let status = rx
+                        .recv()
+                        .map_err(|_| {
+                            EntitlementError::StoreUnavailable(String::from(
+                                "Microsoft Store purchase channel closed unexpectedly",
+                            ))
+                        })?
+                        .map_err(|e| {
+                            EntitlementError::StoreUnavailable(format!(
+                                "Microsoft Store purchase returned error: {e}"
+                            ))
+                        })?;
+                    match status {
+                        StorePurchaseStatus::Succeeded | StorePurchaseStatus::AlreadyPurchased => {
                             let skus = self.fetch_active_skus()?;
                             Ok(resolve_entitlements(mode, catalog, &skus))
                         }
-                        Ok(StorePurchaseStatus::NotPurchased) => Err(EntitlementError::Cancelled),
-                        Ok(status) => Err(EntitlementError::StoreUnavailable(format!(
+                        StorePurchaseStatus::NotPurchased => Err(EntitlementError::Cancelled),
+                        other => Err(EntitlementError::StoreUnavailable(format!(
                             "Microsoft Store purchase did not complete (status {:?})",
-                            status
-                        ))),
-                        Err(e) => Err(EntitlementError::StoreUnavailable(format!(
-                            "Microsoft Store purchase returned error: {e}"
+                            other
                         ))),
                     }
                 }

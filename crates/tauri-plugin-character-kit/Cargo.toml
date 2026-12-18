@@ -11,7 +11,7 @@ links = "tauri-plugin-character-kit"
 [features]
 default = []
 storekit2 = []
-winrt-store = ["dep:windows"]
+winrt-store = ["dep:windows", "dep:windows-collections"]
 
 [dependencies]
 character-kit-core = { path = "../character-kit-core" }
@@ -34,6 +34,7 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-collections = { version = "0.3", optional = true }
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }
