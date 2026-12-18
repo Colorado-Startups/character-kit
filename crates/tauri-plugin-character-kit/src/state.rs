@@ -8,7 +8,7 @@ use std::{
 
 use character_kit_core::{
     approval::ApprovalGate,
-    entitlements::{DefaultEntitlementBackend, EntitlementBackend, EntitlementSnapshot},
+    entitlements::{EntitlementBackend, EntitlementSnapshot},
     github::{GitHubAuth, PendingAuthorization},
     net::HostAllowlist,
     oauth::{Flow, SignInSlot, Token},
@@ -102,7 +102,11 @@ impl PluginState {
         config: PluginConfig,
         store: Arc<dyn SecretStore>,
     ) -> Result<Self, String> {
-        Self::with_backends(config, store, Arc::new(DefaultEntitlementBackend))
+        Self::with_backends(
+            config,
+            store,
+            crate::store_backend::default_platform_entitlement_backend(),
+        )
     }
 
     /// Initializes managed plugin state using injected secret and Store entitlement backends.

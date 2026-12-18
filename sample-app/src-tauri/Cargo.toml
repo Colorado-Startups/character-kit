@@ -21,3 +21,9 @@ tauri = { version = "2.13.0", features = ["tray-icon"] }
 tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit" }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2.7.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["winrt-store"] }
