@@ -523,6 +523,21 @@ mod tests {
         ));
         assert_eq!(normalize_windows_store_id("9NBLGGH4NNS1/0010"), "9NBLGGH4NNS1");
         assert_eq!(normalize_windows_store_id("org.example.legallas"), "org.example.legallas");
+
+        let product_catalog = vec![character_kit_core::entitlements::SkuEntry {
+            id: String::from("9NBLGGH4NNS1"),
+            title: String::from("Legallas"),
+            kind: character_kit_core::entitlements::SkuKind::Character,
+            unlocks: vec![String::from("legallas")],
+            price_label: Some(String::from("$99.99")),
+        }];
+        let resolved = character_kit_core::entitlements::resolve_entitlements(
+            character_kit_core::entitlements::EntitlementsMode::WinRtStore,
+            &product_catalog,
+            &[normalize_windows_store_id("9NBLGGH4NNS1/0010").to_owned()],
+        );
+        assert!(resolved.is_unlocked("legallas"));
+        assert_eq!(resolved.purchased_skus, vec!["9NBLGGH4NNS1"]);
     }
 
     #[test]
