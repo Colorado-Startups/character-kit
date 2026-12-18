@@ -3601,6 +3601,8 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "url",
+ "windows",
+ "windows-collections",
 ]
 
 [[package]]

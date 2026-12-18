@@ -776,26 +776,55 @@ pub fn iap_catalog(state: State<'_, PluginState>) -> Vec<SkuEntry> {
 }
 
 #[tauri::command]
-pub fn iap_entitlements(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
-    state.current_entitlements()
-}
-
-#[tauri::command]
-pub fn iap_purchase(
+pub async fn iap_entitlements(
     state: State<'_, PluginState>,
-    sku_id: String,
 ) -> Result<EntitlementSnapshot, String> {
-    state
-        .entitlement_backend
-        .purchase(state.config.entitlements_mode, &state.config.iap_catalog, sku_id.trim())
+    let backend = std::sync::Arc::clone(&state.entitlement_backend);
+    let mode = state.config.entitlements_mode;
+    let catalog = state.config.iap_catalog.clone();
+    tokio::task::spawn_blocking(move || backend.current_entitlements(mode, &catalog))
+        .await
+        .map_err(|e| format!("Store entitlement task failed: {e}"))?
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn iap_restore(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
-    state
-        .entitlement_backend
-        .restore(state.config.entitlements_mode, &state.config.iap_catalog)
+pub async fn iap_purchase<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::WebviewWindow<R>,
+    state: State<'_, PluginState>,
+    sku_id: String,
+) -> Result<EntitlementSnapshot, String> {
+    #[cfg(all(target_os = "windows", feature = "winrt-store"))]
+    if let Some(ref winrt) = state.winrt_backend {
+        let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        let app_clone = app.clone();
+        winrt.configure_ui_host(
+            hwnd,
+            std::sync::Arc::new(move |f| {
+                app_clone.run_on_main_thread(f).map_err(|e| e.to_string())
+            }),
+        );
+    }
+    let _ = (&app, &window);
+    let backend = std::sync::Arc::clone(&state.entitlement_backend);
+    let mode = state.config.entitlements_mode;
+    let catalog = state.config.iap_catalog.clone();
+    let clean_sku = sku_id.trim().to_owned();
+    tokio::task::spawn_blocking(move || backend.purchase(mode, &catalog, &clean_sku))
+        .await
+        .map_err(|e| format!("Store purchase task failed: {e}"))?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn iap_restore(state: State<'_, PluginState>) -> Result<EntitlementSnapshot, String> {
+    let backend = std::sync::Arc::clone(&state.entitlement_backend);
+    let mode = state.config.entitlements_mode;
+    let catalog = state.config.iap_catalog.clone();
+    tokio::task::spawn_blocking(move || backend.restore(mode, &catalog))
+        .await
+        .map_err(|e| format!("Store restore task failed: {e}"))?
         .map_err(|e| e.to_string())
 }
 

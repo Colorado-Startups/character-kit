@@ -8,7 +8,7 @@ use std::{
 
 use character_kit_core::{
     approval::ApprovalGate,
-    entitlements::{DefaultEntitlementBackend, EntitlementBackend, EntitlementSnapshot},
+    entitlements::{EntitlementBackend, EntitlementSnapshot},
     github::{GitHubAuth, PendingAuthorization},
     net::HostAllowlist,
     oauth::{Flow, SignInSlot, Token},
@@ -81,6 +81,8 @@ pub struct PluginState {
     pub oauth_tokens: Mutex<HashMap<String, Token>>,
     pub approval: ApprovalGate,
     pub entitlement_backend: Arc<dyn EntitlementBackend>,
+    #[cfg(all(target_os = "windows", feature = "winrt-store"))]
+    pub winrt_backend: Option<Arc<crate::store_backend::WinRtStoreBackend>>,
     pub http_allowlist: HostAllowlist,
     pub http: reqwest::Client,
     pub desk_http: reqwest::Client,
@@ -102,7 +104,21 @@ impl PluginState {
         config: PluginConfig,
         store: Arc<dyn SecretStore>,
     ) -> Result<Self, String> {
-        Self::with_backends(config, store, Arc::new(DefaultEntitlementBackend))
+        #[cfg(all(target_os = "windows", feature = "winrt-store"))]
+        {
+            let winrt = Arc::new(crate::store_backend::WinRtStoreBackend::default());
+            let mut state = Self::with_backends(config, store, winrt.clone())?;
+            state.winrt_backend = Some(winrt);
+            Ok(state)
+        }
+        #[cfg(not(all(target_os = "windows", feature = "winrt-store")))]
+        {
+            Self::with_backends(
+                config,
+                store,
+                crate::store_backend::default_platform_entitlement_backend(),
+            )
+        }
     }
 
     /// Initializes managed plugin state using injected secret and Store entitlement backends.
@@ -138,6 +154,8 @@ impl PluginState {
             oauth_tokens: Mutex::new(HashMap::new()),
             approval: ApprovalGate::new(),
             entitlement_backend,
+            #[cfg(all(target_os = "windows", feature = "winrt-store"))]
+            winrt_backend: None,
             http_allowlist,
             http,
             desk_http,

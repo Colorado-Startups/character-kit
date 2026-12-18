@@ -12,7 +12,11 @@ pub mod commands;
 pub mod config;
 pub mod keyring_store;
 pub mod state;
+pub mod store_backend;
 
+use std::sync::Arc;
+
+use character_kit_core::entitlements::EntitlementBackend;
 use tauri::{
     Manager, RunEvent, Runtime, WindowEvent,
     plugin::{Builder, TauriPlugin},
@@ -21,12 +25,24 @@ use tauri::{
 pub use config::PluginConfig;
 pub use state::PluginState;
 
-/// Registers the 30 shared native commands and approval-window cleanup hooks on Tauri.
-///
-/// Hosts must register `tauri_plugin_opener::init()` and `tauri_plugin_dialog::init()` so
-/// browser sign-in and file save dialogs have managed state available at runtime.
+pub fn init_with_backend<R: Runtime>(
+    config: PluginConfig,
+    entitlement_backend: Arc<dyn EntitlementBackend>,
+) -> Result<TauriPlugin<R>, String> {
+    let plugin_state = PluginState::with_backends(
+        config,
+        Arc::new(keyring_store::KeyringStore),
+        entitlement_backend,
+    )?;
+    build_plugin(plugin_state)
+}
+
 pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> {
     let plugin_state = PluginState::new(config)?;
+    build_plugin(plugin_state)
+}
+
+fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>, String> {
     Ok(Builder::new("character-kit")
         .setup(move |app, _api| {
             app.manage(plugin_state);
