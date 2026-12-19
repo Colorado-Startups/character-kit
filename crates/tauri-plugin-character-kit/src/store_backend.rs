@@ -354,13 +354,13 @@ mod windows_store {
                     && addon.IsActive().unwrap_or(false)
                 {
                     if let Ok(token) = addon.InAppOfferToken() {
-                        let s = token.to_string();
+                        let s = token.to_string_lossy();
                         if !s.is_empty() && !active.iter().any(|x| x == &s) {
                             active.push(s);
                         }
                     }
                     if let Ok(store_id) = addon.SkuStoreId() {
-                        let s = store_id.to_string();
+                        let s = store_id.to_string_lossy();
                         if !s.is_empty() {
                             if !active.iter().any(|x| x == &s) {
                                 active.push(s.clone());
@@ -411,8 +411,9 @@ mod windows_store {
             for pair in products {
                 if let Ok(product) = pair.Value() {
                     let offer =
-                        product.InAppOfferToken().map(|s| s.to_string()).unwrap_or_default();
-                    let store_id = product.StoreId().map(|s| s.to_string()).unwrap_or_default();
+                        product.InAppOfferToken().map(|s| s.to_string_lossy()).unwrap_or_default();
+                    let store_id =
+                        product.StoreId().map(|s| s.to_string_lossy()).unwrap_or_default();
                     if offer == sku_id || store_id == sku_id {
                         return Ok(store_id);
                     }
@@ -439,18 +440,19 @@ mod windows_store {
                     let Ok(formatted_raw) = price_obj.FormattedPrice() else {
                         continue;
                     };
-                    let formatted = formatted_raw.to_string();
+                    let formatted = formatted_raw.to_string_lossy();
                     let clean_price = formatted.trim();
                     if clean_price.is_empty() {
                         continue;
                     }
                     let offer =
-                        product.InAppOfferToken().map(|s| s.to_string()).unwrap_or_default();
+                        product.InAppOfferToken().map(|s| s.to_string_lossy()).unwrap_or_default();
                     let clean_offer = offer.trim();
                     if !clean_offer.is_empty() {
                         prices.insert(clean_offer.to_owned(), clean_price.to_owned());
                     }
-                    let store_id = product.StoreId().map(|s| s.to_string()).unwrap_or_default();
+                    let store_id =
+                        product.StoreId().map(|s| s.to_string_lossy()).unwrap_or_default();
                     let clean_store_id = store_id.trim();
                     if !clean_store_id.is_empty() {
                         prices.insert(clean_store_id.to_owned(), clean_price.to_owned());
