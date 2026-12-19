@@ -68,7 +68,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     archetype: 'workflow',
   });
   assert.equal(good.ok, true, good.errors.join('; '));
-  assert.equal(good.blueprint.kitVersion, '1.6.0');
+  assert.equal(good.blueprint.kitVersion, '1.7.0');
   assert.equal(good.blueprint.kitCommitSha, null);
   assert.equal(good.blueprint.assetPipelines.ossFirst, true);
   assert.deepEqual([...good.blueprint.assetPipelines.models], [...DEFAULT_OSS_MODEL_IDS]);
@@ -218,8 +218,8 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(res.engineFiles['scripts/blender-export-glb.py'].includes('export_draco_mesh_compression_enable=False'));
     assert.equal(Object.hasOwn(wranglerCfg, 'ai'), false);
     assert.equal(res.engineFiles['worker/src/index.mjs'].includes('createWorkersAiClient'), false);
-    assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.6.0'));
-    assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.6.0'));
+    assert.ok(res.engineFiles['.github/workflows/linux-build.yml'].includes('@v1.7.0'));
+    assert.ok(res.storeAppFiles['.github/workflows/store-build.yml'].includes('@v1.7.0'));
     const linuxConf = JSON.parse(res.engineFiles['desktop-linux/src-tauri/tauri.conf.json']);
     assert.equal(linuxConf.app.windows.length, 1);
     assert.ok(linuxConf.app.security.csp.includes("connect-src 'self' ipc: http://ipc.localhost"));
@@ -227,9 +227,11 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(linuxConf.app.security.csp.includes("media-src 'self'"));
     assert.ok(linuxConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
     const storeConf = JSON.parse(res.storeAppFiles['app/src-tauri/tauri.conf.json']);
+    assert.equal(storeConf.bundle.category, 'Productivity');
     assert.ok(storeConf.app.security.csp.includes("img-src 'self' data: blob:"));
     assert.ok(storeConf.app.security.csp.includes("media-src 'self'"));
     assert.ok(storeConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
+    assert.equal(res.storeAppFiles['app/src-tauri/Info.plist'].includes('LSApplicationCategoryType'), false);
     assert.deepEqual(linuxConf.bundle.icon, ['icons/icon.png']);
     assert.equal(
       res.engineFiles['desktop-linux/src-tauri/capabilities/main.json'],

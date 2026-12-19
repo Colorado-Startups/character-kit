@@ -1723,6 +1723,7 @@ export function generateStoreAppFiles(bp) {
         bundle: {
           active: true,
           targets: ['app'],
+          category: 'Productivity',
           shortDescription: bp.tagline,
           icon: [
             'icons/32x32.png',

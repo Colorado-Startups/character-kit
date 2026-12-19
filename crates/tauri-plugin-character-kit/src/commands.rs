@@ -771,8 +771,14 @@ pub fn state_save<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn iap_catalog(state: State<'_, PluginState>) -> Vec<SkuEntry> {
-    state.config.iap_catalog.clone()
+pub async fn iap_catalog(state: State<'_, PluginState>) -> Result<Vec<SkuEntry>, String> {
+    let backend = std::sync::Arc::clone(&state.entitlement_backend);
+    let mode = state.config.entitlements_mode;
+    let catalog = state.config.iap_catalog.clone();
+    tokio::task::spawn_blocking(move || backend.hydrate_catalog(mode, &catalog))
+        .await
+        .map_err(|e| format!("Store catalog task failed: {e}"))?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

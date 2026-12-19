@@ -2,7 +2,11 @@
 //!
 //! Keeps SKU definitions in app config so `character-kit` itself never embeds Store IDs or prices.
 
-use std::{collections::HashSet, fmt, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    sync::Mutex,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -187,8 +191,43 @@ pub fn resolve_entitlements(
     EntitlementSnapshot { mode, full_team, unlocked_slugs: unlocked, purchased_skus: valid_skus }
 }
 
+/// Applies localized Store price strings onto a catalog copy.
+/// When `fallback_to_catalog` is `false`, SKUs absent from `localized_prices` clear `price_label`
+/// to `None` so hardcoded reference USD strings never leak into non-USD storefronts.
+pub fn hydrate_catalog_prices(
+    catalog: &[SkuEntry],
+    localized_prices: &HashMap<String, String>,
+    fallback_to_catalog: bool,
+) -> Vec<SkuEntry> {
+    catalog
+        .iter()
+        .map(|entry| {
+            let mut next = entry.clone();
+            let localized = localized_prices
+                .get(&entry.id)
+                .map(|raw| raw.trim())
+                .filter(|clean| !clean.is_empty());
+            next.price_label = match localized {
+                Some(price) => Some(price.to_owned()),
+                None if fallback_to_catalog => entry.price_label.clone(),
+                None => None,
+            };
+            next
+        })
+        .collect()
+}
+
 /// Platform or test backend supplying verified StoreKit 2 / WinRT Durable Add-on purchases.
 pub trait EntitlementBackend: Send + Sync {
+    fn hydrate_catalog(
+        &self,
+        mode: EntitlementsMode,
+        catalog: &[SkuEntry],
+    ) -> Result<Vec<SkuEntry>, EntitlementError> {
+        let _ = mode;
+        Ok(catalog.to_vec())
+    }
+
     fn current_entitlements(
         &self,
         mode: EntitlementsMode,
@@ -215,6 +254,19 @@ pub trait EntitlementBackend: Send + Sync {
 pub struct DefaultEntitlementBackend;
 
 impl EntitlementBackend for DefaultEntitlementBackend {
+    fn hydrate_catalog(
+        &self,
+        mode: EntitlementsMode,
+        catalog: &[SkuEntry],
+    ) -> Result<Vec<SkuEntry>, EntitlementError> {
+        match mode {
+            EntitlementsMode::AlwaysUnlocked | EntitlementsMode::SampleOnly => Ok(catalog.to_vec()),
+            EntitlementsMode::StoreKit2 | EntitlementsMode::WinRtStore => {
+                Ok(hydrate_catalog_prices(catalog, &HashMap::new(), false))
+            }
+        }
+    }
+
     fn current_entitlements(
         &self,
         mode: EntitlementsMode,
@@ -264,15 +316,31 @@ impl EntitlementBackend for DefaultEntitlementBackend {
 #[derive(Debug, Default)]
 pub struct MemoryEntitlementBackend {
     purchased: Mutex<Vec<String>>,
+    prices: Mutex<HashMap<String, String>>,
 }
 
 impl MemoryEntitlementBackend {
     pub fn new(initial_skus: Vec<String>) -> Self {
-        Self { purchased: Mutex::new(initial_skus) }
+        Self { purchased: Mutex::new(initial_skus), prices: Mutex::new(HashMap::new()) }
+    }
+
+    pub fn with_prices(initial_skus: Vec<String>, prices: HashMap<String, String>) -> Self {
+        Self { purchased: Mutex::new(initial_skus), prices: Mutex::new(prices) }
     }
 }
 
 impl EntitlementBackend for MemoryEntitlementBackend {
+    fn hydrate_catalog(
+        &self,
+        mode: EntitlementsMode,
+        catalog: &[SkuEntry],
+    ) -> Result<Vec<SkuEntry>, EntitlementError> {
+        let prices = self.prices.lock().unwrap_or_else(|e| e.into_inner());
+        let fallback_to_catalog =
+            matches!(mode, EntitlementsMode::AlwaysUnlocked | EntitlementsMode::SampleOnly);
+        Ok(hydrate_catalog_prices(catalog, &prices, fallback_to_catalog))
+    }
+
     fn current_entitlements(
         &self,
         mode: EntitlementsMode,
@@ -405,5 +473,36 @@ mod tests {
             price_label: None,
         }];
         assert!(matches!(validate_catalog(&bad_slug), Err(EntitlementError::InvalidCatalog(_))));
+    }
+
+    #[test]
+    fn hydrates_localized_catalog_prices_with_and_without_fallback() {
+        let catalog = sample_catalog();
+        let mut prices = HashMap::new();
+        prices.insert(String::from("org.example.app.legallas"), String::from("  €99,99  "));
+        prices.insert(String::from("org.example.app.linken"), String::from("   "));
+
+        let strict = hydrate_catalog_prices(&catalog, &prices, false);
+        assert_eq!(strict[0].price_label.as_deref(), Some("€99,99"));
+        assert_eq!(strict[1].price_label, None);
+        assert_eq!(strict[2].price_label, None);
+
+        let fallback = hydrate_catalog_prices(&catalog, &prices, true);
+        assert_eq!(fallback[0].price_label.as_deref(), Some("€99,99"));
+        assert_eq!(fallback[1].price_label.as_deref(), Some("$99.99"));
+        assert_eq!(fallback[2].price_label.as_deref(), Some("$499.99"));
+
+        let backend = MemoryEntitlementBackend::with_prices(Vec::new(), prices);
+        let store_hydrated =
+            backend.hydrate_catalog(EntitlementsMode::StoreKit2, &catalog).unwrap();
+        assert_eq!(store_hydrated[0].price_label.as_deref(), Some("€99,99"));
+        assert_eq!(store_hydrated[1].price_label, None);
+        assert_eq!(store_hydrated[2].price_label, None);
+
+        let sample_hydrated =
+            backend.hydrate_catalog(EntitlementsMode::SampleOnly, &catalog).unwrap();
+        assert_eq!(sample_hydrated[0].price_label.as_deref(), Some("€99,99"));
+        assert_eq!(sample_hydrated[1].price_label.as_deref(), Some("$99.99"));
+        assert_eq!(sample_hydrated[2].price_label.as_deref(), Some("$499.99"));
     }
 }

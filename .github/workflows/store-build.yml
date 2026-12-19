@@ -177,6 +177,12 @@ jobs:
         run: |
           set -euo pipefail
           app="$GITHUB_WORKSPACE/$(ls -d "$APP"/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)"
+          category="$(/usr/libexec/PlistBuddy -c 'Print :LSApplicationCategoryType' "$app/Contents/Info.plist" 2>/dev/null || true)"
+          if [ -z "$category" ]; then
+            echo "::error::Built $app/Contents/Info.plist is missing LSApplicationCategoryType (causes ITMS-90249)"
+            exit 1
+          fi
+          echo "Verified LSApplicationCategoryType: $category"
           name="$(basename "$app" .app)"
           version="$(node -p "require('./$APP/src-tauri/tauri.conf.json').version")"
           mkdir -p "$RUNNER_TEMP/out"
@@ -289,6 +295,12 @@ jobs:
         run: |
           set -euo pipefail
           app="$GITHUB_WORKSPACE/$(ls -d "$APP"/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)"
+          category="$(/usr/libexec/PlistBuddy -c 'Print :LSApplicationCategoryType' "$app/Contents/Info.plist" 2>/dev/null || true)"
+          if [ -z "$category" ]; then
+            echo "::error::Built $app/Contents/Info.plist is missing LSApplicationCategoryType (causes ITMS-90249)"
+            exit 1
+          fi
+          echo "Verified LSApplicationCategoryType: $category"
           name="$(basename "$app" .app)"
           version="$(node -p "require('./$APP/src-tauri/tauri.conf.json').version")"
           mkdir -p "$RUNNER_TEMP/out"
