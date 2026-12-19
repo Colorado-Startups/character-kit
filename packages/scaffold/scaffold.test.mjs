@@ -514,6 +514,17 @@ test('workflow templates pin kitCommitSha with version comment when provided', (
   assert.ok(
     res.storeAppFiles['.github/workflows/store-build.yml'].includes(`@${kitCommitSha} # v1.2.0`),
   );
+  assert.ok(
+    res.engineFiles['.github/workflows/ci.yml'].includes(
+      'uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0',
+    ),
+  );
+  assert.equal(
+    res.engineFiles['.github/workflows/ci.yml'].includes(
+      '949feb2413d6458794dcd2491c4babbbce0c15c1',
+    ),
+    false,
+  );
 });
 
 test('offline temp-dir E2E: scaffolded engine passes conformance, CSP, stage boot, and Linux Store policy', async () => {
