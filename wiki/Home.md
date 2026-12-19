@@ -4,7 +4,7 @@ Shared base of the Colorado Startups character apps (`Apache-2.0`). Each app del
 
 ```mermaid
 flowchart TB
-  K["character-kit (Apache-2.0 · v1.6.0)"]
+  K["character-kit (Apache-2.0 · v1.7.0)"]
   K --> N["Native Shell (Rust core + Tauri plugin + desk + env.AI)"]
   K --> U["Setup UI (TS modules + 19 AI clients Hermes #1 + 23 PRC domains)"]
   K --> G["Game, Stage, Scaffold & OSS Stack (/game + /scaffold + /conformance + 10/10 Avatars)"]
@@ -45,28 +45,27 @@ flowchart TB
 | `#17` | **Release `v1.4.0`**: WebKit Fix `#78`, Blender + SoulCraft Pipeline, Cardless `$0` Workers AI (`env.AI`), 3-Layer Stage & Arena Engine | ✅ Done | `PRs #79-#83`, `Issue #78` closed; `99/99` Node tests + `91` Rust tests (`81` core + `10` plugin) green; `registry/workers-ai.{json,mjs}`, `packages/worker/ai.mjs`, `packages/game/` (`createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`), `scripts/blender-export-glb.py`, `briaFibo2` opt-in |
 | `#18` | **Release `v1.5.0`**: Hermes-First `19`-Host Registry, A2A v1.0, SEP-1865 MCP Apps, Entitlements & Direct Desk IPC | ✅ Done | `PRs #86-#88`, `release.yml` OIDC npm `1.5.0` passed; `103/103` Node tests + `98` Rust tests (`85` core + `13` plugin) green; `30` commands (`character_desk_chat`, `desk_http`, `iap_*`), `packages/app/roster.mjs`, `packages/pack/teammate-pack.mjs`, `packages/worker/{agent-card,mcp-apps}.mjs` |
 | `#19` | **Release `v1.6.0`**: Native macOS StoreKit 2 (`storekit2`) & Windows WinRT `StoreContext` (`winrt-store`) `EntitlementBackend` | ✅ Done | `PRs #92-#93`, `Issue #91` closed, `release.yml` OIDC npm `1.6.0` ([run `50383807314`](https://github.com/Colorado-Startups/character-kit/actions/runs/50383807314)) passed; `103/103` Node tests + `100` Rust tests (`85` core + `15` plugin) green; `swift/StoreKitBridge.swift`, `WinRtStoreBackend`, `init_with_backend`, async `spawn_blocking` IAP commands |
+| `#20` | **Release `v1.7.0`**: Localized Store Prices, `Transaction.updates` Observer, Opt-In `network.server` & `LSApplicationCategoryType` Gate | ✅ Done | [`PR #100`](https://github.com/Colorado-Startups/character-kit/pull/100) (`9e62ff1`), `Issue #96` closed, Board `#43` `PVTI_lADOE8y6T84BvpRVzhTExCU` Done, `release.yml` OIDC npm `1.7.0` ([run `50542208711`](https://github.com/Colorado-Startups/character-kit/actions/runs/50542208711)) passed; `104/104` Node tests + `102` Rust tests (`86` core + `16` plugin) green |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D6["✅ v1.6.0 Complete<br/>10/10 Character Pairs · Native StoreKit 2 & WinRT · 103 Node / 100 Rust Tests"] --> V17["#20 v1.7.0 (P1 Next): Localized Prices · Transaction.updates · Opt-In network.server"]
-  V17 --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
-  V17 --> T6E["#22 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
-  V17 --> T7B["#23 Track 7B: Downstream Bundle Slimming (Issue #64)"]
+  D7["✅ v1.7.0 Complete<br/>10/10 Character Pairs · Localized Prices · Opt-In network.server · 104 Node / 102 Rust Tests"] --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
+  D7 --> T6E["#22 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
+  D7 --> T7B["#23 Track 7B: Downstream Bundle Slimming (Issue #64)"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
   classDef slate fill:#475569,color:#fff,stroke:#334155;
-  class D6 emerald;
-  class V17,T6D cobalt;
+  class D7 emerald;
+  class T6D cobalt;
   class T6E amber;
   class T7B slate;
 ```
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#20` | **Release `v1.7.0` (`P1 Next`). Localized Store Prices & Opt-In `network.server`** | Board `#43` card `PVTI_lADOE8y6T84BvpRVzhTExCU` + Issue [`#96`](https://github.com/Colorado-Startups/character-kit/issues/96) | StoreKit 2 `displayPrice` + `Transaction.updates` observer, WinRT `FormattedPrice`, opt-in `com.apple.security.network.server` |
 | `#21` | **6D. Remaining CI Standard** | `16/18` baseline repos on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
 | `#22` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
 | `#23` | **7B. Downstream Bundle Slimming** | Native StoreKit 2 & WinRT `StoreContext` shipped in `v1.6.0` (`PR #92`, `Issue #91` closed) | Optional `Issue #64` downstream `client_lists` slimming |
@@ -96,13 +95,13 @@ All product repositories (`character-kit`, all public OSS engines & Linux shells
 
 | Page | Covers |
 |---|---|
-| [[Architecture]] | Target layout, 3-layer boundary, `registry/oss-stack.json`, `registry/workers-ai.json`, `conformance/game.mjs`, `v1.6.0` native Store backends, and the Seven-Sites platform seam |
+| [[Architecture]] | Target layout, 3-layer boundary, `registry/oss-stack.json`, `registry/workers-ai.json`, `conformance/game.mjs`, `v1.7.0` native Store backends, and the Seven-Sites platform seam |
 | [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, `30` native commands (`iap_*` + `character_desk_chat`), Workers AI `$0` budget, & 8-Domain OSS Stack |
 | [[Roadmap]] | Priority queue (`#0`-`#23`), Phase 1 to `v1.7.0` slices, spikes (`#3`-`#5`), and locked decisions (`Q1`-`Q5`) |
 
 ## Measured Family Progress (`tools/family-report.mjs`)
 
-Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, Post-Wave F `v1.1.6`, and Post-Waves G & H `v1.1.8` `2026-12-15`). At `v1.6.0`, the kit passes `103/103` Node tests and `100` Rust tests (`85` core + `15` plugin) across `30` shared native commands.
+Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, Post-Wave F `v1.1.6`, and Post-Waves G & H `v1.1.8` `2026-12-15`). At `v1.7.0`, the kit passes `104/104` Node tests and `102` Rust tests (`86` core + `16` plugin) across `30` shared native commands.
 
 | Measure | Baseline (2026-12-13) | `v1.1.4` / `v1.1.6` | Waves G & H (`v1.1.8`) | Target (`10/10`) |
 |---|---:|---:|---:|---:|
@@ -129,6 +128,7 @@ Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Tra
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
+- **`v1.7.0` Complete**: [PR #100](https://github.com/Colorado-Startups/character-kit/pull/100) (`9e62ff1`), `Issue #96` closed, Board `#43` `PVTI_lADOE8y6T84BvpRVzhTExCU` Done, `release.yml` OIDC `1.7.0` (`50542208711`; `104/104` Node tests, `102` Rust tests: `86` core + `16` plugin, localized StoreKit 2 `displayPrice` / WinRT `FormattedPrice` hydration, Swift `static let` `Transaction.updates` observer, opt-in `com.apple.security.network.server` policy with grouped capability & platform scoping, `store-build.yml` `LSApplicationCategoryType` gate)
 - **`v1.6.0` Complete**: PRs `#92`-`#93`, `Issue #91` closed, `release.yml` OIDC `1.6.0` (`50383807314`; `103/103` Node tests, `100` Rust tests: `85` core + `15` plugin, macOS `storekit2` Swift bridge, Windows `winrt-store` `WinRtStoreBackend`, `init_with_backend`, async `spawn_blocking` IAP commands)
 - **`v1.5.0` Complete**: PRs `#86`-`#88`, `release.yml` OIDC `1.5.0` (`103/103` Node tests, `98` Rust tests: `85` core + `13` plugin, `19` non-PRC hosts Hermes-first, A2A v1.0, SEP-1865 `_meta.ui` + `ui://`, `teammate-pack.mjs`, `roster.mjs`, `entitlements.rs`, `desk.rs` + `character_desk_chat`)
 - **`v1.4.0` Complete**: PRs `#79`-`#83`, Issue `#78` closed (`99/99` Node tests, `91` Rust tests: `81` core + `10` plugin, WebKit `< 15.4` `structuredClone` fix, Blender + SoulCraft OSS pipeline, `briaFibo2` opt-in, cardless `$0` Workers AI `10,000` Neurons/day + zero-retry client, 3-Layer Stage Viewer + Audio Bus + Triage Deck + Wax Seal Approval Gate, strict CSP)
