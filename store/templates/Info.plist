@@ -5,8 +5,5 @@
   <!-- Uses only OS-provided TLS stacks (macOS Network/Security framework). -->
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
-  <!-- Default Mac App Store category (prevents ITMS-90249 when bundle.category is unset). -->
-  <key>LSApplicationCategoryType</key>
-  <string>public.app-category.productivity</string>
 </dict>
 </plist>

@@ -231,7 +231,7 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     assert.ok(storeConf.app.security.csp.includes("img-src 'self' data: blob:"));
     assert.ok(storeConf.app.security.csp.includes("media-src 'self'"));
     assert.ok(storeConf.app.security.csp.includes("object-src 'none'; base-uri 'none'; form-action 'none'"));
-    assert.ok(res.storeAppFiles['app/src-tauri/Info.plist'].includes('<key>LSApplicationCategoryType</key>'));
+    assert.equal(res.storeAppFiles['app/src-tauri/Info.plist'].includes('LSApplicationCategoryType'), false);
     assert.deepEqual(linuxConf.bundle.icon, ['icons/icon.png']);
     assert.equal(
       res.engineFiles['desktop-linux/src-tauri/capabilities/main.json'],

@@ -220,8 +220,11 @@ function validateCapabilities(srcTauriDir, errors) {
         if (windows.some((w) => windowGlobMatchesApprove(w))) {
           errors.push(`capabilities/${name}: non-approval capability must not match approve-* windows (including "*")`);
         }
+        const appliesToMac = !Array.isArray(cap.platforms)
+          || cap.platforms.length === 0
+          || cap.platforms.some((plat) => String(plat).toLowerCase() === 'macos');
         for (const perm of perms) {
-          if (LOOPBACK_OAUTH_PERMS.has(perm)) {
+          if (appliesToMac && LOOPBACK_OAUTH_PERMS.has(perm)) {
             usesLoopbackOAuth = true;
           }
           if (APPROVAL_ONLY_PERMS.has(perm)) {

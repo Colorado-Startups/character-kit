@@ -1766,8 +1766,6 @@ export function generateStoreAppFiles(bp) {
       '<dict>',
       '  <key>ITSAppUsesNonExemptEncryption</key>',
       '  <false/>',
-      '  <key>LSApplicationCategoryType</key>',
-      '  <string>public.app-category.productivity</string>',
       '</dict>',
       '</plist>',
       '',

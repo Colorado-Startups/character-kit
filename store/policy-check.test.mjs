@@ -625,6 +625,23 @@ test('validateStoreApp treats com.apple.security.network.server as opt-in unless
       assert.equal(validateStoreApp(dir).ok, true);
     }
 
+    // 4b. Windows-only loopback capability does not force Mac network.server entitlement.
+    writeFileSync(
+      defaultCapPath,
+      JSON.stringify([
+        baseCap,
+        {
+          identifier: 'windows-oauth',
+          windows: ['main'],
+          platforms: ['windows'],
+          permissions: ['character-kit:allow-oauth-loopback-start'],
+        },
+      ], null, 2)
+    );
+    writeFileSync(entPath, entWithoutServer);
+    const winOnlyRes = validateStoreApp(dir);
+    assert.equal(winOnlyRes.ok, true, winOnlyRes.errors.join('; '));
+
     // 5. Conflicting CLI flags (--no-store-targets + --require-network-server) fail fast with exit 2.
     assert.throws(
       () => execFileSync(
