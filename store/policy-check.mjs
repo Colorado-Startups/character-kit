@@ -26,6 +26,15 @@ const APPROVAL_ONLY_PERMS = new Set([
   'allow-approve-ready',
   'allow-approve-answer',
 ]);
+const LOOPBACK_OAUTH_PERMS = new Set([
+  'character-kit:default',
+  'character-kit:allow-cf-connect',
+  'allow-cf-connect',
+  'character-kit:allow-oauth-loopback-start',
+  'allow-oauth-loopback-start',
+  'character-kit:allow-oauth-loopback-wait',
+  'allow-oauth-loopback-wait',
+]);
 const STORE_REQUIRED_PLACEHOLDERS = [
   '{{IDENTITY_NAME}}',
   '{{VERSION}}',
@@ -171,14 +180,15 @@ function windowGlobMatchesApprove(pattern) {
 
 function validateCapabilities(srcTauriDir, errors) {
   const capDir = join(srcTauriDir, 'capabilities');
+  let usesLoopbackOAuth = false;
   if (!existsSync(capDir)) {
     errors.push('Missing src-tauri/capabilities directory');
-    return;
+    return { usesLoopbackOAuth };
   }
   const files = readdirSync(capDir).filter((name) => name.endsWith('.json'));
   if (files.length === 0) {
     errors.push('src-tauri/capabilities contains no .json capability files');
-    return;
+    return { usesLoopbackOAuth };
   }
   for (const name of files) {
     const cap = JSON.parse(readFileSync(join(capDir, name), 'utf8'));
@@ -201,6 +211,9 @@ function validateCapabilities(srcTauriDir, errors) {
         errors.push(`capabilities/${name}: non-approval capability must not match approve-* windows (including "*")`);
       }
       for (const perm of perms) {
+        if (LOOPBACK_OAUTH_PERMS.has(perm)) {
+          usesLoopbackOAuth = true;
+        }
         if (APPROVAL_ONLY_PERMS.has(perm)) {
           errors.push(`capabilities/${name}: main/other windows must never receive approval-only permission "${perm}"`);
           break;
@@ -208,12 +221,13 @@ function validateCapabilities(srcTauriDir, errors) {
       }
     }
   }
+  return { usesLoopbackOAuth };
 }
 
 /**
  * Validates one Tauri 2 app folder (`src-tauri/`) against Store packaging and isolation rules.
  * @param {string} appDir
- * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
+ * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, requireNetworkServer?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
  * @returns {{ ok: boolean, errors: string[] }}
  */
 export function validateStoreApp(appDir, opts = {}) {
@@ -257,7 +271,8 @@ export function validateStoreApp(appDir, opts = {}) {
     }
   }
 
-  validateCapabilities(srcTauri, errors);
+  const capInfo = validateCapabilities(srcTauri, errors);
+  const requireNetworkServer = opts.requireNetworkServer ?? capInfo.usesLoopbackOAuth;
 
   if (requireEntitlements) {
     const relEnt = conf?.bundle?.macOS?.entitlements;
@@ -266,11 +281,14 @@ export function validateStoreApp(appDir, opts = {}) {
       errors.push('Missing Apple Entitlements.plist');
     } else {
       const plist = readFileSync(entPath, 'utf8');
-      for (const key of [
+      const requiredKeys = [
         'com.apple.security.app-sandbox',
         'com.apple.security.network.client',
-        'com.apple.security.network.server',
-      ]) {
+      ];
+      if (requireNetworkServer) {
+        requiredKeys.push('com.apple.security.network.server');
+      }
+      for (const key of requiredKeys) {
         const re = new RegExp(`<key>${key.replaceAll('.', '\\.')}</key>\\s*<true/>`);
         if (!re.test(plist)) {
           errors.push(`Entitlements.plist missing <true/> for ${key}`);
@@ -791,6 +809,7 @@ function main() {
   let requireStoreTargets = true;
   let requireEntitlements = true;
   let requireMsix = true;
+  let requireNetworkServer;
   let windowsArch = 'x64';
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--app-dir' && args[i + 1]) {
@@ -799,6 +818,8 @@ function main() {
     } else if (args[i] === '--windows-arch' && args[i + 1]) {
       windowsArch = args[i + 1];
       i += 1;
+    } else if (args[i] === '--require-network-server') {
+      requireNetworkServer = true;
     } else if (args[i] === '--no-store-targets') {
       requireStoreTargets = false;
       requireEntitlements = false;
@@ -809,13 +830,14 @@ function main() {
     }
   }
   if (!appDir) {
-    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--no-store-targets]');
+    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--require-network-server] [--no-store-targets]');
     process.exit(2);
   }
   const res = validateStoreApp(appDir, {
     requireStoreTargets,
     requireEntitlements,
     requireMsix,
+    requireNetworkServer,
     windowsArch,
   });
   if (!res.ok) {

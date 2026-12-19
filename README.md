@@ -46,13 +46,21 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`85` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `15` tests; `100` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.6.0` (native StoreKit 2 + WinRT `StoreContext` backends) |
+| Native shell | `crates/character-kit-core` (`86` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `16` tests; `102` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.7.0` (localized Store price hydration + `Transaction.updates` observer) |
 | Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `roster`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`19` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}`) | ✅ `v1.5.0` (`hermes` featured first, `openclaw` `mcp.servers`, `anythingllm` streamable) |
 | Worker & Conformance | `packages/worker/` (`/mcp`, `agent-card.mjs`, `mcp-apps.mjs`, `createWorkersAiClient` zero-retry `env.AI`, SEP-2127 `server-card`), `packages/pack/` (`teammate-pack.mjs`), `conformance/` | ✅ `v1.5.0` (A2A v1.0, SEP-1865 `_meta`, `103` Node tests green) |
-| Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.4.0` (Win ARM64 MSIX + Trusted Publisher OIDC) |
+| Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.7.0` (opt-in `network.server` policy + `LSApplicationCategoryType` check) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`Gameia` ready) |
 | Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.4.0` (`PRs #79-#83`, `Issue #78` closed) |
+
+### What `v1.7.0` adds
+
+| Area | Highlight | Where |
+|---|---|---|
+| Localized Store price hydration | `hydrate_catalog_prices` and async `iap_catalog` hydrate StoreKit 2 `Product.displayPrice` and WinRT `Price.FormattedPrice` without leaking hardcoded USD fallbacks | [`crates/character-kit-core/src/entitlements.rs`](crates/character-kit-core/src/entitlements.rs), [`crates/tauri-plugin-character-kit/src/store_backend.rs`](crates/tauri-plugin-character-kit/src/store_backend.rs) |
+| StoreKit 2 `Transaction.updates` | `NSLock`-guarded singleton observer starts at plugin setup and finishes verified Ask-to-Buy and interrupted transactions on macOS 12.0+ | [`crates/tauri-plugin-character-kit/swift/StoreKitBridge.swift`](crates/tauri-plugin-character-kit/swift/StoreKitBridge.swift) |
+| Opt-in `network.server` & `Info.plist` gate | `store/policy-check.mjs` requires `com.apple.security.network.server` only when loopback OAuth permissions or `--require-network-server` are present; `store-build.yml` verifies `LSApplicationCategoryType` in built `.app/Contents/Info.plist` | [`store/policy-check.mjs`](store/policy-check.mjs), [`.github/workflows/store-build.yml`](.github/workflows/store-build.yml) |
 
 ### What `v1.6.0` adds
 

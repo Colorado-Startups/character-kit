@@ -551,3 +551,65 @@ test('evalWindowsCfgKv, isWindowsTargetClause, and validateStoreApp support x64 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('validateStoreApp treats com.apple.security.network.server as opt-in unless loopback OAuth or flag is used', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-net-server-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    const entPath = join(srcTauri, 'Entitlements.plist');
+    const defaultCapPath = join(srcTauri, 'capabilities', 'default.json');
+    const entWithServer = readFileSync(entPath, 'utf8');
+    const entWithoutServer = entWithServer.replace(
+      /\s*<key>com\.apple\.security\.network\.server<\/key>\s*<true\/>/,
+      ''
+    );
+
+    const baseCap = {
+      identifier: 'default',
+      windows: ['main'],
+      permissions: ['core:default', 'character-kit:allow-iap-catalog', 'character-kit:allow-character-desk-chat'],
+    };
+
+    // 1. Non-loopback app omitting network.server passes API and CLI.
+    writeFileSync(defaultCapPath, JSON.stringify(baseCap, null, 2));
+    writeFileSync(entPath, entWithoutServer);
+    const optOutRes = validateStoreApp(dir);
+    assert.equal(optOutRes.ok, true, optOutRes.errors.join('; '));
+    const cliOk = execFileSync(process.execPath, [join(__dirname, 'policy-check.mjs'), '--app-dir', dir], {
+      encoding: 'utf8',
+    });
+    assert.match(cliOk, /store policy check passed/);
+
+    // 2. Explicit opt-in flag enforces network.server via API and CLI.
+    const forcedApi = validateStoreApp(dir, { requireNetworkServer: true });
+    assert.equal(forcedApi.ok, false);
+    assert.ok(forcedApi.errors.some((e) => e.includes('com.apple.security.network.server')));
+    assert.throws(
+      () => execFileSync(process.execPath, [join(__dirname, 'policy-check.mjs'), '--app-dir', dir, '--require-network-server'], { stdio: 'pipe' }),
+      /com\.apple\.security\.network\.server/
+    );
+
+    // 3. Loopback OAuth permissions auto-require network.server.
+    for (const perm of [
+      'character-kit:allow-oauth-loopback-start',
+      'character-kit:allow-cf-connect',
+      'character-kit:default',
+    ]) {
+      writeFileSync(
+        defaultCapPath,
+        JSON.stringify({ ...baseCap, permissions: ['core:default', perm] }, null, 2)
+      );
+      writeFileSync(entPath, entWithoutServer);
+      const missingRes = validateStoreApp(dir);
+      assert.equal(missingRes.ok, false, `Expected ${perm} to require network.server`);
+      assert.ok(missingRes.errors.some((e) => e.includes('com.apple.security.network.server')));
+
+      writeFileSync(entPath, entWithServer);
+      const presentRes = validateStoreApp(dir);
+      assert.equal(presentRes.ok, true, presentRes.errors.join('; '));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

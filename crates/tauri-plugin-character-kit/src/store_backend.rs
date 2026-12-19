@@ -1,8 +1,27 @@
 //! Platform StoreKit 2 (macOS) and WinRT `StoreContext` (Windows) entitlement backends.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use character_kit_core::entitlements::{EntitlementBackend, EntitlementError};
+
+/// Parses a JSON object mapping Store SKU IDs to localized display price strings.
+pub fn parse_price_map_json(raw: &str) -> Result<HashMap<String, String>, EntitlementError> {
+    let parsed: HashMap<String, String> = serde_json::from_str(raw).map_err(|e| {
+        EntitlementError::StoreUnavailable(format!(
+            "Invalid native Store localized prices payload: {e}"
+        ))
+    })?;
+    let mut out = HashMap::with_capacity(parsed.len());
+    for (key, value) in parsed {
+        let clean_key = key.trim();
+        let clean_val = value.trim();
+        if !clean_key.is_empty() && !clean_val.is_empty() {
+            out.insert(clean_key.to_owned(), clean_val.to_owned());
+        }
+    }
+    Ok(out)
+}
 
 /// Parses a deduplicated JSON array of Store SKU identifiers returned by a native bridge.
 pub fn parse_purchased_skus_json(raw: &str) -> Result<Vec<String>, EntitlementError> {
@@ -44,17 +63,24 @@ pub fn normalize_windows_store_id(sku_store_id: &str) -> &str {
 
 #[cfg(all(target_os = "macos", feature = "storekit2"))]
 mod macos {
+    use std::collections::HashMap;
     use std::ffi::{CStr, CString, c_char};
     use std::ptr;
 
     use character_kit_core::entitlements::{
         EntitlementBackend, EntitlementError, EntitlementSnapshot, EntitlementsMode, SkuEntry,
-        resolve_entitlements,
+        hydrate_catalog_prices, resolve_entitlements,
     };
 
-    use super::{map_bridge_status, parse_purchased_skus_json};
+    use super::{map_bridge_status, parse_price_map_json, parse_purchased_skus_json};
 
     unsafe extern "C" {
+        fn ck_storekit2_start_observer();
+        fn ck_storekit2_product_prices(
+            skus_json_ptr: *const c_char,
+            out_json: *mut *mut c_char,
+            out_err: *mut *mut c_char,
+        ) -> i32;
         fn ck_storekit2_current_entitlements(
             out_json: *mut *mut c_char,
             out_err: *mut *mut c_char,
@@ -66,6 +92,12 @@ mod macos {
         ) -> i32;
         fn ck_storekit2_restore(out_json: *mut *mut c_char, out_err: *mut *mut c_char) -> i32;
         fn ck_storekit2_free_string(ptr: *mut c_char);
+    }
+
+    /// Starts the singleton StoreKit 2 `Transaction.updates` listener once per process.
+    pub fn start_storekit2_observer() {
+        // SAFETY: ck_storekit2_start_observer takes no pointers and is idempotent under NSLock.
+        unsafe { ck_storekit2_start_observer() };
     }
 
     struct BridgeString(*mut c_char);
@@ -111,6 +143,44 @@ mod macos {
     pub struct StoreKit2Backend;
 
     impl EntitlementBackend for StoreKit2Backend {
+        fn hydrate_catalog(
+            &self,
+            mode: EntitlementsMode,
+            catalog: &[SkuEntry],
+        ) -> Result<Vec<SkuEntry>, EntitlementError> {
+            match mode {
+                EntitlementsMode::AlwaysUnlocked | EntitlementsMode::SampleOnly => {
+                    Ok(catalog.to_vec())
+                }
+                EntitlementsMode::StoreKit2 => {
+                    let ids: Vec<&str> = catalog.iter().map(|entry| entry.id.as_str()).collect();
+                    let Ok(ids_json) = serde_json::to_string(&ids) else {
+                        return Ok(hydrate_catalog_prices(catalog, &HashMap::new(), false));
+                    };
+                    let Ok(c_ids) = CString::new(ids_json) else {
+                        return Ok(hydrate_catalog_prices(catalog, &HashMap::new(), false));
+                    };
+                    let mut json_ptr: *mut c_char = ptr::null_mut();
+                    let mut err_ptr: *mut c_char = ptr::null_mut();
+                    // SAFETY: c_ids is NUL-terminated and output pointers live for the entire call.
+                    let code = unsafe {
+                        ck_storekit2_product_prices(c_ids.as_ptr(), &mut json_ptr, &mut err_ptr)
+                    };
+                    let json = BridgeString(json_ptr).into_option_string();
+                    let _err = BridgeString(err_ptr).into_option_string();
+                    if code != 0 {
+                        return Ok(hydrate_catalog_prices(catalog, &HashMap::new(), false));
+                    }
+                    let prices =
+                        parse_price_map_json(json.as_deref().unwrap_or("{}")).unwrap_or_default();
+                    Ok(hydrate_catalog_prices(catalog, &prices, false))
+                }
+                EntitlementsMode::WinRtStore => Err(EntitlementError::StoreUnavailable(
+                    String::from("WinRT Store backend is unavailable on macOS"),
+                )),
+            }
+        }
+
         fn current_entitlements(
             &self,
             mode: EntitlementsMode,
@@ -190,10 +260,11 @@ mod macos {
 }
 
 #[cfg(all(target_os = "macos", feature = "storekit2"))]
-pub use macos::StoreKit2Backend;
+pub use macos::{StoreKit2Backend, start_storekit2_observer};
 
 #[cfg(all(target_os = "windows", feature = "winrt-store"))]
 mod windows_store {
+    use std::collections::HashMap;
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
@@ -201,7 +272,7 @@ mod windows_store {
     use super::normalize_windows_store_id;
     use character_kit_core::entitlements::{
         EntitlementBackend, EntitlementError, EntitlementSnapshot, EntitlementsMode, SkuEntry,
-        resolve_entitlements,
+        hydrate_catalog_prices, resolve_entitlements,
     };
     use windows::Services::Store::{StoreContext, StoreProductQueryResult, StorePurchaseStatus};
     use windows::Win32::Foundation::HWND;
@@ -342,9 +413,92 @@ mod windows_store {
             }
             Err(EntitlementError::UnknownSku(sku_id.to_owned()))
         }
+        fn fetch_product_prices(
+            context: &StoreContext,
+        ) -> Result<HashMap<String, String>, EntitlementError> {
+            let kinds: IIterable<HSTRING> = vec![HSTRING::from("Durable")].into();
+            let query: StoreProductQueryResult = context
+                .GetAssociatedStoreProductsAsync(&kinds)
+                .and_then(|op| op.join())
+                .map_err(|e| {
+                    EntitlementError::StoreUnavailable(format!(
+                        "Failed querying Microsoft Store add-ons: {e}"
+                    ))
+                })?;
+            if let Ok(err) = query.ExtendedError()
+                && err.is_err()
+            {
+                return Err(EntitlementError::StoreUnavailable(format!(
+                    "Microsoft Store catalog query failed: {err}"
+                )));
+            }
+            let products = query.Products().map_err(|e| {
+                EntitlementError::StoreUnavailable(format!(
+                    "Microsoft Store product list unavailable: {e}"
+                ))
+            })?;
+            let mut prices = HashMap::new();
+            for pair in products {
+                if let Ok(product) = pair.Value() {
+                    let Ok(price_obj) = product.Price() else {
+                        continue;
+                    };
+                    let Ok(formatted_raw) = price_obj.FormattedPrice() else {
+                        continue;
+                    };
+                    let formatted = formatted_raw.to_string();
+                    let clean_price = formatted.trim();
+                    if clean_price.is_empty() {
+                        continue;
+                    }
+                    let offer =
+                        product.InAppOfferToken().map(|s| s.to_string()).unwrap_or_default();
+                    let clean_offer = offer.trim();
+                    if !clean_offer.is_empty() {
+                        prices.insert(clean_offer.to_owned(), clean_price.to_owned());
+                    }
+                    let store_id = product.StoreId().map(|s| s.to_string()).unwrap_or_default();
+                    let clean_store_id = store_id.trim();
+                    if !clean_store_id.is_empty() {
+                        prices.insert(clean_store_id.to_owned(), clean_price.to_owned());
+                        let product_id = normalize_windows_store_id(clean_store_id);
+                        if !product_id.is_empty() {
+                            prices.insert(product_id.to_owned(), clean_price.to_owned());
+                        }
+                    }
+                }
+            }
+            Ok(prices)
+        }
     }
 
     impl EntitlementBackend for WinRtStoreBackend {
+        fn hydrate_catalog(
+            &self,
+            mode: EntitlementsMode,
+            catalog: &[SkuEntry],
+        ) -> Result<Vec<SkuEntry>, EntitlementError> {
+            match mode {
+                EntitlementsMode::AlwaysUnlocked | EntitlementsMode::SampleOnly => {
+                    Ok(catalog.to_vec())
+                }
+                EntitlementsMode::WinRtStore => {
+                    let prices = StoreContext::GetDefault()
+                        .map_err(|e| {
+                            EntitlementError::StoreUnavailable(format!(
+                                "Microsoft Store context unavailable: {e}"
+                            ))
+                        })
+                        .and_then(|ctx| Self::fetch_product_prices(&ctx))
+                        .unwrap_or_default();
+                    Ok(hydrate_catalog_prices(catalog, &prices, false))
+                }
+                EntitlementsMode::StoreKit2 => Err(EntitlementError::StoreUnavailable(
+                    String::from("StoreKit 2 backend is unavailable on Windows"),
+                )),
+            }
+        }
+
         fn current_entitlements(
             &self,
             mode: EntitlementsMode,
@@ -566,5 +720,40 @@ mod tests {
             backend.purchase(EntitlementsMode::SampleOnly, &catalog, "org.example.legallas"),
             Err(EntitlementError::StoreUnavailable(_))
         ));
+    }
+
+    #[test]
+    fn parses_localized_price_map_json_and_drops_empty_entries() {
+        let prices = parse_price_map_json(
+            r#"{"org.example.legallas": "  €99,99 ", "org.example.blank": "  ", "": "$1.00"}"#,
+        )
+        .unwrap();
+        assert_eq!(prices.len(), 1);
+        assert_eq!(prices.get("org.example.legallas").map(String::as_str), Some("€99,99"));
+        assert!(matches!(
+            parse_price_map_json("not-json"),
+            Err(EntitlementError::StoreUnavailable(_))
+        ));
+
+        let catalog = vec![
+            SkuEntry {
+                id: String::from("org.example.legallas"),
+                title: String::from("Legallas"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("legallas")],
+                price_label: Some(String::from("$99.99")),
+            },
+            SkuEntry {
+                id: String::from("org.example.linken"),
+                title: String::from("Linken"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("linken")],
+                price_label: Some(String::from("$99.99")),
+            },
+        ];
+        let hydrated =
+            character_kit_core::entitlements::hydrate_catalog_prices(&catalog, &prices, false);
+        assert_eq!(hydrated[0].price_label.as_deref(), Some("€99,99"));
+        assert_eq!(hydrated[1].price_label, None);
     }
 }

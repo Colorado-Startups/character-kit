@@ -329,7 +329,7 @@ export function validateBlueprint(input) {
 
   const kitVersion = typeof input.kitVersion === 'string' && input.kitVersion.trim()
     ? input.kitVersion.trim()
-    : '1.6.0';
+    : '1.7.0';
   if (!SEMVER_RE.test(kitVersion)) {
     errors.push('kitVersion must match X.Y.Z semver');
   }

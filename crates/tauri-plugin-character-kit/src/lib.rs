@@ -45,6 +45,12 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
 fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>, String> {
     Ok(Builder::new("character-kit")
         .setup(move |app, _api| {
+            #[cfg(all(target_os = "macos", feature = "storekit2"))]
+            if plugin_state.config.entitlements_mode
+                == character_kit_core::entitlements::EntitlementsMode::StoreKit2
+            {
+                crate::store_backend::start_storekit2_observer();
+            }
             app.manage(plugin_state);
             Ok(())
         })
