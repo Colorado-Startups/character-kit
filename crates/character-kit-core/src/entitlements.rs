@@ -254,6 +254,19 @@ pub trait EntitlementBackend: Send + Sync {
 pub struct DefaultEntitlementBackend;
 
 impl EntitlementBackend for DefaultEntitlementBackend {
+    fn hydrate_catalog(
+        &self,
+        mode: EntitlementsMode,
+        catalog: &[SkuEntry],
+    ) -> Result<Vec<SkuEntry>, EntitlementError> {
+        match mode {
+            EntitlementsMode::AlwaysUnlocked | EntitlementsMode::SampleOnly => Ok(catalog.to_vec()),
+            EntitlementsMode::StoreKit2 | EntitlementsMode::WinRtStore => {
+                Ok(hydrate_catalog_prices(catalog, &HashMap::new(), false))
+            }
+        }
+    }
+
     fn current_entitlements(
         &self,
         mode: EntitlementsMode,

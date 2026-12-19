@@ -59,7 +59,7 @@ flowchart TB
 | Area | Highlight | Where |
 |---|---|---|
 | Localized Store price hydration | `hydrate_catalog_prices` and async `iap_catalog` hydrate StoreKit 2 `Product.displayPrice` and WinRT `Price.FormattedPrice` without leaking hardcoded USD fallbacks | [`crates/character-kit-core/src/entitlements.rs`](crates/character-kit-core/src/entitlements.rs), [`crates/tauri-plugin-character-kit/src/store_backend.rs`](crates/tauri-plugin-character-kit/src/store_backend.rs) |
-| StoreKit 2 `Transaction.updates` | `NSLock`-guarded singleton observer starts at plugin setup and finishes verified Ask-to-Buy and interrupted transactions on macOS 12.0+ | [`crates/tauri-plugin-character-kit/swift/StoreKitBridge.swift`](crates/tauri-plugin-character-kit/swift/StoreKitBridge.swift) |
+| StoreKit 2 `Transaction.updates` | Swift `static let` singleton observer starts at plugin setup and finishes verified Ask-to-Buy and interrupted transactions on macOS 12.0+ | [`crates/tauri-plugin-character-kit/swift/StoreKitBridge.swift`](crates/tauri-plugin-character-kit/swift/StoreKitBridge.swift) |
 | Opt-in `network.server` & `Info.plist` gate | `store/policy-check.mjs` requires `com.apple.security.network.server` only when loopback OAuth permissions or `--require-network-server` are present; `store-build.yml` verifies `LSApplicationCategoryType` in built `.app/Contents/Info.plist` | [`store/policy-check.mjs`](store/policy-check.mjs), [`.github/workflows/store-build.yml`](.github/workflows/store-build.yml) |
 
 ### What `v1.6.0` adds

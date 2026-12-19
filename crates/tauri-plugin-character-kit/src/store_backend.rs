@@ -96,7 +96,7 @@ mod macos {
 
     /// Starts the singleton StoreKit 2 `Transaction.updates` listener once per process.
     pub fn start_storekit2_observer() {
-        // SAFETY: ck_storekit2_start_observer takes no pointers and is idempotent under NSLock.
+        // SAFETY: ck_storekit2_start_observer takes no pointers and initializes a Swift static let once.
         unsafe { ck_storekit2_start_observer() };
     }
 
@@ -376,10 +376,9 @@ mod windows_store {
             Ok(active)
         }
 
-        fn find_product_store_id(
+        fn query_durable_products(
             context: &StoreContext,
-            sku_id: &str,
-        ) -> Result<String, EntitlementError> {
+        ) -> Result<StoreProductQueryResult, EntitlementError> {
             let kinds: IIterable<HSTRING> = vec![HSTRING::from("Durable")].into();
             let query: StoreProductQueryResult = context
                 .GetAssociatedStoreProductsAsync(&kinds)
@@ -396,6 +395,14 @@ mod windows_store {
                     "Microsoft Store catalog query failed: {err}"
                 )));
             }
+            Ok(query)
+        }
+
+        fn find_product_store_id(
+            context: &StoreContext,
+            sku_id: &str,
+        ) -> Result<String, EntitlementError> {
+            let query = Self::query_durable_products(context)?;
             let products = query.Products().map_err(|e| {
                 EntitlementError::StoreUnavailable(format!(
                     "Microsoft Store product list unavailable: {e}"
@@ -413,25 +420,11 @@ mod windows_store {
             }
             Err(EntitlementError::UnknownSku(sku_id.to_owned()))
         }
+
         fn fetch_product_prices(
             context: &StoreContext,
         ) -> Result<HashMap<String, String>, EntitlementError> {
-            let kinds: IIterable<HSTRING> = vec![HSTRING::from("Durable")].into();
-            let query: StoreProductQueryResult = context
-                .GetAssociatedStoreProductsAsync(&kinds)
-                .and_then(|op| op.join())
-                .map_err(|e| {
-                    EntitlementError::StoreUnavailable(format!(
-                        "Failed querying Microsoft Store add-ons: {e}"
-                    ))
-                })?;
-            if let Ok(err) = query.ExtendedError()
-                && err.is_err()
-            {
-                return Err(EntitlementError::StoreUnavailable(format!(
-                    "Microsoft Store catalog query failed: {err}"
-                )));
-            }
+            let query = Self::query_durable_products(context)?;
             let products = query.Products().map_err(|e| {
                 EntitlementError::StoreUnavailable(format!(
                     "Microsoft Store product list unavailable: {e}"

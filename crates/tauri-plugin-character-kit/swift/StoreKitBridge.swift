@@ -37,21 +37,16 @@ private func runBlocking(_ operation: @escaping @Sendable () async -> (Int32, St
 
 @available(macOS 12.0, *)
 private enum TransactionUpdatesObserver {
-  private static let lock = NSLock()
-  private static var started = false
-
-  static func ensureStarted() {
-    lock.lock()
-    defer { lock.unlock() }
-    guard !started else { return }
-    started = true
-    Task.detached(priority: .utility) {
-      for await verification in Transaction.updates {
-        if case .verified(let tx) = verification {
-          await tx.finish()
-        }
+  private static let observerTask: Task<Void, Never> = Task.detached(priority: .utility) {
+    for await verification in Transaction.updates {
+      if case .verified(let tx) = verification {
+        await tx.finish()
       }
     }
+  }
+
+  static func ensureStarted() {
+    _ = observerTask
   }
 }
 

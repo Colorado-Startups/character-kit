@@ -1723,6 +1723,7 @@ export function generateStoreAppFiles(bp) {
         bundle: {
           active: true,
           targets: ['app'],
+          category: 'Productivity',
           shortDescription: bp.tagline,
           icon: [
             'icons/32x32.png',
@@ -1765,6 +1766,8 @@ export function generateStoreAppFiles(bp) {
       '<dict>',
       '  <key>ITSAppUsesNonExemptEncryption</key>',
       '  <false/>',
+      '  <key>LSApplicationCategoryType</key>',
+      '  <string>public.app-category.productivity</string>',
       '</dict>',
       '</plist>',
       '',

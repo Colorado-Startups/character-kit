@@ -609,6 +609,31 @@ test('validateStoreApp treats com.apple.security.network.server as opt-in unless
       const presentRes = validateStoreApp(dir);
       assert.equal(presentRes.ok, true, presentRes.errors.join('; '));
     }
+
+    // 4. Grouped capability JSON formats (array and { capabilities: [...] }) still trigger network.server check.
+    for (const grouped of [
+      [{ ...baseCap, permissions: ['core:default', 'character-kit:default'] }],
+      { capabilities: [{ ...baseCap, permissions: ['core:default', 'character-kit:allow-oauth-loopback-start'] }] },
+    ]) {
+      writeFileSync(defaultCapPath, JSON.stringify(grouped, null, 2));
+      writeFileSync(entPath, entWithoutServer);
+      const groupedMissing = validateStoreApp(dir);
+      assert.equal(groupedMissing.ok, false);
+      assert.ok(groupedMissing.errors.some((e) => e.includes('com.apple.security.network.server')));
+
+      writeFileSync(entPath, entWithServer);
+      assert.equal(validateStoreApp(dir).ok, true);
+    }
+
+    // 5. Conflicting CLI flags (--no-store-targets + --require-network-server) fail fast with exit 2.
+    assert.throws(
+      () => execFileSync(
+        process.execPath,
+        [join(__dirname, 'policy-check.mjs'), '--app-dir', dir, '--no-store-targets', '--require-network-server'],
+        { stdio: 'pipe' }
+      ),
+      (err) => err.status === 2 && String(err.stderr).includes('Conflicting flags')
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

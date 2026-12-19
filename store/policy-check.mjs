@@ -191,32 +191,43 @@ function validateCapabilities(srcTauriDir, errors) {
     return { usesLoopbackOAuth };
   }
   for (const name of files) {
-    const cap = JSON.parse(readFileSync(join(capDir, name), 'utf8'));
-    const windows = Array.isArray(cap.windows) ? cap.windows : [];
-    const perms = Array.isArray(cap.permissions)
-      ? cap.permissions.map((p) => (typeof p === 'string' ? p : p?.identifier))
-      : [];
-    const isApproveCap = cap.identifier === 'approve' || windows.some((w) => String(w).startsWith('approve'));
-    if (isApproveCap) {
-      if (windows.length === 0 || windows.some((w) => !String(w).startsWith('approve-'))) {
-        errors.push(`capabilities/${name}: approval capability must target only approve-* windows`);
+    const parsed = JSON.parse(readFileSync(join(capDir, name), 'utf8'));
+    const entries = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.capabilities)
+        ? parsed.capabilities
+        : [parsed];
+    for (const cap of entries) {
+      if (!cap || typeof cap !== 'object') {
+        errors.push(`capabilities/${name}: capability entry must be an object`);
+        continue;
       }
-      for (const perm of perms) {
-        if (!SAFE_APPROVE_PERMS.has(perm)) {
-          errors.push(`capabilities/${name}: forbidden permission "${perm}" in approval window`);
+      const windows = Array.isArray(cap.windows) ? cap.windows : [];
+      const perms = Array.isArray(cap.permissions)
+        ? cap.permissions.map((p) => (typeof p === 'string' ? p : p?.identifier))
+        : [];
+      const isApproveCap = cap.identifier === 'approve' || windows.some((w) => String(w).startsWith('approve'));
+      if (isApproveCap) {
+        if (windows.length === 0 || windows.some((w) => !String(w).startsWith('approve-'))) {
+          errors.push(`capabilities/${name}: approval capability must target only approve-* windows`);
         }
-      }
-    } else {
-      if (windows.some((w) => windowGlobMatchesApprove(w))) {
-        errors.push(`capabilities/${name}: non-approval capability must not match approve-* windows (including "*")`);
-      }
-      for (const perm of perms) {
-        if (LOOPBACK_OAUTH_PERMS.has(perm)) {
-          usesLoopbackOAuth = true;
+        for (const perm of perms) {
+          if (!SAFE_APPROVE_PERMS.has(perm)) {
+            errors.push(`capabilities/${name}: forbidden permission "${perm}" in approval window`);
+          }
         }
-        if (APPROVAL_ONLY_PERMS.has(perm)) {
-          errors.push(`capabilities/${name}: main/other windows must never receive approval-only permission "${perm}"`);
-          break;
+      } else {
+        if (windows.some((w) => windowGlobMatchesApprove(w))) {
+          errors.push(`capabilities/${name}: non-approval capability must not match approve-* windows (including "*")`);
+        }
+        for (const perm of perms) {
+          if (LOOPBACK_OAUTH_PERMS.has(perm)) {
+            usesLoopbackOAuth = true;
+          }
+          if (APPROVAL_ONLY_PERMS.has(perm)) {
+            errors.push(`capabilities/${name}: main/other windows must never receive approval-only permission "${perm}"`);
+            break;
+          }
         }
       }
     }
@@ -831,6 +842,10 @@ function main() {
   }
   if (!appDir) {
     console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--require-network-server] [--no-store-targets]');
+    process.exit(2);
+  }
+  if (!requireEntitlements && requireNetworkServer === true) {
+    console.error('Conflicting flags: --require-network-server cannot be combined with --no-store-targets');
     process.exit(2);
   }
   const res = validateStoreApp(appDir, {
