@@ -50,24 +50,26 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  D6["✅ v1.6.0 Complete<br/>10/10 Character Pairs · Native StoreKit 2 & WinRT · 103 Node / 100 Rust Tests"] --> T6D["#20 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
-  D6 --> T6E["#21 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
-  D6 --> T7B["#22 Track 7B: Downstream Bundle Slimming (Issue #64)"]
+  D6["✅ v1.6.0 Complete<br/>10/10 Character Pairs · Native StoreKit 2 & WinRT · 103 Node / 100 Rust Tests"] --> V17["#20 v1.7.0 (P1 Next): Localized Prices · Transaction.updates · Opt-In network.server"]
+  V17 --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
+  V17 --> T6E["#22 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
+  V17 --> T7B["#23 Track 7B: Downstream Bundle Slimming (Issue #64)"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
   classDef slate fill:#475569,color:#fff,stroke:#334155;
   class D6 emerald;
-  class T6D cobalt;
+  class V17,T6D cobalt;
   class T6E amber;
   class T7B slate;
 ```
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#20` | **6D. Remaining CI Standard** | `16/18` baseline repos on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
-| `#21` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
-| `#22` | **7B. Downstream Bundle Slimming** | Native StoreKit 2 & WinRT `StoreContext` shipped in `v1.6.0` (`PR #92`, `Issue #91` closed) | Optional `Issue #64` downstream `client_lists` slimming |
+| `#20` | **Release `v1.7.0` (`P1 Next`). Localized Store Prices & Opt-In `network.server`** | Board `#43` card `PVTI_lADOE8y6T84BvpRVzhTExCU` + Issue [`#96`](https://github.com/Colorado-Startups/character-kit/issues/96) | StoreKit 2 `displayPrice` + `Transaction.updates` observer, WinRT `FormattedPrice`, opt-in `com.apple.security.network.server` |
+| `#21` | **6D. Remaining CI Standard** | `16/18` baseline repos on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
+| `#22` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
+| `#23` | **7B. Downstream Bundle Slimming** | Native StoreKit 2 & WinRT `StoreContext` shipped in `v1.6.0` (`PR #92`, `Issue #91` closed) | Optional `Issue #64` downstream `client_lists` slimming |
 
 ## Character Profile Pictures (`10/10` Canonical Avatars)
 
@@ -96,7 +98,7 @@ All product repositories (`character-kit`, all public OSS engines & Linux shells
 |---|---|
 | [[Architecture]] | Target layout, 3-layer boundary, `registry/oss-stack.json`, `registry/workers-ai.json`, `conformance/game.mjs`, `v1.6.0` native Store backends, and the Seven-Sites platform seam |
 | [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, `30` native commands (`iap_*` + `character_desk_chat`), Workers AI `$0` budget, & 8-Domain OSS Stack |
-| [[Roadmap]] | Priority queue (`#0`-`#22`), Phase 1 to `v1.6.0` slices, spikes (`#3`-`#5`), and locked decisions (`Q1`-`Q5`) |
+| [[Roadmap]] | Priority queue (`#0`-`#23`), Phase 1 to `v1.7.0` slices, spikes (`#3`-`#5`), and locked decisions (`Q1`-`Q5`) |
 
 ## Measured Family Progress (`tools/family-report.mjs`)
 
