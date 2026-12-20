@@ -48,11 +48,11 @@ flowchart TB
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
 | Native shell | `crates/character-kit-core` (`86` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `16` tests; `102` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.7.0` (localized Store price hydration + `Transaction.updates` observer) |
 | Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `roster`, `disconnect`), `packages/connect/` (`0600` JSONC/TOML/YAML writer), `registry/` (`19` AI clients, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}`) | ✅ `v1.5.0` (`hermes` featured first, `openclaw` `mcp.servers`, `anythingllm` streamable) |
-| Worker & Conformance | `packages/worker/` (`/mcp`, `agent-card.mjs`, `mcp-apps.mjs`, `createWorkersAiClient` zero-retry `env.AI`, SEP-2127 `server-card`), `packages/pack/` (`teammate-pack.mjs`), `conformance/` | ✅ `v1.5.0` (A2A v1.0, SEP-1865 `_meta`, `103` Node tests green) |
+| Worker & Conformance | `packages/worker/` (`/mcp`, `agent-card.mjs`, `mcp-apps.mjs`, `createWorkersAiClient` zero-retry `env.AI`, SEP-2127 `server-card`), `packages/pack/` (`teammate-pack.mjs`), `conformance/` | ✅ `v1.5.0` (A2A v1.0, SEP-1865 `_meta`, `104` Node tests green) |
 | Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.7.0` (opt-in `network.server` policy + `LSApplicationCategoryType` check) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`Gameia` ready) |
-| Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.4.0` (`PRs #79-#83`, `Issue #78` closed) |
+| Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.7.0+` (`PRs #79-#83, #100, #103`; `Issue #78` closed) |
 
 ### What `v1.7.0` adds
 
@@ -210,6 +210,8 @@ Every app calls the same native commands.
 | Other sign-ins | `oauth_loopback_start` · `oauth_loopback_wait` |
 | Web and files | `http_request` (fixed host list) · `fetch_public_https` · `save_download` |
 | Progress | `state_load` · `state_save` |
+| Entitlements | `iap_catalog` · `iap_entitlements` · `iap_purchase` · `iap_restore` |
+| Direct Desk | `character_desk_chat` (requires explicit `5.1.2(i)` consent for cloud BYOK; loopback Ollama at `127.0.0.1`) |
 
 ### One AI-client list
 
