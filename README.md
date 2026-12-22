@@ -40,6 +40,8 @@ flowchart TB
 | <img src="avatars/resourzeus-512.png" alt="Resourzeus portrait" width="48"> | Resourzeus | [resourzeus](https://github.com/Colorado-Startups/resourzeus) | [512px Web](https://coloradostartups.org/art/avatars/resourzeus.png) · [1024px Master](avatars/resourzeus-1024.png) |
 | <img src="avatars/webseidon-512.png" alt="Webseidon portrait" width="48"> | Webseidon | [webseidon](https://github.com/Colorado-Startups/webseidon) | [512px Web](https://coloradostartups.org/art/avatars/webseidon.png) · [1024px Master](avatars/webseidon-1024.png) |
 
+> **Canonical character art pipeline (Brand Decision 141, 2026-12-22):** `Colorado-Startups/brand` owns wide social cards, keeper stills, and Rive scenes. `Colorado-Startups/character-kit` owns the `512x512` and `1024x1024` gold-octagon avatars plus `avatars/manifest.json` SHA-256 checksums. Downstream repos (`website`, `colympus`, `colympus-app`, and all 10 character OSS and Store apps) copy only from those two upstream sources.
+
 ## Status
 
 | Part | Holds | Status |
