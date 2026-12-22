@@ -133,12 +133,12 @@
         "png1024": "avatars/linken-1024.png"
       },
       "sha256": {
-        "png512": "ac8df3bab4bb128d9ff3a9ce638e3103dc75cd9db50f508a97a4fb160a2d1c5d",
-        "png1024": "79835caff8e7d1754b71ceec2aa6b94f2b820fc9d3ff876f4b8986357a853dd3"
+        "png512": "c9cf327ed52fcf7984e199d2229c1dad0754757c5e34be2f933e062181e7c5d9",
+        "png1024": "4ed8761b5ba1511978b4c54c6a092c2ca14b51a567e239e85d45abddaa135280"
       },
       "bytes": {
-        "png512": 471548,
-        "png1024": 1462731
+        "png512": 422035,
+        "png1024": 1435931
       }
     },
     {

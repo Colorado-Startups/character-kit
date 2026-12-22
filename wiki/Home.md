@@ -70,6 +70,8 @@ flowchart LR
 
 Every character portrait lives in [`avatars/`](https://github.com/Colorado-Startups/character-kit/tree/main/avatars) (`512x512` Web + `1024x1024` Master PNGs) and `@colorado-startups/character-kit/avatars`.
 
+**Canonical Art Pipeline (Brand Decision 141, 2026-12-22):** `Colorado-Startups/brand` owns wide social cards (`dist/social/*.jpg`), keeper stills (`dist/website/*.png`), and Rive scenes (`dist/rive/*`). This repo owns the `512x512` and `1024x1024` gold-octagon avatars and SHA-256 `avatars/manifest.json`. Downstream consumers (`website`, `colympus`, `colympus-app`, and all 10 character OSS + Store repos) sync strictly from `brand` and `character-kit`. Linken's avatar was upgraded to the hand-painted cobalt-tunic elf scout portrait on 2026-12-22.
+
 | Portrait | Character | 512px Web / OAuth URL | 1024px Master PNG |
 |---|---|---|---|
 | <img src="https://coloradostartups.org/art/avatars/assistwen.png" alt="Assistwen" width="44"> | **Assistwen** | [`coloradostartups.org/art/avatars/assistwen.png`](https://coloradostartups.org/art/avatars/assistwen.png) | [`assistwen-1024.png`](https://github.com/Colorado-Startups/character-kit/blob/main/avatars/assistwen-1024.png) |
