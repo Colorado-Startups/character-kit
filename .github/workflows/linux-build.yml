@@ -141,14 +141,26 @@ jobs:
           out="$RUNNER_TEMP/out-x64"
           rm -rf "$fp_work" "$fp_repo" "$fp_build"
           mkdir -p "$fp_work/stage" "$out"
-          cp -a "$(dirname "$FLATPAK_MANIFEST")/." "$fp_work/"
+          manifest_dir="$(dirname "$FLATPAK_MANIFEST")"
+          if [ "$manifest_dir" = "." ]; then
+            cp "$FLATPAK_MANIFEST" "$fp_work/"
+            if [ -n "$FLATPAK_METAINFO" ]; then
+              cp "$FLATPAK_METAINFO" "$fp_work/"
+            fi
+          else
+            cp -a "$manifest_dir/." "$fp_work/"
+          fi
           dpkg-deb -x "$deb_file" "$fp_work/stage"
           app_id="$FLATPAK_APP_ID"
           if [ -z "$app_id" ]; then
-            app_id="$(grep -E '^(app-)?id:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/^(app-)?id:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]+$//' || true)"
-          fi
-          if [ -z "$app_id" ]; then
-            app_id="$(grep -E '"(app-)?id"[[:space:]]*:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/.*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+            case "$FLATPAK_MANIFEST" in
+              *.json)
+                app_id="$(jq -r '.id // ."app-id" // empty' "$FLATPAK_MANIFEST")"
+                ;;
+              *)
+                app_id="$(grep -E '^(app-)?id:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/^(app-)?id:[[:space:]]*//; s/[[:space:]]+#.*$//; s/["'\'']//g; s/[[:space:]]+$//' || true)"
+                ;;
+            esac
           fi
           test -n "$app_id" || { echo "::error::Unable to resolve Flatpak app id from $FLATPAK_MANIFEST"; exit 1; }
           deb_base="$(basename "$deb_file")"
@@ -164,7 +176,7 @@ jobs:
             "$fp_repo" "$out/$bundle_name" "$app_id"
           flatpak install --user -y --noninteractive "$out/$bundle_name"
           flatpak info "$app_id"
-          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
+          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -f "$f" ] && [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
           flatpak uninstall --user -y "$app_id"
       - name: Collect x64 bundles and checksums
         run: |
@@ -263,14 +275,26 @@ jobs:
           out="$RUNNER_TEMP/out-arm64"
           rm -rf "$fp_work" "$fp_repo" "$fp_build"
           mkdir -p "$fp_work/stage" "$out"
-          cp -a "$(dirname "$FLATPAK_MANIFEST")/." "$fp_work/"
+          manifest_dir="$(dirname "$FLATPAK_MANIFEST")"
+          if [ "$manifest_dir" = "." ]; then
+            cp "$FLATPAK_MANIFEST" "$fp_work/"
+            if [ -n "$FLATPAK_METAINFO" ]; then
+              cp "$FLATPAK_METAINFO" "$fp_work/"
+            fi
+          else
+            cp -a "$manifest_dir/." "$fp_work/"
+          fi
           dpkg-deb -x "$deb_file" "$fp_work/stage"
           app_id="$FLATPAK_APP_ID"
           if [ -z "$app_id" ]; then
-            app_id="$(grep -E '^(app-)?id:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/^(app-)?id:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]+$//' || true)"
-          fi
-          if [ -z "$app_id" ]; then
-            app_id="$(grep -E '"(app-)?id"[[:space:]]*:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/.*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+            case "$FLATPAK_MANIFEST" in
+              *.json)
+                app_id="$(jq -r '.id // ."app-id" // empty' "$FLATPAK_MANIFEST")"
+                ;;
+              *)
+                app_id="$(grep -E '^(app-)?id:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/^(app-)?id:[[:space:]]*//; s/[[:space:]]+#.*$//; s/["'\'']//g; s/[[:space:]]+$//' || true)"
+                ;;
+            esac
           fi
           test -n "$app_id" || { echo "::error::Unable to resolve Flatpak app id from $FLATPAK_MANIFEST"; exit 1; }
           deb_base="$(basename "$deb_file")"
@@ -286,7 +310,7 @@ jobs:
             "$fp_repo" "$out/$bundle_name" "$app_id"
           flatpak install --user -y --noninteractive "$out/$bundle_name"
           flatpak info "$app_id"
-          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
+          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -f "$f" ] && [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
           flatpak uninstall --user -y "$app_id"
       - name: Collect arm64 bundles and checksums
         run: |

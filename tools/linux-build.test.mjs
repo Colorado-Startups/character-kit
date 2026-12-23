@@ -40,9 +40,11 @@ test('linux-build.yml exposes Flatpak inputs and builds/verifies .flatpak bundle
   }
 });
 
-test('linux-build.yml handles both YAML and JSON Flatpak app ids and avoids em dashes', () => {
+test('linux-build.yml handles both YAML and JSON Flatpak app ids, root manifests, and avoids em dashes', () => {
   const raw = readFileSync(WORKFLOW_URL, 'utf8');
-  assert.match(raw, /grep -E '\^\(app-\)\?id:'/, 'must support YAML id / app-id fields');
-  assert.match(raw, /grep -E '"\(app-\)\?id"/, 'must support JSON id / app-id fields');
+  assert.match(raw, /if \[ "\$manifest_dir" = "\." \]/, 'must guard repo-root manifests against copying full repo');
+  assert.match(raw, /jq -r '\.id \/\/ \."app-id" \/\/ empty'/, 'must parse top-level JSON id/app-id with jq');
+  assert.match(raw, /s\/\[\[:space:\]\]\+#\.\*\$\/\//, 'must strip inline YAML comments from app id');
+  assert.match(raw, /\[ -f "\$f" \] && \[ -x "\$f" \]/, 'must check regular executable files in /app/bin');
   assert.equal(raw.includes('\u2014'), false, 'workflow must not contain em dashes');
 });
