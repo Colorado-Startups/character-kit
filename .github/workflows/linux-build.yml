@@ -107,7 +107,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            flatpak flatpak-builder appstream
+            flatpak flatpak-builder appstream ostree
       - name: Check active Rust toolchain
         run: rustup show active-toolchain
       - name: Run optional bundle preparation command
@@ -165,7 +165,8 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
             --repo="$fp_repo" "$fp_build" "$FLATPAK_MANIFEST"
-          app_branch="$(ostree refs --repo="$fp_repo" | awk -F/ -v id="$app_id" '$1=="app" && $2==id {print $4; exit}' || true)"
+          ostree_refs="$(ostree refs --repo="$fp_repo")"
+          app_branch="$(printf '%s\n' "$ostree_refs" | awk -F/ -v id="$app_id" '$1=="app" && $2==id {print $4; exit}')"
           app_branch="${app_branch:-master}"
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             "$fp_repo" "$out/$bundle_name" "$app_id" "$app_branch"
@@ -236,7 +237,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            flatpak flatpak-builder appstream
+            flatpak flatpak-builder appstream ostree
       - name: Check active Rust toolchain
         run: rustup show active-toolchain
       - name: Run optional bundle preparation command
@@ -294,7 +295,8 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
             --repo="$fp_repo" "$fp_build" "$FLATPAK_MANIFEST"
-          app_branch="$(ostree refs --repo="$fp_repo" | awk -F/ -v id="$app_id" '$1=="app" && $2==id {print $4; exit}' || true)"
+          ostree_refs="$(ostree refs --repo="$fp_repo")"
+          app_branch="$(printf '%s\n' "$ostree_refs" | awk -F/ -v id="$app_id" '$1=="app" && $2==id {print $4; exit}')"
           app_branch="${app_branch:-master}"
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             "$fp_repo" "$out/$bundle_name" "$app_id" "$app_branch"

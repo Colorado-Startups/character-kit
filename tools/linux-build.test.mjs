@@ -15,7 +15,7 @@ test('linux-build.yml exposes Flatpak inputs and builds/verifies .flatpak bundle
 
   for (const required of [
     'Install Flatpak build tools',
-    'flatpak flatpak-builder appstream',
+    'flatpak flatpak-builder appstream ostree',
     'Build and verify x64 Flatpak bundle',
     'Build and verify arm64 Flatpak bundle',
     'appstreamcli validate --no-net --explain "$FLATPAK_METAINFO"',
