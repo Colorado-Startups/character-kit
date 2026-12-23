@@ -140,7 +140,11 @@ jobs:
           manifest_dir="$(dirname "$FLATPAK_MANIFEST")"
           fp_stage="$manifest_dir/stage"
           out="$RUNNER_TEMP/out-x64"
-          rm -rf "$fp_stage" "$fp_repo" "$fp_build"
+          if [ -e "$fp_stage" ] || [ -L "$fp_stage" ]; then
+            echo "::error::Flatpak staging directory already exists: $fp_stage (refusing to overwrite caller files)"
+            exit 1
+          fi
+          rm -rf "$fp_repo" "$fp_build"
           mkdir -p "$fp_stage" "$out"
           trap 'rm -rf "$fp_stage"' EXIT
           dpkg-deb -x "$deb_file" "$fp_stage"
@@ -270,7 +274,11 @@ jobs:
           manifest_dir="$(dirname "$FLATPAK_MANIFEST")"
           fp_stage="$manifest_dir/stage"
           out="$RUNNER_TEMP/out-arm64"
-          rm -rf "$fp_stage" "$fp_repo" "$fp_build"
+          if [ -e "$fp_stage" ] || [ -L "$fp_stage" ]; then
+            echo "::error::Flatpak staging directory already exists: $fp_stage (refusing to overwrite caller files)"
+            exit 1
+          fi
+          rm -rf "$fp_repo" "$fp_build"
           mkdir -p "$fp_stage" "$out"
           trap 'rm -rf "$fp_stage"' EXIT
           dpkg-deb -x "$deb_file" "$fp_stage"

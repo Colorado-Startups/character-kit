@@ -45,6 +45,7 @@ test('linux-build.yml exposes Flatpak inputs and builds/verifies .flatpak bundle
 test('linux-build.yml preserves relative manifest paths, resolves branches, parses app ids, and avoids em dashes', () => {
   const raw = readFileSync(WORKFLOW_URL, 'utf8');
   assert.match(raw, /fp_stage="\$manifest_dir\/stage"/, 'must stage .deb in-place beside the manifest');
+  assert.match(raw, /if \[ -e "\$fp_stage" \] \|\| \[ -L "\$fp_stage" \]/, 'must refuse overwriting an existing stage directory');
   assert.match(raw, /trap 'rm -rf "\$fp_stage"' EXIT/, 'must clean staged dir after Flatpak build');
   assert.match(raw, /app_branch="\$\{app_branch:-master\}"/, 'must default branch to master when absent');
   assert.match(raw, /jq -r '\.id \/\/ \."app-id" \/\/ empty'/, 'must parse top-level JSON id/app-id with jq');
