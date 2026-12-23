@@ -35,7 +35,7 @@
       "rules": [
         "runner"
       ],
-      "why": "Builds native Linux ARM64 .deb and .AppImage bundles on ubuntu-24.04-arm."
+      "why": "Builds native Linux ARM64 .deb, .AppImage, and .flatpak bundles on ubuntu-24.04-arm."
     }
   }
 }

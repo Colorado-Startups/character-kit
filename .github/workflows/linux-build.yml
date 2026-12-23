@@ -1,6 +1,6 @@
 name: linux-build
 
-# Reusable open-source Linux desktop build (.deb and .AppImage across x64 and arm64).
+# Reusable open-source Linux desktop build (.deb, .AppImage, and optional .flatpak across x64 and arm64).
 # Excludes helper AppImages (linuxdeploy / appimagetool) when collecting release bundles and
 # attaches release assets only when attach-release=true on tag pushes.
 on:
@@ -31,7 +31,15 @@ on:
         type: string
         default: ""
       flatpak-manifest:
-        description: Optional repo-relative Flatpak manifest path copied alongside packages
+        description: Optional repo-relative Flatpak manifest path used to build a .flatpak bundle
+        type: string
+        default: ""
+      flatpak-metainfo:
+        description: Optional repo-relative AppStream .metainfo.xml path validated with appstreamcli
+        type: string
+        default: ""
+      flatpak-app-id:
+        description: Optional Flatpak App ID (auto-detected from manifest id/app-id when empty)
         type: string
         default: ""
       artifact-prefix:
@@ -72,6 +80,8 @@ jobs:
       BUNDLE_CMD: ${{ inputs.bundle-command }}
       EXTRA_CONFIG: ${{ inputs.extra-config }}
       FLATPAK_MANIFEST: ${{ inputs.flatpak-manifest }}
+      FLATPAK_METAINFO: ${{ inputs.flatpak-metainfo }}
+      FLATPAK_APP_ID: ${{ inputs.flatpak-app-id }}
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,6 +102,12 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64
+      - name: Install Flatpak build tools
+        if: ${{ inputs.flatpak-manifest != '' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            flatpak flatpak-builder appstream
       - name: Check active Rust toolchain
         run: rustup show active-toolchain
       - name: Run optional bundle preparation command
@@ -108,6 +124,48 @@ jobs:
           else
             npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles deb,appimage -- --locked
           fi
+      - name: Build and verify x64 Flatpak bundle
+        if: ${{ inputs.flatpak-manifest != '' }}
+        run: |
+          set -euo pipefail
+          test -f "$FLATPAK_MANIFEST" || { echo "::error::Flatpak manifest not found: $FLATPAK_MANIFEST"; exit 1; }
+          if [ -n "$FLATPAK_METAINFO" ]; then
+            test -f "$FLATPAK_METAINFO" || { echo "::error::AppStream metainfo not found: $FLATPAK_METAINFO"; exit 1; }
+            appstreamcli validate --no-net --explain "$FLATPAK_METAINFO"
+          fi
+          deb_file="$(find "$APP_DIR/src-tauri/target/release/bundle/deb" -maxdepth 2 -type f -name '*.deb' | head -n 1)"
+          test -n "$deb_file" || { echo "::error::Built .deb not found for Flatpak staging"; exit 1; }
+          fp_work="$RUNNER_TEMP/flatpak-work"
+          fp_repo="$RUNNER_TEMP/flatpak-repo"
+          fp_build="$RUNNER_TEMP/flatpak-build"
+          out="$RUNNER_TEMP/out-x64"
+          rm -rf "$fp_work" "$fp_repo" "$fp_build"
+          mkdir -p "$fp_work/stage" "$out"
+          cp -a "$(dirname "$FLATPAK_MANIFEST")/." "$fp_work/"
+          dpkg-deb -x "$deb_file" "$fp_work/stage"
+          app_id="$FLATPAK_APP_ID"
+          if [ -z "$app_id" ]; then
+            app_id="$(grep -E '^(app-)?id:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/^(app-)?id:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]+$//' || true)"
+          fi
+          if [ -z "$app_id" ]; then
+            app_id="$(grep -E '"(app-)?id"[[:space:]]*:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/.*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+          fi
+          test -n "$app_id" || { echo "::error::Unable to resolve Flatpak app id from $FLATPAK_MANIFEST"; exit 1; }
+          deb_base="$(basename "$deb_file")"
+          if [[ "$deb_base" == *_amd64.deb ]]; then
+            bundle_name="${deb_base%_amd64.deb}_x86_64.flatpak"
+          else
+            bundle_name="${app_id}_x86_64.flatpak"
+          fi
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
+            --repo="$fp_repo" "$fp_build" "$fp_work/$(basename "$FLATPAK_MANIFEST")"
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            "$fp_repo" "$out/$bundle_name" "$app_id"
+          flatpak install --user -y --noninteractive "$out/$bundle_name"
+          flatpak info "$app_id"
+          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
+          flatpak uninstall --user -y "$app_id"
       - name: Collect x64 bundles and checksums
         run: |
           set -euo pipefail
@@ -118,7 +176,11 @@ jobs:
           test -n "$(find "$out" -maxdepth 1 -name '*.deb' -print -quit)"
           test -n "$(find "$out" -maxdepth 1 -name '*.AppImage' -print -quit)"
           if [ -n "$FLATPAK_MANIFEST" ]; then
+            test -n "$(find "$out" -maxdepth 1 -name '*.flatpak' -print -quit)"
             cp "$FLATPAK_MANIFEST" "$out/"
+            if [ -n "$FLATPAK_METAINFO" ]; then
+              cp "$FLATPAK_METAINFO" "$out/"
+            fi
           fi
           cd "$out"
           sha256sum -- * > SHA256SUMS-x64.txt
@@ -140,6 +202,8 @@ jobs:
       BUNDLE_CMD: ${{ inputs.bundle-command }}
       EXTRA_CONFIG: ${{ inputs.extra-config }}
       FLATPAK_MANIFEST: ${{ inputs.flatpak-manifest }}
+      FLATPAK_METAINFO: ${{ inputs.flatpak-metainfo }}
+      FLATPAK_APP_ID: ${{ inputs.flatpak-app-id }}
       APPIMAGE_EXTRACT_AND_RUN: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,6 +224,12 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64
+      - name: Install Flatpak build tools
+        if: ${{ inputs.flatpak-manifest != '' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            flatpak flatpak-builder appstream
       - name: Check active Rust toolchain
         run: rustup show active-toolchain
       - name: Run optional bundle preparation command
@@ -176,6 +246,48 @@ jobs:
           else
             npx --yes "@tauri-apps/cli@$TAURI_CLI" build --bundles deb,appimage -- --locked
           fi
+      - name: Build and verify arm64 Flatpak bundle
+        if: ${{ inputs.flatpak-manifest != '' }}
+        run: |
+          set -euo pipefail
+          test -f "$FLATPAK_MANIFEST" || { echo "::error::Flatpak manifest not found: $FLATPAK_MANIFEST"; exit 1; }
+          if [ -n "$FLATPAK_METAINFO" ]; then
+            test -f "$FLATPAK_METAINFO" || { echo "::error::AppStream metainfo not found: $FLATPAK_METAINFO"; exit 1; }
+            appstreamcli validate --no-net --explain "$FLATPAK_METAINFO"
+          fi
+          deb_file="$(find "$APP_DIR/src-tauri/target/release/bundle/deb" -maxdepth 2 -type f -name '*.deb' | head -n 1)"
+          test -n "$deb_file" || { echo "::error::Built .deb not found for Flatpak staging"; exit 1; }
+          fp_work="$RUNNER_TEMP/flatpak-work"
+          fp_repo="$RUNNER_TEMP/flatpak-repo"
+          fp_build="$RUNNER_TEMP/flatpak-build"
+          out="$RUNNER_TEMP/out-arm64"
+          rm -rf "$fp_work" "$fp_repo" "$fp_build"
+          mkdir -p "$fp_work/stage" "$out"
+          cp -a "$(dirname "$FLATPAK_MANIFEST")/." "$fp_work/"
+          dpkg-deb -x "$deb_file" "$fp_work/stage"
+          app_id="$FLATPAK_APP_ID"
+          if [ -z "$app_id" ]; then
+            app_id="$(grep -E '^(app-)?id:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/^(app-)?id:[[:space:]]*//; s/["'\'']//g; s/[[:space:]]+$//' || true)"
+          fi
+          if [ -z "$app_id" ]; then
+            app_id="$(grep -E '"(app-)?id"[[:space:]]*:' "$FLATPAK_MANIFEST" | head -n 1 | sed -E 's/.*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+          fi
+          test -n "$app_id" || { echo "::error::Unable to resolve Flatpak app id from $FLATPAK_MANIFEST"; exit 1; }
+          deb_base="$(basename "$deb_file")"
+          if [[ "$deb_base" == *_arm64.deb ]]; then
+            bundle_name="${deb_base%_arm64.deb}_aarch64.flatpak"
+          else
+            bundle_name="${app_id}_aarch64.flatpak"
+          fi
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
+            --repo="$fp_repo" "$fp_build" "$fp_work/$(basename "$FLATPAK_MANIFEST")"
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            "$fp_repo" "$out/$bundle_name" "$app_id"
+          flatpak install --user -y --noninteractive "$out/$bundle_name"
+          flatpak info "$app_id"
+          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
+          flatpak uninstall --user -y "$app_id"
       - name: Collect arm64 bundles and checksums
         run: |
           set -euo pipefail
@@ -186,7 +298,11 @@ jobs:
           test -n "$(find "$out" -maxdepth 1 -name '*.deb' -print -quit)"
           test -n "$(find "$out" -maxdepth 1 -name '*.AppImage' -print -quit)"
           if [ -n "$FLATPAK_MANIFEST" ]; then
+            test -n "$(find "$out" -maxdepth 1 -name '*.flatpak' -print -quit)"
             cp "$FLATPAK_MANIFEST" "$out/"
+            if [ -n "$FLATPAK_METAINFO" ]; then
+              cp "$FLATPAK_METAINFO" "$out/"
+            fi
           fi
           cd "$out"
           sha256sum -- * > SHA256SUMS-arm64.txt
