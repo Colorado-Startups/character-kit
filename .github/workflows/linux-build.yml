@@ -135,22 +135,15 @@ jobs:
           fi
           deb_file="$(find "$APP_DIR/src-tauri/target/release/bundle/deb" -maxdepth 2 -type f -name '*.deb' | head -n 1)"
           test -n "$deb_file" || { echo "::error::Built .deb not found for Flatpak staging"; exit 1; }
-          fp_work="$RUNNER_TEMP/flatpak-work"
           fp_repo="$RUNNER_TEMP/flatpak-repo"
           fp_build="$RUNNER_TEMP/flatpak-build"
-          out="$RUNNER_TEMP/out-x64"
-          rm -rf "$fp_work" "$fp_repo" "$fp_build"
-          mkdir -p "$fp_work/stage" "$out"
           manifest_dir="$(dirname "$FLATPAK_MANIFEST")"
-          if [ "$manifest_dir" = "." ]; then
-            cp "$FLATPAK_MANIFEST" "$fp_work/"
-            if [ -n "$FLATPAK_METAINFO" ]; then
-              cp "$FLATPAK_METAINFO" "$fp_work/"
-            fi
-          else
-            cp -a "$manifest_dir/." "$fp_work/"
-          fi
-          dpkg-deb -x "$deb_file" "$fp_work/stage"
+          fp_stage="$manifest_dir/stage"
+          out="$RUNNER_TEMP/out-x64"
+          rm -rf "$fp_stage" "$fp_repo" "$fp_build"
+          mkdir -p "$fp_stage" "$out"
+          trap 'rm -rf "$fp_stage"' EXIT
+          dpkg-deb -x "$deb_file" "$fp_stage"
           app_id="$FLATPAK_APP_ID"
           if [ -z "$app_id" ]; then
             case "$FLATPAK_MANIFEST" in
@@ -171,13 +164,15 @@ jobs:
           fi
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
-            --repo="$fp_repo" "$fp_build" "$fp_work/$(basename "$FLATPAK_MANIFEST")"
+            --repo="$fp_repo" "$fp_build" "$FLATPAK_MANIFEST"
+          app_branch="$(ostree refs --repo="$fp_repo" | awk -F/ -v id="$app_id" '$1=="app" && $2==id {print $4; exit}' || true)"
+          app_branch="${app_branch:-master}"
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-            "$fp_repo" "$out/$bundle_name" "$app_id"
+            "$fp_repo" "$out/$bundle_name" "$app_id" "$app_branch"
           flatpak install --user -y --noninteractive "$out/$bundle_name"
-          flatpak info "$app_id"
-          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -f "$f" ] && [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
-          flatpak uninstall --user -y "$app_id"
+          flatpak info "$app_id//$app_branch"
+          flatpak run --command=sh "$app_id//$app_branch" -c 'found=0; for f in /app/bin/*; do [ -f "$f" ] && [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
+          flatpak uninstall --user -y "$app_id//$app_branch"
       - name: Collect x64 bundles and checksums
         run: |
           set -euo pipefail
@@ -269,22 +264,15 @@ jobs:
           fi
           deb_file="$(find "$APP_DIR/src-tauri/target/release/bundle/deb" -maxdepth 2 -type f -name '*.deb' | head -n 1)"
           test -n "$deb_file" || { echo "::error::Built .deb not found for Flatpak staging"; exit 1; }
-          fp_work="$RUNNER_TEMP/flatpak-work"
           fp_repo="$RUNNER_TEMP/flatpak-repo"
           fp_build="$RUNNER_TEMP/flatpak-build"
-          out="$RUNNER_TEMP/out-arm64"
-          rm -rf "$fp_work" "$fp_repo" "$fp_build"
-          mkdir -p "$fp_work/stage" "$out"
           manifest_dir="$(dirname "$FLATPAK_MANIFEST")"
-          if [ "$manifest_dir" = "." ]; then
-            cp "$FLATPAK_MANIFEST" "$fp_work/"
-            if [ -n "$FLATPAK_METAINFO" ]; then
-              cp "$FLATPAK_METAINFO" "$fp_work/"
-            fi
-          else
-            cp -a "$manifest_dir/." "$fp_work/"
-          fi
-          dpkg-deb -x "$deb_file" "$fp_work/stage"
+          fp_stage="$manifest_dir/stage"
+          out="$RUNNER_TEMP/out-arm64"
+          rm -rf "$fp_stage" "$fp_repo" "$fp_build"
+          mkdir -p "$fp_stage" "$out"
+          trap 'rm -rf "$fp_stage"' EXIT
+          dpkg-deb -x "$deb_file" "$fp_stage"
           app_id="$FLATPAK_APP_ID"
           if [ -z "$app_id" ]; then
             case "$FLATPAK_MANIFEST" in
@@ -305,13 +293,15 @@ jobs:
           fi
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub \
-            --repo="$fp_repo" "$fp_build" "$fp_work/$(basename "$FLATPAK_MANIFEST")"
+            --repo="$fp_repo" "$fp_build" "$FLATPAK_MANIFEST"
+          app_branch="$(ostree refs --repo="$fp_repo" | awk -F/ -v id="$app_id" '$1=="app" && $2==id {print $4; exit}' || true)"
+          app_branch="${app_branch:-master}"
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-            "$fp_repo" "$out/$bundle_name" "$app_id"
+            "$fp_repo" "$out/$bundle_name" "$app_id" "$app_branch"
           flatpak install --user -y --noninteractive "$out/$bundle_name"
-          flatpak info "$app_id"
-          flatpak run --command=sh "$app_id" -c 'found=0; for f in /app/bin/*; do [ -f "$f" ] && [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
-          flatpak uninstall --user -y "$app_id"
+          flatpak info "$app_id//$app_branch"
+          flatpak run --command=sh "$app_id//$app_branch" -c 'found=0; for f in /app/bin/*; do [ -f "$f" ] && [ -x "$f" ] && found=1 && ls -la "$f"; done; test "$found" -eq 1'
+          flatpak uninstall --user -y "$app_id//$app_branch"
       - name: Collect arm64 bundles and checksums
         run: |
           set -euo pipefail

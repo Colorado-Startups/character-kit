@@ -20,10 +20,12 @@ test('linux-build.yml exposes Flatpak inputs and builds/verifies .flatpak bundle
     'Build and verify arm64 Flatpak bundle',
     'appstreamcli validate --no-net --explain "$FLATPAK_METAINFO"',
     'flatpak-builder --user --force-clean --disable-rofiles-fuse --install-deps-from=flathub',
+    '--repo="$fp_repo" "$fp_build" "$FLATPAK_MANIFEST"',
+    'ostree refs --repo="$fp_repo"',
     'flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo',
     'flatpak install --user -y --noninteractive "$out/$bundle_name"',
-    'flatpak info "$app_id"',
-    'flatpak uninstall --user -y "$app_id"',
+    'flatpak info "$app_id//$app_branch"',
+    'flatpak uninstall --user -y "$app_id//$app_branch"',
     'sha256sum -- * > SHA256SUMS-x64.txt',
     'sha256sum -- * > SHA256SUMS-arm64.txt',
   ]) {
@@ -40,9 +42,11 @@ test('linux-build.yml exposes Flatpak inputs and builds/verifies .flatpak bundle
   }
 });
 
-test('linux-build.yml handles both YAML and JSON Flatpak app ids, root manifests, and avoids em dashes', () => {
+test('linux-build.yml preserves relative manifest paths, resolves branches, parses app ids, and avoids em dashes', () => {
   const raw = readFileSync(WORKFLOW_URL, 'utf8');
-  assert.match(raw, /if \[ "\$manifest_dir" = "\." \]/, 'must guard repo-root manifests against copying full repo');
+  assert.match(raw, /fp_stage="\$manifest_dir\/stage"/, 'must stage .deb in-place beside the manifest');
+  assert.match(raw, /trap 'rm -rf "\$fp_stage"' EXIT/, 'must clean staged dir after Flatpak build');
+  assert.match(raw, /app_branch="\$\{app_branch:-master\}"/, 'must default branch to master when absent');
   assert.match(raw, /jq -r '\.id \/\/ \."app-id" \/\/ empty'/, 'must parse top-level JSON id/app-id with jq');
   assert.match(raw, /s\/\[\[:space:\]\]\+#\.\*\$\/\//, 'must strip inline YAML comments from app id');
   assert.match(raw, /\[ -f "\$f" \] && \[ -x "\$f" \]/, 'must check regular executable files in /app/bin');
