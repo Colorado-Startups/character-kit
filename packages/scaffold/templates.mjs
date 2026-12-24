@@ -458,7 +458,7 @@ function buildStageHtml(bp) {
 <body data-theme="light">
   <main class="shell">
     <header class="hero">
-      <p class="eyebrow">Colorado Startups Character App</p>
+      <p class="eyebrow">Colorado Startups Hero Agent</p>
       <h1>${safeName}</h1>
       <p class="tagline">${safeTagline}</p>
       <p class="disclosure">${safeDisclosure}</p>

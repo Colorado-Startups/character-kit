@@ -38,7 +38,7 @@ export function buildCharacterCardHtml(cardState) {
   const rawName = String(cardState.name || 'Character').trim() || 'Character';
   const name = escapeHtml(rawName);
   const initial = escapeHtml(Array.from(rawName)[0] || 'C');
-  const role = escapeHtml(String(cardState.role || 'AI Teammate').trim());
+  const role = escapeHtml(String(cardState.role || 'Hero Agent').trim());
   const status = normalizeStatus(cardState.status);
   const badge = escapeHtml(statusLabel(status));
   const summary = escapeHtml(String(cardState.summary || '').trim());

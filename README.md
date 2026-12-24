@@ -1,6 +1,6 @@
 # Character Kit
 
-The shared base of the Colorado Startups character apps. Each app is a business function delivered as a game. The kit holds the parts every app needs, so a fix lands once and reaches every app.
+The shared base of the Colorado Startups Hero Agent apps. Each Hero Agent app is a business function delivered as a game (powered by AI). The kit holds the parts every app needs, so a fix lands once and reaches every app.
 
 ```mermaid
 flowchart TB

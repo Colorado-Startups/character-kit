@@ -310,7 +310,7 @@ export function validateBlueprint(input) {
   const tagline = checkCleanText(input.tagline, 'tagline', errors);
   const disclosure = checkCleanText(input.disclosure, 'disclosure', errors);
   if (disclosure && !/ai/i.test(disclosure)) {
-    errors.push('disclosure must explicitly note AI agent behavior');
+    errors.push('disclosure must explicitly note AI-powered behavior');
   }
 
   const archetype = typeof input.archetype === 'string' && input.archetype.trim()

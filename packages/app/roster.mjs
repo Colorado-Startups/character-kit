@@ -91,7 +91,7 @@ function validateSafeWorkerUrl(rawUrl) {
 }
 
 /**
- * Creates an in-memory coworking roster and handoff manager across N character teammates.
+ * Creates an in-memory coworking roster and handoff manager across N Hero Agent teammates.
  */
 export function createRosterState(characters, initial = {}) {
   if (!Array.isArray(characters) || characters.length === 0) {
@@ -126,7 +126,7 @@ export function createRosterState(characters, initial = {}) {
     bySlug.set(slug, {
       slug,
       name: String(item.name || slug),
-      role: String(item.role || 'AI Teammate'),
+      role: String(item.role || 'Hero Agent'),
       unlocked: isUnlocked,
       status,
       workerUrl,
