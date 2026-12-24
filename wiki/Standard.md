@@ -1,6 +1,6 @@
 # The Written Standard
 
-Every character app follows the same first-run flow, token custody boundary, digest-bound approval gate, native command interface, and AI-client registry rules.
+Every Hero Agent app follows the same first-run flow, token custody boundary, digest-bound approval gate, native command interface, and AI-client registry rules.
 
 ## First-Run Skeleton Order
 

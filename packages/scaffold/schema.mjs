@@ -66,7 +66,7 @@ export const STARTER_ARCHETYPES = Object.freeze({
   }),
   custom: Object.freeze({
     id: 'custom',
-    label: 'Custom Character App',
+    label: 'Custom Hero Agent App',
     summary: 'Minimal 5-step setup skeleton, base gaming dynamics, 3D .glb stage, and /mcp starter.',
     defaultTools: ['get_status', 'run_domain_check'],
   }),

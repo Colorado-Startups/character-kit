@@ -95,7 +95,7 @@ export function createGameMcpTools(options = {}) {
     },
     {
       name: 'game_guide',
-      description: 'Returns setup instructions, game rules, and Boss Audit criteria for this character app.',
+      description: 'Returns setup instructions, game rules, and Boss Audit criteria for this Hero Agent app.',
       inputSchema: {
         type: 'object',
         properties: {

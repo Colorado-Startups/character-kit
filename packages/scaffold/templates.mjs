@@ -29,7 +29,7 @@ function formatKitWorkflowRef(bp) {
  */
 export function generateBlueprintYaml(bp) {
   const lines = [
-    `# ${bp.name} (${bp.pronunciation}) Character App Blueprint`,
+    `# ${bp.name} (${bp.pronunciation}) Hero Agent Blueprint`,
     `id: ${yamlQuote(bp.id)}`,
     `name: ${yamlQuote(bp.name)}`,
     `pronunciation: ${yamlQuote(bp.pronunciation)}`,

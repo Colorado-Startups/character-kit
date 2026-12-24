@@ -173,7 +173,7 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     const res = scaffoldCharacterApp({
       id: `sample-${archetype}`,
       name: `Sample ${archetype}`,
-      tagline: `Sample ${archetype} character app.`,
+      tagline: `Sample ${archetype} Hero Agent app.`,
       disclosure: `Sample ${archetype} is an open-source Hero Agent powered by AI.`,
       archetype,
     });
@@ -535,7 +535,7 @@ test('offline temp-dir E2E: scaffolded engine passes conformance, CSP, stage boo
     const res = scaffoldCharacterApp({
       id: 'e2e-beacon',
       name: 'E2E Beacon',
-      tagline: 'Offline E2E verification character app.',
+      tagline: 'Offline E2E verification Hero Agent app.',
       disclosure: 'E2E Beacon is an open-source Hero Agent powered by AI.',
       archetype: 'directory',
     });
