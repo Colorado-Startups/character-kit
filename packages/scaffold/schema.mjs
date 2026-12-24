@@ -66,7 +66,7 @@ export const STARTER_ARCHETYPES = Object.freeze({
   }),
   custom: Object.freeze({
     id: 'custom',
-    label: 'Custom Character App',
+    label: 'Custom Hero Agent App',
     summary: 'Minimal 5-step setup skeleton, base gaming dynamics, 3D .glb stage, and /mcp starter.',
     defaultTools: ['get_status', 'run_domain_check'],
   }),
@@ -310,7 +310,7 @@ export function validateBlueprint(input) {
   const tagline = checkCleanText(input.tagline, 'tagline', errors);
   const disclosure = checkCleanText(input.disclosure, 'disclosure', errors);
   if (disclosure && !/ai/i.test(disclosure)) {
-    errors.push('disclosure must explicitly note AI agent behavior');
+    errors.push('disclosure must explicitly note AI-powered behavior');
   }
 
   const archetype = typeof input.archetype === 'string' && input.archetype.trim()

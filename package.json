@@ -1,7 +1,7 @@
 {
   "name": "@colorado-startups/character-kit",
   "version": "1.7.0",
-  "description": "Shared native shell, setup UI, Worker runtime, and packaging utilities for Colorado Startups character apps.",
+  "description": "Shared native shell, setup UI, Worker runtime, and packaging utilities for Colorado Startups Hero Agent apps.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

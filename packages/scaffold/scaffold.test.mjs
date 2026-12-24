@@ -40,14 +40,14 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
   assert.equal(bad.ok, false);
   assert.ok(bad.errors.some((e) => e.includes('excluded PRC')));
   assert.ok(bad.errors.some((e) => e.includes('em dashes')));
-  assert.ok(bad.errors.some((e) => e.includes('AI agent')));
+  assert.ok(bad.errors.some((e) => e.includes('AI-powered')));
   assert.ok(bad.errors.some((e) => e.includes('linuxFree')));
 
   const badTools = validateBlueprint({
     id: 'forgemint',
     name: 'Forgemint\nInject',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     domainTools: ['game_state', 'bad-tool-name'],
     bundleIdPrefix: 'BadPrefix',
     assetPipelines: { ossFirst: false },
@@ -64,7 +64,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     name: 'Forgemint',
     pronunciation: 'FORJ-mint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper. Verify outputs before shipping.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI. Verify outputs before shipping.',
     archetype: 'workflow',
   });
   assert.equal(good.ok, true, good.errors.join('; '));
@@ -87,7 +87,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     kitCommitSha: validSha,
   });
   assert.equal(withSha.ok, true, withSha.errors.join('; '));
@@ -97,7 +97,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     kitCommitSha: '   ',
   });
   assert.equal(emptySha.ok, true, emptySha.errors.join('; '));
@@ -108,7 +108,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
       id: 'forgemint',
       name: 'Forgemint',
       tagline: 'Builds verified startup playbooks.',
-      disclosure: 'Forgemint is an open-source AI agent helper.',
+      disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
       kitCommitSha: badSha,
     });
     assert.equal(res.ok, false);
@@ -119,7 +119,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     assetPipelines: { models: ['comfyui-trellis-mit'] },
   });
   assert.equal(badModel.ok, false);
@@ -129,7 +129,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     assetPipelines: { models: ['FLUX.1 [dev]'] },
   });
   assert.equal(badBracketModel.ok, false);
@@ -139,7 +139,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     assetPipelines: { models: ['unknown-oss-tool'] },
   });
   assert.equal(unknownModel.ok, false);
@@ -149,7 +149,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     assetPipelines: { models: [] },
   });
   assert.equal(emptyModels.ok, true, emptyModels.errors.join('; '));
@@ -159,7 +159,7 @@ test('validateBlueprint enforces clean slugs, disclosure, non-PRC tokens, and OS
     id: 'forgemint',
     name: 'Forgemint',
     tagline: 'Builds verified startup playbooks.',
-    disclosure: 'Forgemint is an open-source AI agent helper.',
+    disclosure: 'Forgemint is an open-source Hero Agent powered by AI.',
     quests: [{ id: 'prototype', title: 'Build a prototype', xp: 50 }],
     bossAudits: [{ id: 'constructor', title: 'Bad Boss', shield: 'Shield 1', xp: 50 }],
   });
@@ -173,8 +173,8 @@ test('scaffoldCharacterApp emits deterministic files across all 5 starter archet
     const res = scaffoldCharacterApp({
       id: `sample-${archetype}`,
       name: `Sample ${archetype}`,
-      tagline: `Sample ${archetype} character app.`,
-      disclosure: `Sample ${archetype} is an open-source AI agent app.`,
+      tagline: `Sample ${archetype} Hero Agent app.`,
+      disclosure: `Sample ${archetype} is an open-source Hero Agent powered by AI.`,
       archetype,
     });
     assert.equal(res.ok, true);
@@ -318,7 +318,7 @@ test('scaffoldCharacterApp keeps generateStoreProFiles alias and honors storeApp
       id: 'engine-only-app',
       name: 'Engine Only',
       tagline: 'Public Linux engine without a Store wrapper.',
-      disclosure: 'Engine Only is an open-source AI agent app.',
+      disclosure: 'Engine Only is an open-source Hero Agent powered by AI.',
       distribution: distFlag,
     });
     assert.equal(res.blueprint.distribution.storeApp, false);
@@ -343,7 +343,7 @@ test('scaffoldCharacterApp truncates server.json and normalizes lone surrogates 
     id: 'unicode-app',
     name: `${'a'.repeat(99)}\u{1F680}overflow`,
     tagline: `${'\u{1F680}'.repeat(105)}`,
-    disclosure: 'Unicode App is an open-source AI agent app.',
+    disclosure: 'Unicode App is an open-source Hero Agent powered by AI.',
   });
   const packCfg = JSON.parse(res.engineFiles['pack/pack.config.json']);
   assert.equal(packCfg.serverJson.title, `${'a'.repeat(99)}\u{1F680}`);
@@ -360,7 +360,7 @@ test('scaffoldCharacterApp truncates server.json and normalizes lone surrogates 
     id: 'lone-surrogate-app',
     name: 'Lone \uD800 Name',
     tagline: 'Lone \uDC00 Tagline',
-    disclosure: 'Lone Surrogate App is an open-source AI agent app.',
+    disclosure: 'Lone Surrogate App is an open-source Hero Agent powered by AI.',
   });
   const lonePack = JSON.parse(loneRes.engineFiles['pack/pack.config.json']);
   assert.equal(lonePack.serverJson.title.isWellFormed(), true);
@@ -385,7 +385,7 @@ test('scaffolded Worker serves health, server-card, combined boss/quest level, a
     id: 'runtime-demo',
     name: 'Runtime Demo',
     tagline: 'Verifies scaffolded worker runtime.',
-    disclosure: 'Runtime Demo is an open-source AI agent app.',
+    disclosure: 'Runtime Demo is an open-source Hero Agent powered by AI.',
     archetype: 'workflow',
   });
 
@@ -504,7 +504,7 @@ test('workflow templates pin kitCommitSha with version comment when provided', (
     id: 'sha-pinned-app',
     name: 'SHA Pinned App',
     tagline: 'Pins reusable workflows to a commit SHA.',
-    disclosure: 'SHA Pinned App is an open-source AI agent app.',
+    disclosure: 'SHA Pinned App is an open-source Hero Agent powered by AI.',
     kitVersion: '1.2.0',
     kitCommitSha,
   });
@@ -535,8 +535,8 @@ test('offline temp-dir E2E: scaffolded engine passes conformance, CSP, stage boo
     const res = scaffoldCharacterApp({
       id: 'e2e-beacon',
       name: 'E2E Beacon',
-      tagline: 'Offline E2E verification character app.',
-      disclosure: 'E2E Beacon is an open-source AI agent character app.',
+      tagline: 'Offline E2E verification Hero Agent app.',
+      disclosure: 'E2E Beacon is an open-source Hero Agent powered by AI.',
       archetype: 'directory',
     });
 
@@ -730,7 +730,7 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
     id: 'ai-fibo-app',
     name: 'AI Fibo App',
     tagline: 'Tests briaFibo2 and Workers AI opt-in.',
-    disclosure: 'AI Fibo App is an open-source AI agent character app.',
+    disclosure: 'AI Fibo App is an open-source Hero Agent powered by AI.',
     assetPipelines: {
       optionalPaidAdapters: { briaFibo2: true },
     },
@@ -753,7 +753,7 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
     id: 'ai-fibo-app',
     name: 'AI Fibo App',
     tagline: 'Tests briaFibo2 and Workers AI opt-in.',
-    disclosure: 'AI Fibo App is an open-source AI agent character app.',
+    disclosure: 'AI Fibo App is an open-source Hero Agent powered by AI.',
     assetPipelines: { optionalPaidAdapters: { briaFibo2: true } },
     workersAi: { enabled: true, binding: 'CUSTOM_AI_2' },
   }).engineFiles['blueprints/ai-fibo-app.yaml'];
@@ -765,7 +765,7 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
     id: 'default-yaml-app',
     name: 'Default YAML App',
     tagline: 'Default blueprint omits workers_ai block.',
-    disclosure: 'Default YAML App is an open-source AI agent app.',
+    disclosure: 'Default YAML App is an open-source Hero Agent powered by AI.',
   }).engineFiles['blueprints/default-yaml-app.yaml'];
   assert.ok(defaultYaml.includes('bria_fibo2: false'));
   assert.equal(defaultYaml.includes('workers_ai:'), false);
@@ -793,7 +793,7 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
       id: 'bad-ai-app',
       name: 'Bad AI App',
       tagline: 'Rejects invalid Workers AI config.',
-      disclosure: 'Bad AI App is an open-source AI agent app.',
+      disclosure: 'Bad AI App is an open-source Hero Agent powered by AI.',
       workersAi: badWorkersAi,
     });
     assert.equal(badRes.ok, false, `expected failure for ${JSON.stringify(badWorkersAi)}`);
@@ -803,7 +803,7 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
     id: 'ai-tool-disabled',
     name: 'AI Tool Disabled',
     tagline: 'Allows ai_assist domain tool when Workers AI is off.',
-    disclosure: 'AI Tool Disabled is an open-source AI agent app.',
+    disclosure: 'AI Tool Disabled is an open-source Hero Agent powered by AI.',
     domainTools: ['ai_assist'],
   });
   assert.equal(aiToolWithoutOptIn.ok, true, aiToolWithoutOptIn.errors.join('; '));
@@ -812,7 +812,7 @@ test('validateBlueprint validates briaFibo2 and workersAi fields, bindings, and 
     id: 'ai-tool-collision',
     name: 'AI Tool Collision',
     tagline: 'Rejects ai_assist domain tool when Workers AI is enabled.',
-    disclosure: 'AI Tool Collision is an open-source AI agent app.',
+    disclosure: 'AI Tool Collision is an open-source Hero Agent powered by AI.',
     domainTools: ['ai_assist'],
     workersAi: { enabled: true },
   });
@@ -825,7 +825,7 @@ test('workersAi opt-in emits strict JSON binding and auth-guards env.AI calls', 
     id: 'guarded-ai-app',
     name: 'Guarded AI App',
     tagline: 'Auth-guards Cloudflare Workers AI binding.',
-    disclosure: 'Guarded AI App is an open-source AI agent app.',
+    disclosure: 'Guarded AI App is an open-source Hero Agent powered by AI.',
     workersAi: {
       enabled: true,
       binding: 'EDGE_AI',
@@ -987,7 +987,7 @@ test('offline workspace-symlink E2E: stage UI (click-to-load, theme, audio bus, 
       id: 'stage-v14-e2e',
       name: 'Stage V14 E2E',
       tagline: 'Offline V1.4 E2E stage, Workers AI, and Store validation.',
-      disclosure: 'Stage V14 E2E is an open-source AI agent character app.',
+      disclosure: 'Stage V14 E2E is an open-source Hero Agent powered by AI.',
       archetype: 'workflow',
       workersAi: { enabled: true },
     });
@@ -1294,7 +1294,7 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
     id: 'stage-gl-advanced',
     name: 'Stage GL Advanced',
     tagline: 'Verifies scene graph transforms, multi-primitive meshes, and 32-bit indices.',
-    disclosure: 'Stage GL Advanced is an open-source AI agent app.',
+    disclosure: 'Stage GL Advanced is an open-source Hero Agent powered by AI.',
   });
   const glUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(res.engineFiles['game/public/stage-gl.mjs'])}`;
   const { parseGlb, setupStageGl, drawStageGl } = await import(glUrl);

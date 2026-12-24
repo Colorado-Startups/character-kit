@@ -1,4 +1,4 @@
-//! Shared Tauri 2 plugin providing the 30 standard native commands across all character apps.
+//! Shared Tauri 2 plugin providing the 30 standard native commands across all Hero Agent apps.
 //!
 //! Host apps must also register companion plugins `tauri_plugin_opener::init()` (used by
 //! `cf_connect` and `oauth_loopback_start`) and `tauri_plugin_dialog::init()` (used by

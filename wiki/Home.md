@@ -1,6 +1,6 @@
 # Character Kit Wiki
 
-Shared base of the Colorado Startups character apps (`Apache-2.0`). Each app delivers one business function as a game while sharing setup plumbing, native security, Worker `/mcp`, shared game mechanics, app scaffolding, and release automation.
+Shared base of the Colorado Startups Hero Agent apps (`Apache-2.0`). Each app delivers one business function as a game while sharing setup plumbing, native security, Worker `/mcp`, shared game mechanics, app scaffolding, and release automation.
 
 ```mermaid
 flowchart TB

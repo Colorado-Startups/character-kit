@@ -29,7 +29,7 @@ function formatKitWorkflowRef(bp) {
  */
 export function generateBlueprintYaml(bp) {
   const lines = [
-    `# ${bp.name} (${bp.pronunciation}) Character App Blueprint`,
+    `# ${bp.name} (${bp.pronunciation}) Hero Agent Blueprint`,
     `id: ${yamlQuote(bp.id)}`,
     `name: ${yamlQuote(bp.name)}`,
     `pronunciation: ${yamlQuote(bp.pronunciation)}`,
@@ -458,7 +458,7 @@ function buildStageHtml(bp) {
 <body data-theme="light">
   <main class="shell">
     <header class="hero">
-      <p class="eyebrow">Colorado Startups Character App</p>
+      <p class="eyebrow">Colorado Startups Hero Agent</p>
       <h1>${safeName}</h1>
       <p class="tagline">${safeTagline}</p>
       <p class="disclosure">${safeDisclosure}</p>
