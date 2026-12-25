@@ -362,7 +362,7 @@ jobs:
         with:
           pattern: ${{ inputs.extra-release-artifact-pattern }}
           path: ${{ runner.temp }}/extra-release-assets
-          merge-multiple: true
+          merge-multiple: false
 
       - name: Attach downloaded Linux bundles to tag release
         env:
@@ -375,14 +375,13 @@ jobs:
           dest="$RUNNER_TEMP/release-assets"
           if [ -n "$EXTRA_PATTERN" ]; then
             extra_dest="$RUNNER_TEMP/extra-release-assets"
-            extra_count="$(find "$extra_dest" -type f | wc -l)"
-            if [ "$extra_count" -eq 0 ]; then
+            if [ ! -d "$extra_dest" ] || [ -z "$(find "$extra_dest" -type f -print -quit)" ]; then
               echo "::error::No extra release artifacts matched pattern '$EXTRA_PATTERN' for $TAG"
               exit 1
             fi
             while IFS= read -r -d '' f; do
-              base="$(basename "$f")"
-              if [ -e "$dest/$base" ]; then
+              base="$(basename -- "$f")"
+              if [ -e "$dest/$base" ] || [ -L "$dest/$base" ]; then
                 echo "::error::Extra release asset collides with existing asset: $base"
                 exit 1
               fi

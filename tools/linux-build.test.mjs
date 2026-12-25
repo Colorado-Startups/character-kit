@@ -21,6 +21,10 @@ test('linux-build.yml exposes Flatpak inputs and builds/verifies .flatpak bundle
   assert.match(raw, /build-x64:[\s\S]*?runs-on: ubuntu-24\.04\b/, 'build-x64 must pin ubuntu-24.04');
   const gstMatches = raw.match(/libgstreamer1\.0-0 gstreamer1\.0-plugins-base gstreamer1\.0-plugins-good/g) ?? [];
   assert.equal(gstMatches.length, 2, 'expected GStreamer runtime/plugin deps in both x64 and arm64 jobs');
+  assert.ok(raw.includes('if [ ! -d "$extra_dest" ] || [ -z "$(find "$extra_dest" -type f -print -quit)" ]'), 'must handle missing extra download dir cleanly');
+  assert.match(raw, /extra-release-assets\n\s+merge-multiple: false/, 'must keep extra artifacts separated to detect cross-artifact collisions');
+  assert.ok(raw.includes('basename -- "$f"'), 'must guard basename against leading-dash filenames');
+  assert.ok(raw.includes('[ -e "$dest/$base" ] || [ -L "$dest/$base" ]'), 'must guard against symlink collisions');
   assert.ok(raw.includes("No extra release artifacts matched pattern"), 'must guard against empty extra release artifacts');
   assert.ok(raw.includes('Extra release asset collides with existing asset'), 'must reject extra asset filename collisions');
 
