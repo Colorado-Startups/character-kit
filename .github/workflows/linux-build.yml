@@ -50,6 +50,10 @@ on:
         description: When true on a tag push, upload built Linux bundles to the GitHub Release
         type: boolean
         default: false
+      extra-release-artifact-pattern:
+        description: Optional extra workflow artifact glob pattern downloaded and merged into release assets before gh release create
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -72,7 +76,7 @@ jobs:
   build-x64:
     needs: validate
     if: ${{ contains(format(',{0},', inputs.architectures), ',x64,') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       APP_DIR: ${{ inputs.app-dir }}
@@ -101,7 +105,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64
+            libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64 \
+            libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - name: Install Flatpak build tools
         if: ${{ inputs.flatpak-manifest != '' }}
         run: |
@@ -235,7 +240,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64
+            libxdo-dev libssl-dev libgtk-3-dev patchelf libfuse2t64 \
+            libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - name: Install Flatpak build tools
         if: ${{ inputs.flatpak-manifest != '' }}
         run: |
@@ -351,14 +357,38 @@ jobs:
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.extra-release-artifact-pattern != '' }}
+        with:
+          pattern: ${{ inputs.extra-release-artifact-pattern }}
+          path: ${{ runner.temp }}/extra-release-assets
+          merge-multiple: true
+
       - name: Attach downloaded Linux bundles to tag release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
+          EXTRA_PATTERN: ${{ inputs.extra-release-artifact-pattern }}
         run: |
           set -euo pipefail
           dest="$RUNNER_TEMP/release-assets"
+          if [ -n "$EXTRA_PATTERN" ]; then
+            extra_dest="$RUNNER_TEMP/extra-release-assets"
+            extra_count="$(find "$extra_dest" -type f | wc -l)"
+            if [ "$extra_count" -eq 0 ]; then
+              echo "::error::No extra release artifacts matched pattern '$EXTRA_PATTERN' for $TAG"
+              exit 1
+            fi
+            while IFS= read -r -d '' f; do
+              base="$(basename "$f")"
+              if [ -e "$dest/$base" ]; then
+                echo "::error::Extra release asset collides with existing asset: $base"
+                exit 1
+              fi
+              cp -- "$f" "$dest/$base"
+            done < <(find "$extra_dest" -type f -print0)
+          fi
           assets=()
           while IFS= read -r -d '' f; do
             assets+=("$f")
