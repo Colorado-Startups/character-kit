@@ -525,3 +525,45 @@ test("stripRustCfgTest ignores #[cfg(test)] TcpListener binds when measuring lis
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("measure expands DUAL_SPEC_PROTOCOL_VERSIONS alongside LATEST_PROTOCOL_VERSION and literal versions", () => {
+  const root = mkdtempSync(join(tmpdir(), "family-report-dual-spec-"));
+  try {
+    makeRepo(root, "Combined App", "https://github.com/example/combined-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "Combined", "https://github.com/example/combined.git", {
+      "worker/src/mcp.ts": 'import { DUAL_SPEC_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION } from "@colorado-startups/character-kit/worker";\nvoid DUAL_SPEC_PROTOCOL_VERSIONS; void LATEST_PROTOCOL_VERSION;\n',
+      "evals/harness.ts": 'export const protocolVersion = "2026-07-28";\n',
+    });
+    makeRepo(root, "RequireOrder App", "https://github.com/example/reqorder-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "RequireOrder", "https://github.com/example/reqorder.git", {
+      "worker/src/mcp.ts": 'const { LATEST_PROTOCOL_VERSION, DUAL_SPEC_PROTOCOL_VERSIONS } = require("@colorado-startups/character-kit/worker");\nvoid LATEST_PROTOCOL_VERSION; void DUAL_SPEC_PROTOCOL_VERSIONS;\n',
+      "evals/harness.ts": 'export const protocolVersion = "2026-07-28";\n',
+    });
+    makeRepo(root, "Aliased App", "https://github.com/example/aliased-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "Aliased", "https://github.com/example/aliased.git", {
+      "worker/src/mcp.ts": 'import { LATEST_PROTOCOL_VERSION, DUAL_SPEC_PROTOCOL_VERSIONS as SUPPORTED } from "@colorado-startups/character-kit/worker";\nvoid LATEST_PROTOCOL_VERSION; void SUPPORTED;\n',
+      "src/probe.ts": 'export const v = "2025-11-25";\n',
+    });
+    makeRepo(root, "LatestOnly App", "https://github.com/example/latestonly-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "LatestOnly", "https://github.com/example/latestonly.git", {
+      "worker/src/mcp.ts": 'import { LATEST_PROTOCOL_VERSION } from "@colorado-startups/character-kit/worker";\nvoid LATEST_PROTOCOL_VERSION;\n',
+      "src/probe.ts": 'export const v = "2025-11-25";\n',
+    });
+    const report = measure(discover(root, "origin/main"), { ref: "origin/main", suffix: "-app" });
+    const allFive = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"];
+    assert.deepEqual(report.detail.version_sets.combined, allFive);
+    assert.deepEqual(report.detail.version_sets.reqorder, allFive);
+    assert.deepEqual(report.detail.version_sets.aliased, allFive);
+    assert.deepEqual(report.detail.version_sets.latestonly, ["2025-11-25", "2026-07-28"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

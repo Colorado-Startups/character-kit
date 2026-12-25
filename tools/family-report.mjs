@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DUAL_SPEC_PROTOCOL_VERSIONS, SUPPORTED_PROTOCOL_VERSIONS } from "../packages/worker/mcp.mjs";
+import { DUAL_SPEC_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "../packages/worker/mcp.mjs";
 
 /** AI clients a list would name. Each value is a case-insensitive extended regex. */
 export const CLIENTS = {
@@ -836,8 +836,9 @@ function tokenizeJs(source, { jsx = false } = {}) {
   return tokens;
 }
 
-function destructuringSelectsDualSpec(tokens, closeBraceIdx) {
-  if (closeBraceIdx < 0 || tokens[closeBraceIdx]?.type !== "p" || tokens[closeBraceIdx].value !== "}") return false;
+function destructuringDualSpecFlags(tokens, closeBraceIdx) {
+  const flags = { dualSpec: false, dualSpecList: false };
+  if (closeBraceIdx < 0 || tokens[closeBraceIdx]?.type !== "p" || tokens[closeBraceIdx].value !== "}") return flags;
   let depth = 1;
   let start = closeBraceIdx - 1;
   while (start >= 0 && depth > 0) {
@@ -847,7 +848,7 @@ function destructuringSelectsDualSpec(tokens, closeBraceIdx) {
     if (depth === 0) break;
     start--;
   }
-  if (depth !== 0) return false;
+  if (depth !== 0) return flags;
   let inner = 0;
   let atKey = true;
   for (let p = start + 1; p < closeBraceIdx; p++) {
@@ -860,11 +861,14 @@ function destructuringSelectsDualSpec(tokens, closeBraceIdx) {
       continue;
     }
     if (inner === 0 && atKey && (t.type === "id" || t.type === "str")) {
-      if (DUAL_SPEC_EXPORTS.has(t.value)) return true;
+      if (DUAL_SPEC_EXPORTS.has(t.value)) {
+        flags.dualSpec = true;
+        if (t.value === "DUAL_SPEC_PROTOCOL_VERSIONS") flags.dualSpecList = true;
+      }
       atKey = false;
     }
   }
-  return false;
+  return flags;
 }
 
 const GROUPING_PREFIX_KEYWORDS = new Set([
@@ -884,21 +888,27 @@ const GROUPING_PREFIX_KEYWORDS = new Set([
   "instanceof",
 ]);
 
-function memberSelectsDualSpec(tokens, startIdx) {
+function memberDualSpecExport(tokens, startIdx) {
   const t0 = tokens[startIdx];
   const t1 = tokens[startIdx + 1];
   const isOptDot = t0?.type === "p" && t0.value === "?" && t1?.type === "p" && t1.value === ".";
   const t2 = tokens[startIdx + 2];
   if (isOptDot) {
-    if (t2?.type === "id" && DUAL_SPEC_EXPORTS.has(t2.value)) return true;
+    if (t2?.type === "id" && DUAL_SPEC_EXPORTS.has(t2.value)) return t2.value;
     const t3 = tokens[startIdx + 3];
     const t4 = tokens[startIdx + 4];
-    return t2?.type === "p" && t2.value === "[" && t3?.type === "str" && DUAL_SPEC_EXPORTS.has(t3.value) && t4?.type === "p" && t4.value === "]";
+    if (t2?.type === "p" && t2.value === "[" && t3?.type === "str" && DUAL_SPEC_EXPORTS.has(t3.value) && t4?.type === "p" && t4.value === "]") {
+      return t3.value;
+    }
+    return null;
   }
   if (t0?.type === "p" && t0.value === "." && t1?.type === "id" && DUAL_SPEC_EXPORTS.has(t1.value)) {
-    return true;
+    return t1.value;
   }
-  return t0?.type === "p" && t0.value === "[" && t1?.type === "str" && DUAL_SPEC_EXPORTS.has(t1.value) && t2?.type === "p" && t2.value === "]";
+  if (t0?.type === "p" && t0.value === "[" && t1?.type === "str" && DUAL_SPEC_EXPORTS.has(t1.value) && t2?.type === "p" && t2.value === "]") {
+    return t1.value;
+  }
+  return null;
 }
 
 function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
@@ -908,6 +918,7 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
   let parenDepth = 0;
   let imported = false;
   let dualSpec = false;
+  let dualSpecList = false;
 
   for (let k = 0; k < tokens.length; k++) {
     const tok = tokens[k];
@@ -979,13 +990,18 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
             destructureResolved &&
             !continuesChain &&
             tokens[lhs]?.type === "p" &&
-            tokens[lhs].value === "=" &&
-            destructuringSelectsDualSpec(tokens, lhs - 1)
+            tokens[lhs].value === "="
           ) {
-            dualSpec = true;
+            const flags = destructuringDualSpecFlags(tokens, lhs - 1);
+            if (flags.dualSpec) dualSpec = true;
+            if (flags.dualSpecList) dualSpecList = true;
           }
-          if (memberResolved && memberSelectsDualSpec(tokens, exprEnd + 1)) {
-            dualSpec = true;
+          if (memberResolved) {
+            const exportName = memberDualSpecExport(tokens, exprEnd + 1);
+            if (exportName) {
+              dualSpec = true;
+              if (exportName === "DUAL_SPEC_PROTOCOL_VERSIONS") dualSpecList = true;
+            }
           }
         }
         continue;
@@ -1037,6 +1053,7 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
                 if (specBraces === 1 && expectSpecName) {
                   if ((clauseTok.type === "id" || clauseTok.type === "str") && DUAL_SPEC_EXPORTS.has(clauseTok.value)) {
                     dualSpec = true;
+                    if (clauseTok.value === "DUAL_SPEC_PROTOCOL_VERSIONS") dualSpecList = true;
                   }
                   expectSpecName = false;
                 }
@@ -1048,7 +1065,7 @@ function scanKitSubpathImports(source, subpath, { jsx = false } = {}) {
       }
     }
   }
-  return { imported, dualSpec };
+  return { imported, dualSpec, dualSpecList };
 }
 
 /** Returns `true` when `source` imports or requires `@colorado-startups/character-kit/<subpath>`, ignoring comments, regexes, JSX text, and string literals. */
@@ -1278,23 +1295,29 @@ export function measure(repos, { ref, suffix }) {
   const kitImportFlags = (repo, subpath, pathSpecs = JS_TS_SOURCE) => {
     let imported = false;
     let dualSpec = false;
+    let dualSpecList = false;
     for (const filePath of grepFiles(repo, ref, `@colorado-startups/character-kit/${subpath}`, pathSpecs)) {
       const res = scanKitSubpathImports(git(repo.dir, ["show", `${ref}:${filePath}`]), subpath, {
         jsx: /\.[jt]sx$/i.test(filePath),
       });
       if (res.imported) imported = true;
       if (subpath === "worker" && res.imported && res.dualSpec) dualSpec = true;
+      if (subpath === "worker" && res.imported && res.dualSpecList) dualSpecList = true;
     }
-    return { imported, dualSpec };
+    return { imported, dualSpec, dualSpecList };
   };
   const onKit = products.filter(
     (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
   );
   const appUi = apps.filter((a) => kitImportFlags(a, "app").imported);
   const workerPkg = engines.filter((e) => kitImportFlags(e, "worker").imported);
-  const workerDualSpecSet = new Set(
-    engines.filter((e) => kitImportFlags(e, "worker", VERSION_JS_TS_SOURCE).dualSpec).map((e) => e.name),
-  );
+  const workerDualSpecSet = new Set();
+  const workerDualSpecListSet = new Set();
+  for (const e of engines) {
+    const flags = kitImportFlags(e, "worker", VERSION_JS_TS_SOURCE);
+    if (flags.dualSpec) workerDualSpecSet.add(e.name);
+    if (flags.dualSpecList) workerDualSpecListSet.add(e.name);
+  }
   const packPkg = engines.filter((e) => kitImportFlags(e, "pack").imported);
 
   const versionRe = MCP_VERSIONS.join("|");
@@ -1303,7 +1326,13 @@ export function measure(repos, { ref, suffix }) {
   for (const e of engines) {
     const found = versionSet(grepText(e, ref, versionRe, VERSION_SOURCE, ["-o"]));
     if (found.length > 0) {
-      versions[e.name] = found;
+      const combined = new Set(found);
+      if (workerDualSpecListSet.has(e.name)) {
+        for (const v of KIT_DUAL_SPEC_VERSIONS) combined.add(v);
+      } else if (workerDualSpecSet.has(e.name)) {
+        combined.add(LATEST_PROTOCOL_VERSION);
+      }
+      versions[e.name] = [...combined].sort();
     } else if (workerPkgSet.has(e.name)) {
       versions[e.name] = workerDualSpecSet.has(e.name) ? [...KIT_DUAL_SPEC_VERSIONS] : [...KIT_SUPPORTED_VERSIONS];
     } else {
