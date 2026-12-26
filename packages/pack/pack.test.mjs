@@ -8,8 +8,11 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   assertSafePublicUrl,
+  buildClaudeDirectorySubmission,
+  buildDirectoryPackage,
   buildM365Bundle,
   buildMcpbBundle,
+  buildOpenAiAppsManifest,
   buildOpenAiPluginBundle,
   buildServerJson,
   buildTeammatePack,
@@ -294,8 +297,24 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
     auth: { type: 'oauth', referenceId: 'vault-ref-1' },
     tools: sampleTools(),
   });
-  assert.equal(m365.manifestJson.manifestVersion, '1.19');
-  assert.equal(m365.declarativeAgentJson.version, 'v1.3');
+  assert.equal(m365.manifestJson.manifestVersion, '1.24');
+  assert.equal(m365.declarativeAgentJson.version, 'v1.4');
+  const m365Legacy = buildM365Bundle({
+    id: 'demo-app',
+    appId: '11111111-2222-4333-8444-555555555555',
+    name: 'Demo App',
+    shortDescription: 'Legacy schema compatibility check',
+    version: '1.0.0',
+    websiteUrl: 'https://demo.coloradostartups.org',
+    privacyUrl: 'https://coloradostartups.org/privacy/',
+    termsOfUseUrl: 'https://coloradostartups.org/terms/',
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    manifestVersion: '1.19',
+    declarativeAgentVersion: 'v1.3',
+    tools: sampleTools(),
+  });
+  assert.equal(m365Legacy.manifestJson.manifestVersion, '1.19');
+  assert.equal(m365Legacy.declarativeAgentJson.version, 'v1.3');
   assert.equal(m365.aiPluginJson.$schema, 'https://developer.microsoft.com/json-schemas/copilot/plugin/v2.4/schema.json');
   assert.equal(m365.aiPluginJson.schema_version, 'v2.4');
   assert.equal(m365.aiPluginJson.runtimes[0].auth.type, 'OAuthPluginVault');
@@ -514,4 +533,46 @@ test('buildTeammatePack emits deterministic SKILL.md, A2A v1.0 agent-card.json, 
     description: 'Desc',
     mcpUrl: 'https://deepseek.com/mcp',
   }), TypeError);
+});
+
+test('pack facade re-exports directory packagers from AAC and deletes local duplicates', () => {
+  for (const dup of ['./zip.mjs', './manifests.mjs', './cli.mjs']) {
+    assert.equal(existsSync(new URL(dup, import.meta.url)), false, `expected ${dup} to be deleted`);
+  }
+  const claude = buildClaudeDirectorySubmission({
+    name: 'Demo App',
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    privacyUrl: 'https://coloradostartups.org/privacy/',
+    tools: sampleTools(),
+  });
+  assert.equal(claude.toolTitlesVerified, true);
+
+  const openaiApps = buildOpenAiAppsManifest({
+    title: 'Demo App',
+    id: 'io.github.Colorado-Startups/demo',
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    privacyUrl: 'https://coloradostartups.org/privacy/',
+    termsUrl: 'https://coloradostartups.org/terms/',
+    tools: sampleTools(),
+  });
+  assert.equal(openaiApps.transport, 'streamable-http');
+
+  const dirPkg = buildDirectoryPackage({
+    slug: 'demo',
+    id: 'demo',
+    name: 'io.github.Colorado-Startups/demo',
+    title: 'Demo App',
+    description: 'Directory package check.',
+    version: '1.0.0',
+    websiteUrl: 'https://demo.coloradostartups.org',
+    repository: { url: 'https://github.com/Colorado-Startups/demo' },
+    remotes: [{ url: 'https://demo.coloradostartups.org/mcp' }],
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    privacyUrl: 'https://coloradostartups.org/privacy/',
+    termsUrl: 'https://coloradostartups.org/terms/',
+    clientIds: ['hermes', 'boodlebox'],
+    tools: sampleTools(),
+  });
+  assert.ok(dirPkg.clientConfigs.hermes);
+  assert.ok(dirPkg.clientConfigs.boodlebox);
 });

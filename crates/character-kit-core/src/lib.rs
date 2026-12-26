@@ -13,5 +13,6 @@ pub mod github;
 pub mod net;
 pub mod oauth;
 pub mod registry;
+mod registry_data;
 pub mod secrets;
 pub mod state;

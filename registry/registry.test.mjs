@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  AI_CLIENT_IDS,
   AI_CLIENTS,
   CHECKED_AT,
   CLIENT_TIERS,
@@ -11,12 +12,17 @@ import {
   EXCLUDED_OSS_MODEL_TOKENS,
   filterClientsForApp,
   getClient,
+  getOAuthProvider,
   getOssTool,
   getWorkersAiModel,
   groupClientsByTier,
+  groupOAuthProvidersByTier,
   isAllowedAiClient,
   isBlockedPrcHost,
+  isOAuthProviderId,
   listOssToolsByDomain,
+  OAUTH_PROVIDER_IDS,
+  OAUTH_PROVIDERS,
   OPTIONAL_PAID_ADAPTERS,
   OSS_CREATIVE_STACK,
   OSS_STACK_DOMAINS,
@@ -24,6 +30,7 @@ import {
   REGISTRY_VERSION,
   renderClientRecipe,
   resolveClientId,
+  validateOAuthProvidersRegistry,
   validateOssModelList,
   validateOssStackRegistry,
   validateRegistry,
@@ -40,13 +47,15 @@ import {
   validateWorkersAiRegistry as standaloneValidateWorkersAiRegistry,
 } from './workers-ai.mjs';
 
-test('registry/ai-clients.json validates cleanly with 19 non-PRC dated clients and refreshed lmstudio/ollama recipes', () => {
+test('re-exported AI clients registry validates cleanly with 20 non-PRC dated clients and 15 OAuth/OIDC providers', () => {
   const summary = validateRegistry();
-  assert.equal(summary.count, 19);
-  assert.equal(summary.checkedAt, '2026-12-17');
+  assert.equal(summary.count, 20);
+  assert.equal(summary.oauthProviderCount, 15);
+  assert.equal(summary.checkedAt, '2026-12-25');
   assert.equal(REGISTRY_VERSION, '1.0.0');
-  assert.equal(CHECKED_AT, '2026-12-17');
-  assert.equal(AI_CLIENTS.length, 19);
+  assert.equal(CHECKED_AT, '2026-12-25');
+  assert.equal(AI_CLIENTS.length, 20);
+  assert.equal(AI_CLIENT_IDS.length, 20);
   assert.equal(AI_CLIENTS[0]?.id, 'hermes');
   for (const client of AI_CLIENTS) {
     assert.ok(client.docUrl.startsWith('https://'));
@@ -60,23 +69,54 @@ test('registry/ai-clients.json validates cleanly with 19 non-PRC dated clients a
   assert.ok(groups['oss-team'].some((c) => c.id === 'openhands'));
   assert.ok(groups['oss-local'].some((c) => c.id === 'jan'));
   assert.ok(groups['oss-local'].some((c) => c.id === 'anythingllm'));
+  assert.ok(getClient('boodlebox'));
   assert.equal(getClient('openbot'), null);
 
   const lmstudio = getClient('lmstudio');
-  assert.equal(lmstudio?.checkedAt, '2026-12-17');
+  assert.equal(lmstudio?.checkedAt, '2026-12-25');
   const lmSteps = lmstudio?.stepsTemplate.join(' ') || '';
   assert.ok(lmSteps.includes('Streamable HTTP'));
   assert.ok(lmSteps.includes('OAuth loopback'));
   assert.ok(lmSteps.includes('mcp.json'));
 
   const ollama = getClient('ollama');
-  assert.equal(ollama?.checkedAt, '2026-12-17');
+  assert.equal(ollama?.checkedAt, '2026-12-25');
   const ollamaSteps = ollama?.stepsTemplate.join(' ') || '';
   assert.ok(ollamaSteps.includes('localhost:11434'));
   assert.ok(ollamaSteps.includes('OpenCode'));
   assert.ok(ollamaSteps.includes('Goose'));
   assert.ok(ollamaSteps.includes('LM Studio'));
   assert.ok(ollamaSteps.includes('ollmcp'));
+
+  // Re-exported OAuth/OIDC provider APIs from @colorado-startups/ai-application-connectors/registry.
+  assert.equal(OAUTH_PROVIDERS.length, 15);
+  assert.equal(OAUTH_PROVIDER_IDS.length, 15);
+  assert.equal(validateOAuthProvidersRegistry().count, 15);
+  assert.equal(isOAuthProviderId('github'), true);
+  assert.equal(getOAuthProvider('apple')?.clientAuth, 'apple_client_secret_jwt');
+  const oauthGroups = groupOAuthProvidersByTier();
+  assert.equal(oauthGroups.featured.length, 3);
+  assert.equal(oauthGroups['ai-app'].length, 5);
+  assert.equal(oauthGroups.community.length, 7);
+});
+
+test('duplicate registry/ai-clients.json is removed and Rust registry_data.rs matches installed AAC JSON', () => {
+  assert.equal(existsSync(new URL('./ai-clients.json', import.meta.url)), false);
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(Object.hasOwn(pkg.exports, './registry/ai-clients.json'), false);
+  assert.equal(pkg.exports['./registry/oss-stack.json'], './registry/oss-stack.json');
+  assert.equal(pkg.exports['./registry/workers-ai.json'], './registry/workers-ai.json');
+
+  const aacJson = JSON.parse(
+    readFileSync(
+      new URL('../node_modules/@colorado-startups/ai-application-connectors/registry/ai-clients.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  const rustSrc = readFileSync(new URL('../crates/character-kit-core/src/registry_data.rs', import.meta.url), 'utf8');
+  const match = /pub\(crate\) const AI_CLIENTS_JSON: &str = r#"([\s\S]*)"#;/.exec(rustSrc);
+  assert.ok(match, 'expected raw JSON string constant in crates/character-kit-core/src/registry_data.rs');
+  assert.deepEqual(JSON.parse(match[1]), aacJson);
 });
 
 test('aliases resolve cleanly and China-hosted platforms are blocked', () => {
