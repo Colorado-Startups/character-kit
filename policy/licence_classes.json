@@ -1,0 +1,89 @@
+{
+  "schema": "licence-classes/1",
+  "about": "The licence classes a licences.json entry may declare. Rules live here as data; policy/licence_policy.py reads this file and decides default, opt-in or refuse. Each class lists example licences for people to read; the self-test in licence_policy.py seeds its own cases. Named approvals under use-restricted follow decision 28 (read 2026-10-18). Named approvals under revenue-capped follow decision 36 Pragmatic Open-Source Standard (verified 2026-12-25). Sources: each example's own licence page, read 2026-10-18 by the orchestrator's research pass, and decision 36 verified 2026-12-25.",
+  "classes": {
+    "unrestricted": {
+      "meaning": "Commercial use of the model and its outputs with no revenue cap and no territory limit. Attribution or notice duties may apply.",
+      "examples": [
+        "apache-2.0",
+        "mit",
+        "bsd-3-clause",
+        "cc0-1.0",
+        "cc-by-4.0"
+      ],
+      "fallback": "default"
+    },
+    "use-restricted": {
+      "meaning": "Commercial use allowed, subject to a list of prohibited uses that the buyer must pass on (OpenRAIL family). approved_defaults: licence ids the maintainer has approved by name to ship on a default path (decision 28); each value is {\"version\", \"by\", \"date\"}; decide() approves only an entry whose version matches. Empty means every use-restricted licence stays opt-in.",
+      "examples": [
+        "openrail++",
+        "creativeml-openrail-m"
+      ],
+      "fallback": "opt-in",
+      "approved_defaults": {
+        "dinov3-license": {
+          "version": "Last Updated: August 19, 2025",
+          "by": "Colorado Startups maintainer",
+          "date": "2026-10-18"
+        }
+      }
+    },
+    "revenue-capped": {
+      "meaning": "Commercial use allowed only while the user's revenue stays under a stated cap. The entry must state revenue_cap_usd. pragmatic_oss_floor_usd sets the minimum ARR cap eligible for named default approval under decision 36 (early-stage Colorado startups under US$1M ARR). approved_defaults lists Pragmatic Open-Source licences approved by name; decide() returns default only when id, version, exact revenue_cap_usd (at or above pragmatic_oss_floor_usd), and any required duty flags (ai_label_required, attribution_required) match. Every other revenue-capped licence stays opt-in.",
+      "examples": [
+        "flux-kommunity-1.0 (US$5M)",
+        "ltx-2-community (US$10M)",
+        "stability-community (US$1M)",
+        "krea-2-community (US$1M)"
+      ],
+      "fallback": "opt-in",
+      "pragmatic_oss_floor_usd": 1000000,
+      "approved_defaults": {
+        "flux-kommunity-1.0": {
+          "version": "1.0",
+          "revenue_cap_usd": 5000000,
+          "by": "Colorado Startups maintainer (decision 36)",
+          "date": "2026-12-25"
+        },
+        "ltx-2-community": {
+          "version": "2.x",
+          "revenue_cap_usd": 10000000,
+          "ai_label_required": true,
+          "by": "Colorado Startups maintainer (decision 36)",
+          "date": "2026-12-25"
+        },
+        "stability-community": {
+          "version": "Stability AI Community License",
+          "revenue_cap_usd": 1000000,
+          "attribution_required": true,
+          "by": "Colorado Startups maintainer (decision 36)",
+          "date": "2026-12-25"
+        }
+      }
+    },
+    "territory-limited": {
+      "meaning": "The licence does not apply in named territories. The entry must list territory_excluded.",
+      "examples": [
+        "tencent-hunyuan-community (excludes EU, UK, South Korea)"
+      ],
+      "fallback": "refuse"
+    },
+    "noncommercial": {
+      "meaning": "The model may not be run for commercial purposes, whatever the licence says about outputs.",
+      "examples": [
+        "flux-1-dev-non-commercial",
+        "flux-non-commercial",
+        "circlestone-non-commercial (Anima)",
+        "cc-by-nc-4.0"
+      ],
+      "fallback": "refuse"
+    },
+    "unstated": {
+      "meaning": "The publisher states no licence.",
+      "examples": [
+        "no licence file on the repository"
+      ],
+      "fallback": "refuse"
+    }
+  }
+}
