@@ -1,4 +1,4 @@
-# Founder Packages on Crusoe Cloud: runbook
+# Character Kit creative packages on Crusoe Cloud: runbook
 
 *Written 2026-10-18 by lane fp-base. Everything about Crusoe below comes from Crusoe's own pages, read on
 2026-10-18: crusoe.ai/cloud/pricing, the VM overview and managing-VMs pages and the CLI reference at

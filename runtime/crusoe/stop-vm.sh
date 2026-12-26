@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop a Founder Packages VM on Crusoe Cloud. Your disk keeps everything for next time.
+# Stop a Character Kit creative packages VM on Crusoe Cloud. Your disk keeps everything for next time.
 #
 #   bash crusoe/stop-vm.sh <vm name>
 #

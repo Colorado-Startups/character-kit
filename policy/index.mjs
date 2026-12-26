@@ -44,6 +44,12 @@ export function loadLicenceClasses(path = DEFAULT_CLASSES_PATH) {
   return parsed.classes;
 }
 
+function hasTerritoryExcluded(value) {
+  if (Array.isArray(value)) return value.length > 0;
+  if (value && typeof value === 'object') return Object.keys(value).length > 0;
+  return Boolean(value);
+}
+
 /**
  * Returns "default", "opt-in", or "refuse" for a licences.json entry.
  * Mirrors policy/licence_policy.py decide() identically.
@@ -63,13 +69,13 @@ export function decideLicence(entry, classes = null) {
   if (cls === 'revenue-capped' && !isNonNegFiniteNumber(entry.revenue_cap_usd)) {
     return 'refuse';
   }
-  if (cls === 'territory-limited' && !entry.territory_excluded) {
+  if (cls === 'territory-limited' && !hasTerritoryExcluded(entry.territory_excluded)) {
     return 'refuse';
   }
   if (cls !== 'revenue-capped' && entry.revenue_cap_usd !== undefined && entry.revenue_cap_usd !== null) {
     return 'refuse';
   }
-  if (cls !== 'territory-limited' && entry.territory_excluded) {
+  if (cls !== 'territory-limited' && hasTerritoryExcluded(entry.territory_excluded)) {
     return 'refuse';
   }
 

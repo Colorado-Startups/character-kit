@@ -104,11 +104,14 @@ test('shipped licence_classes.json approves Decision 36 roster defaults and refu
   assert.equal(decideLicence({ id: 'fibo-2.0-hf', class: 'noncommercial' }, classes), 'refuse');
   assert.equal(decideLicence({ id: 'qwen-image-2.1', class: 'noncommercial' }, classes), 'refuse');
   assert.equal(decideLicence({ id: 'voxtral', class: 'noncommercial' }, classes), 'refuse');
-  // Parity with Python truthiness for non-array territory_excluded & non-string id
+  // Parity with Python truthiness for empty/non-array territory_excluded & non-string id
+  assert.equal(decideLicence({ class: 'unrestricted', territory_excluded: [] }, classes), 'default');
+  assert.equal(decideLicence({ class: 'unrestricted', territory_excluded: {} }, classes), 'default');
   assert.equal(decideLicence({ class: 'unrestricted', territory_excluded: 'EU' }, classes), 'refuse');
   assert.equal(decideLicence({ class: 'unrestricted', territory_excluded: true }, classes), 'refuse');
   assert.equal(decideLicence({ class: 'unrestricted', territory_excluded: { EU: 1 } }, classes), 'refuse');
   assert.equal(decideLicence({ class: 'use-restricted', id: 123, version: 'v1' }, classes), 'opt-in');
+  assert.equal(decideLicence({ class: 'use-restricted', id: ['dinov3-license'], version: 'v1' }, classes), 'opt-in');
 });
 
 test('MODEL_WEIGHT_EXTENSIONS blocks all 15 weight formats and python3 licence_policy.py --self-test passes', () => {

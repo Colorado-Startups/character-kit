@@ -59,14 +59,16 @@ def decide(entry: dict, classes: dict | None = None) -> str:
     # the maintainer may approve a named use-restricted licence as a default (decision 28).
     if cls == "use-restricted":
         approved = classes[cls].get("approved_defaults", {})
-        record = approved.get(entry.get("id")) if isinstance(approved, dict) else None
+        entry_id = entry.get("id")
+        record = approved.get(entry_id) if isinstance(approved, dict) and isinstance(entry_id, str) else None
         if isinstance(record, dict) and record.get("version") and record.get("version") == entry.get("version"):
             return "default"
-    # the maintainer may approve named Pragmatic Open-Source revenue-capped licences as defaults (decision 36).
+    # The maintainer may approve named Pragmatic Open-Source revenue-capped licences as defaults (decision 36).
     elif cls == "revenue-capped":
         floor = classes[cls].get("pragmatic_oss_floor_usd")
         approved = classes[cls].get("approved_defaults", {})
-        record = approved.get(entry.get("id")) if isinstance(approved, dict) else None
+        entry_id = entry.get("id")
+        record = approved.get(entry_id) if isinstance(approved, dict) and isinstance(entry_id, str) else None
         if (
             isinstance(record, dict)
             and _is_nonneg_number(floor)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a Founder Packages VM on Crusoe Cloud, from your own computer, with the crusoe CLI.
+# Create a Character Kit creative packages VM on Crusoe Cloud, from your own computer, with the crusoe CLI.
 #
 #   NAME=fp-brand-kit TYPE=l40s-48gb.1x bash crusoe/create-vm.sh
 #

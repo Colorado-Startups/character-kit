@@ -88,7 +88,7 @@ A model file can come from a pinned third-party conversion of a publisher's weig
 
 ### 3.3 DINOv3 in 3D Mockups (decision 28)
 
-Decision 28 lets the maintainer approve one named use-restricted licence, by version, for a default path. the maintainer approved
+Decision 28 lets the maintainer approve one named use-restricted licence, by version, for a default path. The maintainer approved
 DINOv3 on 2026-10-18, for the version "Last Updated: August 19, 2025" only (decision 28). A new version of the
 licence needs a new approval; until then the new version stays opt-in under decision 10.
 

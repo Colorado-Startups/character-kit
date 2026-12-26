@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Founder Packages: the crusoe CLI calls every script here shares. Sourced by create-vm.sh, stop-vm.sh,
+# Character Kit creative packages: the crusoe CLI calls every script here shares. Sourced by create-vm.sh, stop-vm.sh,
 # delete-vm.sh and launcher/launch.sh; it runs nothing by itself.
 #
 # Every command is from Crusoe's CLI reference (docs.crusoecloud.com/reference/cli, read 2026-10-18). JSON comes

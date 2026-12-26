@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Founder Packages: the one command. Colorado Startups, Ltd., coloradostartups.org.
+# Character Kit creative packages: the one command. Colorado Startups, Ltd., coloradostartups.org.
 #
 #   bash launcher/launch.sh                       create the VM, copy this package, ask for the licences, install
 #   bash launcher/launch.sh --name <vm name>      reconnect to a VM this launcher made (after a stop, or a closed laptop)
@@ -81,7 +81,7 @@ for d in "$ROOT"/packages/*/; do
   [ -f "$d/$id-script.sh" ] && [ -f "$d/manifest.json" ] && IDS="$IDS $id"
 done
 IDS="${IDS# }"
-[ -n "$IDS" ] || fp_die "no package in $ROOT/packages: run this from an unzipped Founder Package"
+[ -n "$IDS" ] || fp_die "no package in $ROOT/packages: run this from an unzipped creative package"
 set -- $IDS
 if [ "$#" = 1 ]; then BUNDLE="$1"; else BUNDLE="founder-starter"; fi
 STEM="$BUNDLE-crusoe"

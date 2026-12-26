@@ -1,5 +1,5 @@
 #!/bin/bash
-# Founder Packages on Crusoe Cloud: the VM's startup script. Colorado Startups, Ltd., coloradostartups.org.
+# Character Kit creative packages on Crusoe Cloud: the VM's startup script. Colorado Startups, Ltd., coloradostartups.org.
 #
 # launcher/launch.sh gives this file to the VM as its Crusoe lifecycle startup script (CLI: --startup-script;
 # console: "Startup script"). Crusoe runs it as root on EVERY boot, after the network is up. It is idempotent:

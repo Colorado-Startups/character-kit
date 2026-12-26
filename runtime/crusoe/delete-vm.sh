@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Delete a Founder Packages VM and its persistent disk, after you type the VM's name. Nothing on the disk survives.
+# Delete a Character Kit creative packages VM and its persistent disk, after you type the VM's name. Nothing on the disk survives.
 #
 #   bash crusoe/delete-vm.sh <vm name> [disk name]       the disk defaults to <vm name>-workspace
 #   KEEP_DISK=1 bash crusoe/delete-vm.sh <vm name>       delete the VM, keep the disk (it still bills)

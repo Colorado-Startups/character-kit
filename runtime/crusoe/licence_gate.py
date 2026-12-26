@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The licence gate of a Founder Package: every model licence, shown and accepted before anything downloads.
+"""The licence gate of a creative package: every model licence, shown and accepted before anything downloads.
 
     python3 licence_gate.py <package dir> <package id> <state dir> install|--latest|--check|licences -- <MODELS row>...
     python3 licence_gate.py --self-test
