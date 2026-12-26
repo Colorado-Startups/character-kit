@@ -10,7 +10,7 @@
 # disk and the /workspace disk: bash crusoe/delete-vm.sh <vm name>.
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=crusoe/crusoe-cli.sh
+# shellcheck source=crusoe-cli.sh
 . "$HERE/crusoe-cli.sh"
 
 NAME="${1:-}"

@@ -12,7 +12,7 @@ export const LICENCE_DECISIONS = Object.freeze(['default', 'opt-in', 'refuse']);
 
 /**
  * The 15 model-weight file extensions blocked from Git repositories
- * (migrated from founder-packages tools/check_rules.json under Decision 37).
+ * (migrated from the upstream creative package repository tools/check_rules.json under Decision 37).
  */
 export const MODEL_WEIGHT_EXTENSIONS = Object.freeze([
   '.safetensors',
@@ -63,20 +63,20 @@ export function decideLicence(entry, classes = null) {
   if (cls === 'revenue-capped' && !isNonNegFiniteNumber(entry.revenue_cap_usd)) {
     return 'refuse';
   }
-  if (cls === 'territory-limited' && (!Array.isArray(entry.territory_excluded) || entry.territory_excluded.length === 0)) {
+  if (cls === 'territory-limited' && !entry.territory_excluded) {
     return 'refuse';
   }
   if (cls !== 'revenue-capped' && entry.revenue_cap_usd !== undefined && entry.revenue_cap_usd !== null) {
     return 'refuse';
   }
-  if (cls !== 'territory-limited' && Array.isArray(entry.territory_excluded) && entry.territory_excluded.length > 0) {
+  if (cls !== 'territory-limited' && entry.territory_excluded) {
     return 'refuse';
   }
 
   const classSpec = map[cls];
   if (cls === 'use-restricted') {
     const approved = classSpec.approved_defaults;
-    const record = approved && typeof approved === 'object' && Object.hasOwn(approved, entry.id)
+    const record = approved && typeof approved === 'object' && typeof entry.id === 'string' && Object.hasOwn(approved, entry.id)
       ? approved[entry.id]
       : null;
     if (record && typeof record === 'object' && record.version && record.version === entry.version) {
@@ -85,7 +85,7 @@ export function decideLicence(entry, classes = null) {
   } else if (cls === 'revenue-capped') {
     const floor = classSpec.pragmatic_oss_floor_usd;
     const approved = classSpec.approved_defaults;
-    const record = approved && typeof approved === 'object' && Object.hasOwn(approved, entry.id)
+    const record = approved && typeof approved === 'object' && typeof entry.id === 'string' && Object.hasOwn(approved, entry.id)
       ? approved[entry.id]
       : null;
     if (

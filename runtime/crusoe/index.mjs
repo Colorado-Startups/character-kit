@@ -13,6 +13,7 @@ export const CRUSOE_L40S_SPEC = Object.freeze({
 });
 
 const VM_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/;
+const KNOWN_HOSTS_DIR_RE = /^[A-Za-z0-9._/~-]+$/;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 /**
@@ -62,6 +63,9 @@ export function buildSshTunnelCommand(vmName, publicIp, knownHostsDir = 'launche
   let cleanDir = String(knownHostsDir || 'launcher').trim();
   while (cleanDir.endsWith('/')) {
     cleanDir = cleanDir.slice(0, -1);
+  }
+  if (!KNOWN_HOSTS_DIR_RE.test(cleanDir) || cleanDir.includes('..')) {
+    throw new TypeError(`Invalid knownHostsDir: ${cleanDir}`);
   }
   return `ssh -N -L 8188:127.0.0.1:8188 -o UserKnownHostsFile=${cleanDir}/.known_hosts-${cleanVm} ubuntu@${cleanIp}`;
 }

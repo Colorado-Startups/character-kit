@@ -11,7 +11,7 @@
 # it stops with exit 3 and deletes nothing; an error is never read as "nothing to delete".
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=crusoe/crusoe-cli.sh
+# shellcheck source=crusoe-cli.sh
 . "$HERE/crusoe-cli.sh"
 
 NAME="${1:-}"

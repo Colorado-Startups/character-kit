@@ -7,7 +7,7 @@
 ComfyUI Base runs this as its `base_licences` stage (lib/25-licences.sh), after the token check and before the
 install changes anything. The base passes the package's MODELS rows from memory, so the gate checks exactly the
 rows the base is about to download. It reads licences.json beside the package script (schema/licences.schema.json
-in the founder-packages repository) and shows every licence that covers a row and is not accepted yet.
+in Colorado-Startups/character-kit) and shows every licence that covers a row and is not accepted yet.
 
   at a terminal       type accept, or anything else to stop
   with no terminal    ACCEPT_LICENCES="<id> <id> ..." in the environment, naming every licence the gate asks about
@@ -30,10 +30,11 @@ licences.json is missing, unreadable, malformed, names another package, or leave
 fails closed on purpose: an install must never download under terms nobody was shown. Exit 2: usage.
 
 Standard library only, Python 3.8 or newer, so it runs under the system python before any venv exists.
-Source: Colorado-Startups/character-kit runtime/crusoe/licence_gate.py (migrated from founder-packages under Decision 37).
+Source: Colorado-Startups/character-kit runtime/crusoe/licence_gate.py (migrated from the upstream creative package repository under Decision 37).
 """
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -135,8 +136,10 @@ def load_licences(pkg_dir, pkg_id):
             if key in lic and not isinstance(lic[key], bool):
                 raise Unsound("%s: %r must be true or false" % (where, key))
         if "revenue_cap_usd" in lic and (isinstance(lic["revenue_cap_usd"], bool)
-                                         or not isinstance(lic["revenue_cap_usd"], (int, float))):
-            raise Unsound("%s: revenue_cap_usd must be a number" % where)
+                                         or not isinstance(lic["revenue_cap_usd"], (int, float))
+                                         or not math.isfinite(lic["revenue_cap_usd"])
+                                         or lic["revenue_cap_usd"] < 0):
+            raise Unsound("%s: revenue_cap_usd must be a non-negative finite number" % where)
         if "text" in lic and (not isinstance(lic["text"], str) or not lic["text"].strip()):
             raise Unsound("%s: 'text' must be the licence's full text, a non-empty string" % where)
     return data, lics

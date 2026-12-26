@@ -1,4 +1,4 @@
-> **DRAFT for Paul and counsel.** Not legal advice. Not tax advice. Counsel reviews this script before voice cloning ships (decision 30).
+> **DRAFT for the maintainer and counsel.** Not legal advice. Not tax advice. Counsel reviews this script before voice cloning ships (decision 30).
 
 # Voice consent script (recorded statement)
 

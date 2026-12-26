@@ -56,13 +56,13 @@ def decide(entry: dict, classes: dict | None = None) -> str:
         return "refuse"
     if cls != "territory-limited" and entry.get("territory_excluded"):
         return "refuse"
-    # Paul may approve a named use-restricted licence as a default (decision 28).
+    # the maintainer may approve a named use-restricted licence as a default (decision 28).
     if cls == "use-restricted":
         approved = classes[cls].get("approved_defaults", {})
         record = approved.get(entry.get("id")) if isinstance(approved, dict) else None
         if isinstance(record, dict) and record.get("version") and record.get("version") == entry.get("version"):
             return "default"
-    # Paul may approve named Pragmatic Open-Source revenue-capped licences as defaults (decision 36).
+    # the maintainer may approve named Pragmatic Open-Source revenue-capped licences as defaults (decision 36).
     elif cls == "revenue-capped":
         floor = classes[cls].get("pragmatic_oss_floor_usd")
         approved = classes[cls].get("approved_defaults", {})

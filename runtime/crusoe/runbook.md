@@ -67,7 +67,7 @@ the OS disk US$10.24 a month, while they exist.
    and delete commands. A closed laptop does not stop the install: `bash launcher/launch.sh --name <vm>` follows it
    again.
 
-The status line is `/var/lib/founder-packages/status`: `<UTC time> <STATE> <message>`, where STATE is one of
+The status line is `/var/lib/character-kit/status`: `<UTC time> <STATE> <message>`, where STATE is one of
 `MOUNTING DRIVER TOOLCHAIN WAITING-ZIP EXTRACTING BASE PACKAGE WAITING-LICENCES BOOTING READY STOPPED`. The full log
 is `/var/log/fp-startup.log`.
 
@@ -97,7 +97,7 @@ a VM deletes an attached persistent disk, so the script checks and deletes the d
 
 ## 6. Measured on Crusoe
 
-*Empty until the first run (decision 11: one Crusoe end-to-end run of brand-kit, after Paul's yes). Fill every row;
+*Empty until the first run (decision 11: one Crusoe end-to-end run of brand-kit, after the maintainer's yes). Fill every row;
 a row that did not run says so.*
 
 | item | result | date |

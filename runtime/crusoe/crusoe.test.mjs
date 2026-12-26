@@ -49,6 +49,8 @@ test('Crusoe l40s-48gb.1x disk sizing, cost estimation, and SSH tunnel command',
   );
   assert.throws(() => buildSshTunnelCommand('bad vm; rm -rf /', '203.0.113.10'));
   assert.throws(() => buildSshTunnelCommand('fp-magelin', '999.0.0.1'));
+  assert.throws(() => buildSshTunnelCommand('fp-magelin', '203.0.113.10', '/tmp/bad dir;id'));
+  assert.throws(() => buildSshTunnelCommand('fp-magelin', '203.0.113.10', '../escape'));
 });
 
 test('all 5 Creative Hero Agents fit 48 GB VRAM and pass decideLicence() === default', () => {

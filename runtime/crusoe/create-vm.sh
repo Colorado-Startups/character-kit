@@ -17,7 +17,7 @@
 # says "Call crusoe compute vms start on the created VM before accessing it." The VM bills from the moment it runs.
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-# shellcheck source=crusoe/crusoe-cli.sh
+# shellcheck source=crusoe-cli.sh
 . "$HERE/crusoe-cli.sh"
 
 NAME="${NAME:-}"

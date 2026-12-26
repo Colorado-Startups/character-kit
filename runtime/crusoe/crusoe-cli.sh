@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Founder Packages: the crusoe CLI calls every script here shares. Sourced by create-vm.sh, stop-vm.sh,
 # delete-vm.sh and launcher/launch.sh; it runs nothing by itself.
 #

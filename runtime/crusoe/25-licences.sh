@@ -1,5 +1,6 @@
+# shellcheck shell=bash
 # ComfyUI Base, Colorado Startups edition: the licence gate as a base stage.
-# Source: build/edition/25-licences.sh in the founder-packages repository. build/make_base.py copies it into
+# Source: build/edition/25-licences.sh in Colorado-Startups/character-kit. build/make_base.py copies it into
 # base/lib/ and adds two calls to the source library; never edit the copy.
 #   base_run      calls base_licences after the token check and before base_update_comfyui, so every package
 #                 shows its model licences and downloads nothing until they are accepted

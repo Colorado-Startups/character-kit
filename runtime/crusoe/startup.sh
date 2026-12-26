@@ -17,7 +17,7 @@
 #   bash startup.sh accept      at a terminal: each package's licences, shown and recorded; installs nothing
 #   bash startup.sh status      print the status line
 #
-# Progress: tail -f /var/log/fp-startup.log. The status line: /var/lib/founder-packages/status
+# Progress: tail -f /var/log/fp-startup.log. The status line: /var/lib/character-kit/status
 #
 # Reach ComfyUI from your own computer (Crusoe's default firewall opens ssh and nothing else, and ComfyUI has no login):
 #   ssh -N -L 8188:127.0.0.1:8188 ubuntu@<the VM's public IP>      then open http://localhost:8188
@@ -39,7 +39,7 @@ DRIVER_AUTOINSTALL="${DRIVER_AUTOINSTALL:-1}"   # 1: install driver DRIVER_MIN f
 DISK_DEV="${DISK_DEV:-}"                        # empty: find the one unmounted vd[b-z] disk
 HF_TOKEN="${HF_TOKEN:-}"                        # optional: lifts the anonymous Hugging Face rate limit
 LOG="/var/log/fp-startup.log"
-STATE_DIR="/var/lib/founder-packages"           # on the OS disk, so the status exists before /workspace is mounted
+STATE_DIR="/var/lib/character-kit"           # on the OS disk, so the status exists before /workspace is mounted
 LOCK="/run/fp-startup.lock"
 # FP_STARTUP_LIB=1: source this file for its functions and run nothing (tests/fp-base drives the functions one by
 # one). Crusoe never sets it.

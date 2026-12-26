@@ -1,4 +1,4 @@
-> **DRAFT for Paul and counsel.** Not legal advice. Not tax advice. Section 4 carries an open question for counsel.
+> **DRAFT for the maintainer and counsel.** Not legal advice. Not tax advice. Section 4 carries an open question for counsel.
 
 # Licence notices: what reaches the buyer, and how
 
@@ -61,7 +61,7 @@ re-verify from the licence file itself; this table is a cross-check, not the rec
 | voice-music | Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice | apache-2.0 |
 | voice-music | ACE-Step/Ace-Step1.5 | mit |
 | 3d-mockups | microsoft/TRELLIS.2-4B | mit |
-| 3d-mockups (decision 28) | Meta's DINOv3 encoder, which TRELLIS.2 needs on every stage | Meta's DINOv3 License; use-restricted, approved by Paul as a default on 2026-10-18 for the version "Last Updated: August 19, 2025" only (decision 28) |
+| 3d-mockups (decision 28) | Meta's DINOv3 encoder, which TRELLIS.2 needs on every stage | Meta's DINOv3 License; use-restricted, approved by the maintainer as a default on 2026-10-18 for the version "Last Updated: August 19, 2025" only (decision 28) |
 
 Two notes from the same read:
 
@@ -88,7 +88,7 @@ A model file can come from a pinned third-party conversion of a publisher's weig
 
 ### 3.3 DINOv3 in 3D Mockups (decision 28)
 
-Decision 28 lets Paul approve one named use-restricted licence, by version, for a default path. Paul approved
+Decision 28 lets the maintainer approve one named use-restricted licence, by version, for a default path. the maintainer approved
 DINOv3 on 2026-10-18, for the version "Last Updated: August 19, 2025" only (decision 28). A new version of the
 licence needs a new approval; until then the new version stays opt-in under decision 10.
 
@@ -207,5 +207,5 @@ counsel answers, section 5.4's carve-out protects buyers' GPL rights either way.
 | 7 | LTX-2's entry sets `ai_label_required` and `revenue_cap_usd`; its handbook has a labelling step | fp-promo-video |
 | 8 | Voice cloning is opt-in and off by default, and runs only with the voice owner's recorded consent statement (`voice-consent-script.md`; decision 30) | fp-voice-music |
 | 9 | The store shows each package's licences and the AI-label flag | L18 |
-| 10 | Counsel answers section 4.4 and the labelling-law question in 3.4 | Paul |
-| 11 | The DINOv3 entry carries the licence version Paul approved, and the handbook lists its duties (section 3.3) | fp-3d-mockups |
+| 10 | Counsel answers section 4.4 and the labelling-law question in 3.4 | the maintainer |
+| 11 | The DINOv3 entry carries the licence version the maintainer approved, and the handbook lists its duties (section 3.3) | fp-3d-mockups |

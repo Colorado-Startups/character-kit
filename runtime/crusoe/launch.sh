@@ -31,7 +31,7 @@ else
   . "$ROOT/crusoe/crusoe-cli.sh"
 fi
 
-STATUS_FILE="/var/lib/founder-packages/status"
+STATUS_FILE="/var/lib/character-kit/status"
 WS="/workspace"                                   # the VM's persistent disk; crusoe/startup.sh mounts it
 DROP="/var/tmp/fp-incoming"
 POLL=15

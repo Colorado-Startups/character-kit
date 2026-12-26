@@ -14,7 +14,7 @@
       "fallback": "default"
     },
     "use-restricted": {
-      "meaning": "Commercial use allowed, subject to a list of prohibited uses that the buyer must pass on (OpenRAIL family). approved_defaults: licence ids Paul has approved by name to ship on a default path (decision 28); each value is {\"version\", \"by\", \"date\"}; decide() approves only an entry whose version matches. Empty means every use-restricted licence stays opt-in.",
+      "meaning": "Commercial use allowed, subject to a list of prohibited uses that the buyer must pass on (OpenRAIL family). approved_defaults: licence ids the maintainer has approved by name to ship on a default path (decision 28); each value is {\"version\", \"by\", \"date\"}; decide() approves only an entry whose version matches. Empty means every use-restricted licence stays opt-in.",
       "examples": [
         "openrail++",
         "creativeml-openrail-m"
@@ -23,7 +23,7 @@
       "approved_defaults": {
         "dinov3-license": {
           "version": "Last Updated: August 19, 2025",
-          "by": "Paul Foley, in the founder-packages orchestrator session",
+          "by": "Colorado Startups maintainer, by the Colorado Startups maintainer",
           "date": "2026-10-18"
         }
       }
@@ -42,21 +42,21 @@
         "flux-kommunity-1.0": {
           "version": "1.0",
           "revenue_cap_usd": 5000000,
-          "by": "Paul Foley, in the founder-packages orchestrator session (decision 36)",
+          "by": "Colorado Startups maintainer, by the Colorado Startups maintainer (decision 36)",
           "date": "2026-12-25"
         },
         "ltx-2-community": {
           "version": "2.x",
           "revenue_cap_usd": 10000000,
           "ai_label_required": true,
-          "by": "Paul Foley, in the founder-packages orchestrator session (decision 36)",
+          "by": "Colorado Startups maintainer, by the Colorado Startups maintainer (decision 36)",
           "date": "2026-12-25"
         },
         "stability-community": {
           "version": "Stability AI Community License",
           "revenue_cap_usd": 1000000,
           "attribution_required": true,
-          "by": "Paul Foley, in the founder-packages orchestrator session (decision 36)",
+          "by": "Colorado Startups maintainer, by the Colorado Startups maintainer (decision 36)",
           "date": "2026-12-25"
         }
       }

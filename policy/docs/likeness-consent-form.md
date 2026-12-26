@@ -1,4 +1,4 @@
-> **DRAFT for Paul and counsel.** Not legal advice. Not tax advice. Counsel reviews this form before any likeness package ships (decision 30).
+> **DRAFT for the maintainer and counsel.** Not legal advice. Not tax advice. Counsel reviews this form before any likeness package ships (decision 30).
 
 # Likeness consent form (template for buyers)
 
