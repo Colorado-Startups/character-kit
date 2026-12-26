@@ -36,7 +36,7 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 | `conformance/` | Automated conformance suites: `mcp.mjs` (`runMcpConformance`), `skeleton.mjs` (`runSkeletonConformance`), and `game.mjs` (`runGameConformance` for game Worker, strict CSP HTML, GLB budget, `stageViewer` fallback, arena gates, and `game_act` parity) | Phases 3-4 -> `v1.4.0` (`PRs #75, #81`) |
 | `sample-app/` | Minimal reference app built on Linux, macOS, and Windows in kit CI | Phase 1 (Done) |
 | `tools/` | `family-report.mjs` (`-app` first, legacy `-pro` fallback) and `bump-plan.mjs` (block-aware YAML pin rewriter) | Phase 0 -> `v1.3.0` (`PRs #63, #69`) |
-| `.github/workflows/` | `ci.yml`, `wiki.yml`, `sample-app.yml`, and reusable `store-build.yml` (Mac + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml` | Phases 0-3 -> `v1.7.0+` (`PRs #71, #97, #100`) |
+| `.github/workflows/` | `ci.yml`, `wiki.yml`, `sample-app.yml`, and reusable `store-build.yml` (Mac + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml` | Phases 0-3 -> `v1.7.0+` (`PRs #71, #97, #100, #107, #112`) |
 
 ## Seven-Sites Platform Seam
 
