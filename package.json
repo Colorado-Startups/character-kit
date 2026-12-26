@@ -17,7 +17,6 @@
       "types": "./registry/index.d.ts",
       "default": "./registry/index.mjs"
     },
-    "./registry/ai-clients.json": "./registry/ai-clients.json",
     "./registry/oss-stack.json": "./registry/oss-stack.json",
     "./registry/workers-ai": {
       "types": "./registry/workers-ai.d.ts",
@@ -78,6 +77,9 @@
     "NOTICE",
     "README.md"
   ],
+  "dependencies": {
+    "@colorado-startups/ai-application-connectors": "https://github.com/Colorado-Startups/ai-application-connectors/archive/da88bb5e6eb642137dca4d22c8251294c4a31bf7.tar.gz"
+  },
   "engines": {
     "node": ">=24"
   },

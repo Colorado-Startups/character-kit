@@ -351,3 +351,7 @@ test('writeClientConfig refuses symlinks, portal clients, and unsafe URLs', () =
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('local packages/connect/writer.mjs duplicate is removed', () => {
+  assert.equal(fs.existsSync(new URL('./writer.mjs', import.meta.url)), false);
+});

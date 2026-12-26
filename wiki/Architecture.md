@@ -28,9 +28,9 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 | `packages/scaffold/` | Deterministic blueprint validator and dual-repo generator (`generateEngineFiles`, `generateStoreAppFiles` `-app` emitter, 5 archetypes, 8-domain `$0` OSS stack, `scripts/blender-export-glb.py`, opt-in `workersAi` + strict JSON `wrangler.jsonc`, Light/Dark stage UI, offline symlink E2E) | `v1.2.0` -> `v1.7.0+` (`PRs #60, #63, #72, #76, #83, #88, #100, #103`) |
 | `avatars/` | `10/10` canonical `512px` + `1024px` PNGs, SHA-256 manifest, and `@colorado-startups/character-kit/avatars` (includes `Gameia`, `ga-MAY-uh`) | `v1.1.5` -> `v1.2.0` |
 | `packages/worker/` | Unified `/mcp` endpoint handler (preserving SEP-1865 `_meta.ui` + `ui://` resource helpers), zero-retry Workers AI client (`ai.mjs`), A2A v1.0 `/.well-known/agent-card.json` (`agent-card.mjs`), SEP-2127 server cards, gates, security headers, and three auth modes (`1` frozen protocol version set) | Phase 3 -> `v1.5.0` (`PRs #69, #82, #86`) |
-| `packages/connect/` | Atomic mode `0600` local config-file writer supporting JSONC comment preservation, nested `openclaw` `mcp.servers`, `anythingllm` `streamable`, TOML, indent-aware YAML, backups, and symlink checks | Phase 2 -> `v1.5.0` (`PR #86`) |
-| `packages/pack/` | Generators for `server.json`, `.mcpb`, OpenAI Agent Plugins ZIP (`--openai-zip`), portable `teammate-pack.mjs` ZIPs, `annotations.title`, plugin manifests, and Microsoft 365 packages | Phase 3 -> `v1.5.0` (`PRs #69, #86`) |
-| `registry/` | `ai-clients.json` (`19` dated non-PRC AI connectors led by Hermes Desktop MIT), `oss-stack.json` (`8` non-PRC `$0` creative domains + Blender/SoulCraft pipeline, optional paid BYO including `briaFibo2` disabled by default), `workers-ai.{json,mjs}` (`9` `$0` models, `10,000` Neurons/day), unified `23` PRC domains, and WebKit `< 15.4` safe `index.mjs` (`Issue #78`) | Phase 3 -> `v1.5.0` (`PRs #69, #74, #80, #86`) |
+| `packages/connect/` | Facade re-exporting atomic mode `0600` local config-file writers (`JSONC`, `openclaw` `mcp.servers`, `anythingllm` `streamable`, TOML, indent-aware YAML, backups, symlink checks) from `@colorado-startups/ai-application-connectors/connect` | Phase 2 -> `v1.5.0` -> `AAC-4` |
+| `packages/pack/` | Facade re-exporting deterministic ZIP, `server.json`, `.mcpb`, OpenAI Agent Plugins ZIP, M365 (`1.24`/`v1.4` default, `1.19`/`v1.3` option), and multi-directory packagers from `@colorado-startups/ai-application-connectors/pack` alongside Hero Agent `teammate-pack.mjs` | Phase 3 -> `v1.5.0` -> `AAC-4` |
+| `registry/` | Facade re-exporting `20` dated non-PRC AI connectors and `15` OAuth/OIDC providers from `@colorado-startups/ai-application-connectors/registry` (with parity-tested Rust snapshot `crates/character-kit-core/src/registry_data.rs`), alongside Hero Agent `oss-stack.json` (`8` non-PRC `$0` creative domains + Blender/SoulCraft pipeline, optional paid BYO including `briaFibo2` disabled by default) and `workers-ai.{json,mjs}` (`9` `$0` models, `10,000` Neurons/day) | Phase 3 -> `v1.5.0` -> `AAC-4` |
 | `store/` | Store packaging templates, `store/policy-check.mjs` (Mac + Windows `x64`/`arm64` MSIX checks), and doc templates | Phase 1c -> `v1.7.0` (`PRs #71, #100`) |
 | `pin/` | Unified `product.lock` JSON schema and CI checker | Phase 5 (Done) |
 | `policy/` | Pragmatic Open-Source model licence policy (`licence_classes.json`, `licence_policy.py`, `index.mjs`, 15 blocked weight extensions, Decision 30 consent docs) | Decisions 36 & 37 |
@@ -45,7 +45,7 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 ```mermaid
 flowchart LR
   CK["character-kit"] --> MCP["/mcp Runtime (packages/worker)"]
-  CK --> AI["registry/ai-clients.json"]
+  CK --> AI["@colorado-startups/ai-application-connectors"]
   CK --> PIN["pin/ product.lock Schema"]
   MCP --> WS["website + 6 Regional Sites"]
   AI --> WS
@@ -55,4 +55,4 @@ flowchart LR
 
 - **Two-app rule**: A module enters the kit only when at least two apps need it.
 - **No app identifiers**: OAuth client IDs, Apple or Microsoft bundle IDs, and Cloudflare account IDs stay in per-app config and secrets.
-- **Seam ownership**: `character-kit` owns `/mcp` runtime, `registry/ai-clients.json`, `pin/`, and hub migration for `guild`, `startup-credits`, and private room hubs. The `seven-sites` plan owns `website`, the six region sites, and the `events`, `resources`, and three leaderboard hubs.
+- **Seam ownership**: `character-kit` owns `/mcp` runtime, the facade over `@colorado-startups/ai-application-connectors`, `pin/`, and hub migration for `guild`, `startup-credits`, and private room hubs. The `seven-sites` plan owns `website`, the six region sites, and the `events`, `resources`, and three leaderboard hubs.

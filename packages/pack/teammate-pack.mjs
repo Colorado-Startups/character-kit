@@ -3,8 +3,7 @@
 
 import { filterClientsForApp, renderClientRecipe } from '../../registry/index.mjs';
 import { buildAgentCard, hasControlOrLoneSurrogate } from '../worker/agent-card.mjs';
-import { assertSafePublicUrl } from './manifests.mjs';
-import { buildZip } from './zip.mjs';
+import { assertSafePublicUrl, buildZip } from '@colorado-startups/ai-application-connectors/pack';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const DEFAULT_CLIENTS = ['hermes', 'goose', 'openclaw', 'openhands', 'opencode', 'jan', 'anythingllm', 'claude'];

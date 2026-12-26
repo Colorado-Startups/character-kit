@@ -1,4 +1,5 @@
-//! Shared AI-client registry backed by `registry/ai-clients.json` (single source of truth).
+//! Shared AI-client registry backed by `@colorado-startups/ai-application-connectors/registry/ai-clients.json`
+//! (compiled snapshot in [`crate::registry_data`], parity-verified by `registry/registry.test.mjs`).
 //!
 //! Provides dated desktop config path allowlists for Store filesystem bridges, non-PRC/SSRF
 //! MCP endpoint validation, and the 13-client setup snippet bundle builder.
@@ -8,9 +9,7 @@ use std::{collections::HashSet, net::IpAddr, sync::OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::net;
-
-const AI_CLIENTS_JSON: &str = include_str!("../../../registry/ai-clients.json");
+use crate::{net, registry_data::AI_CLIENTS_JSON};
 
 const OS_DESKTOP_HOME_VARIANTS: &[&str] = &[
     "Library/Application Support/Claude/claude_desktop_config.json",
@@ -78,7 +77,7 @@ pub const PROHIBITED_HOST_TOKENS: &[&str] = &[
 /// Disallowed third-party AI client domains that do not ship a standard MCP connector surface.
 pub const DISALLOWED_CLIENT_DOMAINS: &[&str] = &["bard.google.com", "meta.ai", "ai.meta.com"];
 
-/// Parsed `registry/ai-clients.json` catalog.
+/// Parsed `@colorado-startups/ai-application-connectors/registry/ai-clients.json` catalog.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiClientRegistry {
@@ -87,7 +86,7 @@ pub struct AiClientRegistry {
     pub clients: Vec<AiClientEntry>,
 }
 
-/// One AI desktop or CLI entry from `registry/ai-clients.json`.
+/// One AI desktop or CLI entry from `@colorado-startups/ai-application-connectors/registry/ai-clients.json`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiClientEntry {
@@ -131,7 +130,7 @@ pub struct ClientSnippet {
 static REGISTRY: OnceLock<AiClientRegistry> = OnceLock::new();
 static HOME_CONFIG_PATHS: OnceLock<Vec<String>> = OnceLock::new();
 
-/// Returns the parsed static [`AiClientRegistry`] embedded at compile time from `registry/ai-clients.json`.
+/// Returns the parsed static [`AiClientRegistry`] embedded at compile time from [`crate::registry_data::AI_CLIENTS_JSON`].
 pub fn ai_clients() -> &'static AiClientRegistry {
     REGISTRY.get_or_init(|| {
         serde_json::from_str(AI_CLIENTS_JSON).expect("embedded ai-clients.json must be valid JSON")
@@ -204,7 +203,7 @@ pub fn validate_mcp_url(raw: &str, require_mcp_suffix: bool) -> Result<String, S
     Ok(parsed.into())
 }
 
-/// Home-relative MCP client config paths derived from `registry/ai-clients.json` plus OS variants.
+/// Home-relative MCP client config paths derived from `@colorado-startups/ai-application-connectors/registry/ai-clients.json` plus OS variants.
 pub fn desktop_config_paths_home() -> &'static [String] {
     HOME_CONFIG_PATHS.get_or_init(|| {
         let mut seen = HashSet::new();
@@ -382,7 +381,8 @@ mod tests {
     #[test]
     fn parses_embedded_registry_and_desktop_config_paths() {
         let reg = ai_clients();
-        assert_eq!(reg.clients.len(), 19);
+        assert_eq!(reg.clients.len(), 20);
+        assert!(find_client("boodlebox").is_some());
         assert!(find_client("chatgpt").is_some());
         assert!(find_client("claude-desktop").is_some());
         assert!(find_client("hermes").is_some());
