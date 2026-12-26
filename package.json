@@ -78,7 +78,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@colorado-startups/ai-application-connectors": "https://github.com/Colorado-Startups/ai-application-connectors/archive/0f89263ed00c53817d240ac7f028bf9826b8a28d.tar.gz"
+    "@colorado-startups/ai-application-connectors": "https://github.com/Colorado-Startups/ai-application-connectors/archive/da88bb5e6eb642137dca4d22c8251294c4a31bf7.tar.gz"
   },
   "engines": {
     "node": ">=24"

@@ -368,6 +368,8 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
     mcpUrl: 'https://demo.coloradostartups.org/mcp',
     tools: sampleTools(),
   });
+  assert.equal(m365Unicode.manifestJson.developer.name, `${'a'.repeat(29)}🚀ex`);
+  assert.equal(Array.from(m365Unicode.manifestJson.developer.name).length, 32);
   assert.equal(m365Unicode.manifestJson.name.short, `${'a'.repeat(29)}🚀`);
   assert.equal(Array.from(m365Unicode.manifestJson.name.short).length, 30);
   assert.equal(m365Unicode.manifestJson.description.short, `${'b'.repeat(79)}✨`);
@@ -375,12 +377,29 @@ test('buildServerJson, buildMcpbBundle, buildOpenAiPluginBundle, and buildM365Bu
   assert.equal(m365Unicode.manifestJson.description.full, `${'c'.repeat(3999)}🌟`);
   assert.equal(Array.from(m365Unicode.manifestJson.description.full).length, 4000);
   for (const text of [
+    m365Unicode.manifestJson.developer.name,
     m365Unicode.manifestJson.name.short,
     m365Unicode.manifestJson.description.short,
     m365Unicode.manifestJson.description.full,
   ]) {
     assert.equal(Buffer.from(text, 'utf8').toString('utf8'), text);
   }
+  const m365LegacyUnicode = buildM365Bundle({
+    id: 'legacy-unicode-app',
+    appId: '11111111-2222-4333-8444-555555555555',
+    name: 'Colorado Small Business Help Center',
+    shortDescription: 'Legacy developer.name cap check',
+    version: '1.0.0',
+    websiteUrl: 'https://demo.coloradostartups.org',
+    privacyUrl: 'https://coloradostartups.org/privacy/',
+    termsOfUseUrl: 'https://coloradostartups.org/terms/',
+    mcpUrl: 'https://demo.coloradostartups.org/mcp',
+    manifestVersion: '1.19',
+    declarativeAgentVersion: 'v1.3',
+    tools: sampleTools(),
+  });
+  assert.equal(m365LegacyUnicode.manifestJson.manifestVersion, '1.19');
+  assert.ok(Array.from(m365LegacyUnicode.manifestJson.developer.name).length <= 32);
 
   for (const badText of ['Bad\uD800App', 'Bad\uDC00App']) {
     assert.throws(
