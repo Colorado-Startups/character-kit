@@ -33,6 +33,8 @@ One public repository (`Colorado-Startups/character-kit`) supplies shared plumbi
 | `registry/` | `ai-clients.json` (`19` dated non-PRC AI connectors led by Hermes Desktop MIT), `oss-stack.json` (`8` non-PRC `$0` creative domains + Blender/SoulCraft pipeline, optional paid BYO including `briaFibo2` disabled by default), `workers-ai.{json,mjs}` (`9` `$0` models, `10,000` Neurons/day), unified `23` PRC domains, and WebKit `< 15.4` safe `index.mjs` (`Issue #78`) | Phase 3 -> `v1.5.0` (`PRs #69, #74, #80, #86`) |
 | `store/` | Store packaging templates, `store/policy-check.mjs` (Mac + Windows `x64`/`arm64` MSIX checks), and doc templates | Phase 1c -> `v1.7.0` (`PRs #71, #100`) |
 | `pin/` | Unified `product.lock` JSON schema and CI checker | Phase 5 (Done) |
+| `policy/` | Pragmatic Open-Source model licence policy (`licence_classes.json`, `licence_policy.py`, `index.mjs`, 15 blocked weight extensions, Decision 30 consent docs) | Decisions 36 & 37 |
+| `runtime/crusoe/` | Buyer-rented Crusoe Cloud `l40s-48gb.1x` provisioning scripts, fail-closed `licence_gate.py`, disk/cost helpers, and 5 Creative Hero Agent specs | Decisions 36 & 37 |
 | `conformance/` | Automated conformance suites: `mcp.mjs` (`runMcpConformance`), `skeleton.mjs` (`runSkeletonConformance`), and `game.mjs` (`runGameConformance` for game Worker, strict CSP HTML, GLB budget, `stageViewer` fallback, arena gates, and `game_act` parity) | Phases 3-4 -> `v1.4.0` (`PRs #75, #81`) |
 | `sample-app/` | Minimal reference app built on Linux, macOS, and Windows in kit CI | Phase 1 (Done) |
 | `tools/` | `family-report.mjs` (`-app` first, legacy `-pro` fallback) and `bump-plan.mjs` (block-aware YAML pin rewriter) | Phase 0 -> `v1.3.0` (`PRs #63, #69`) |

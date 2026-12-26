@@ -52,6 +52,15 @@
     "./scaffold": {
       "types": "./packages/scaffold/index.d.ts",
       "default": "./packages/scaffold/index.mjs"
+    },
+    "./policy": {
+      "types": "./policy/index.d.ts",
+      "default": "./policy/index.mjs"
+    },
+    "./policy/licence_classes.json": "./policy/licence_classes.json",
+    "./crusoe": {
+      "types": "./runtime/crusoe/index.d.ts",
+      "default": "./runtime/crusoe/index.mjs"
     }
   },
   "files": [
@@ -61,7 +70,9 @@
     "conformance/",
     "packages/",
     "pin/",
+    "policy/",
     "registry/",
+    "runtime/",
     "store/",
     "LICENSE",
     "NOTICE",

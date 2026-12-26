@@ -55,6 +55,7 @@ flowchart TB
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (`10/10` canonical `512px` + `1024px` PNGs, `manifest.json`, `@colorado-startups/character-kit/avatars`) | ✅ `10/10` live (`Gameia` ready) |
 | Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.7.0+` (`PRs #79-#83, #100, #103`; `Issue #78` closed) |
+| Policy & Crusoe Runtime | `policy/` (Pragmatic Open-Source `licence_classes.json`, `licence_policy.py`, `index.mjs`, Decision 30 consent templates, 15 blocked model-weight extensions) + `runtime/crusoe/` (`l40s-48gb.1x` scripts, fail-closed `licence_gate.py`, disk/cost helpers, 5 locked Creative Hero Agent specs) | ✅ migrated (Decisions 36 & 37) |
 
 ### What `v1.7.0` adds
 
