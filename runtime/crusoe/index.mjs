@@ -59,7 +59,10 @@ export function buildSshTunnelCommand(vmName, publicIp, knownHostsDir = 'launche
   if (!match || match.slice(1).some((octet) => Number(octet) > 255)) {
     throw new TypeError(`Invalid IPv4 address: ${cleanIp}`);
   }
-  const cleanDir = String(knownHostsDir || 'launcher').trim().replace(/\/+$/, '');
+  let cleanDir = String(knownHostsDir || 'launcher').trim();
+  while (cleanDir.endsWith('/')) {
+    cleanDir = cleanDir.slice(0, -1);
+  }
   return `ssh -N -L 8188:127.0.0.1:8188 -o UserKnownHostsFile=${cleanDir}/.known_hosts-${cleanVm} ubuntu@${cleanIp}`;
 }
 
