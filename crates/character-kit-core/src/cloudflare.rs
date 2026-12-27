@@ -1820,11 +1820,9 @@ mod tests {
             let zero = api.check_free_plan_limits(ACCOUNT, false, false, 0).await.unwrap();
             assert_eq!(zero.usage.cron_triggers, 0);
             assert!(zero.warnings.is_empty());
+            handle.await.unwrap();
             let new_reqs = seen.lock().unwrap();
             assert!(!new_reqs[reqs_before_zero..].iter().any(|r| r.target.ends_with("/schedules")));
-            drop(new_reqs);
-
-            handle.await.unwrap();
         });
     }
 

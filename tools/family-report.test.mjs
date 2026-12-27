@@ -640,7 +640,7 @@ test("measure counts SQLite DO alarm() adoption alongside declared cron triggers
     });
     makeRepo(root, "Alpha", "https://github.com/example/alpha.git", {
       "worker/wrangler.jsonc": '{ "name": "alpha", "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AlphaDO"] }] }\n',
-      "worker/src/index.ts": "export class AlphaDO {\n  async schedule(ms: number) { await this.ctx.storage.setAlarm(ms); }\n  async alarm() {}\n}\n",
+      "worker/src/index.ts": "export class AlphaDO {\n  async schedule(ms: number) { await this.ctx.storage.setAlarm /* delay */ (ms); }\n  async alarm\n  () {}\n}\n",
     });
     makeRepo(root, "Beta App", "https://github.com/example/beta-app.git", {
       "app/src-tauri/tauri.conf.json": "{}\n",

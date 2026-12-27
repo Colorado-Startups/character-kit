@@ -1482,7 +1482,7 @@ export function measure(repos, { ref, suffix }) {
     }
     if (n) crons[e.name] = n;
     if (hasSqliteDo) {
-      const candidateFiles = grepFiles(e, ref, "(^|[^A-Za-z0-9_])(setAlarm|alarm)[[:space:]]*\\(", DO_ALARM_JS_TS_SOURCE);
+      const candidateFiles = grepFiles(e, ref, "(^|[^A-Za-z0-9_])(setAlarm|alarm)([^A-Za-z0-9_]|$)", DO_ALARM_JS_TS_SOURCE);
       const hasAlarm = candidateFiles.some((filePath) =>
         usesDoAlarm(git(e.dir, ["show", `${ref}:${filePath}`]), { jsx: /\.[jt]sx$/i.test(filePath) }),
       );
