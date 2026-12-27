@@ -272,7 +272,7 @@ export function createStdioMcpServer(options) {
       mcpPath,
       auth: options.auth ?? { mode: 'none' },
       rateLimit: options.rateLimit ?? false,
-      maxBodyBytes: maxLineBytes,
+      maxBodyBytes: options.maxBodyBytes ?? maxLineBytes,
     });
   } else if (hasHandler) {
     if (typeof options.handler !== 'function') {
@@ -309,13 +309,20 @@ export function createStdioMcpServer(options) {
       } catch {
         return serializeSingleLineJson(makeRpcError(null, JSONRPC_PARSE_ERROR, 'Parse error'));
       }
+      const isNotification = isPlainObject(parsed)
+        && parsed.jsonrpc === '2.0'
+        && typeof parsed.method === 'string'
+        && !Object.hasOwn(parsed, 'id');
       try {
         const reply = await customHandleMessage(parsed, mergedCtx);
-        if (reply === null || reply === undefined) {
+        if (isNotification || reply === null || reply === undefined) {
           return null;
         }
         return serializeSingleLineJson(reply);
       } catch (err) {
+        if (isNotification) {
+          return null;
+        }
         const hasId = isPlainObject(parsed) && Object.hasOwn(parsed, 'id');
         if (isPlainObject(parsed) && !hasId) {
           return null;
@@ -335,6 +342,12 @@ export function createStdioMcpServer(options) {
     } catch {
       requestParsed = null;
     }
+    const isSingleObj = isPlainObject(requestParsed);
+    const isNotification = isSingleObj
+      && requestParsed.jsonrpc === '2.0'
+      && typeof requestParsed.method === 'string'
+      && !Object.hasOwn(requestParsed, 'id');
+    const reqId = isSingleObj && Object.hasOwn(requestParsed, 'id') ? requestParsed.id : null;
 
     const headers = {
       'content-type': 'application/json',
@@ -358,8 +371,11 @@ export function createStdioMcpServer(options) {
     try {
       parsedResp = JSON.parse(text);
     } catch {
+      if (isNotification) {
+        return null;
+      }
       return serializeSingleLineJson(
-        makeRpcError(null, JSONRPC_INTERNAL_ERROR, 'Invalid JSON response from MCP handler'),
+        makeRpcError(reqId, JSONRPC_INTERNAL_ERROR, 'Invalid JSON response from MCP handler'),
       );
     }
 
@@ -368,11 +384,14 @@ export function createStdioMcpServer(options) {
     }
 
     if (!isPlainObject(parsedResp) || parsedResp.jsonrpc !== '2.0') {
+      if (isNotification) {
+        return null;
+      }
       const code = response.status >= 500 ? JSONRPC_INTERNAL_ERROR : JSONRPC_INVALID_REQUEST;
       const errMsg = isPlainObject(parsedResp) && typeof parsedResp.error === 'string' && parsedResp.error
         ? parsedResp.error
         : 'Request failed';
-      return serializeSingleLineJson(makeRpcError(null, code, errMsg));
+      return serializeSingleLineJson(makeRpcError(reqId, code, errMsg));
     }
 
     if (

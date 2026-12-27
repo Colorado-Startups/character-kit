@@ -324,12 +324,36 @@ test('createStdioMcpServer handles falsy IDs, errors, batches, handler mode, and
     await nonRpcServer.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })),
   );
   assert.equal(wrappedErr.jsonrpc, '2.0');
+  assert.equal(wrappedErr.id, 1);
   assert.equal(wrappedErr.error.code, -32600);
   assert.equal(wrappedErr.error.message, 'rate_limited');
+  assert.equal(
+    await nonRpcServer.handleLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })),
+    null,
+  );
 
-  // Custom handleMessage mode.
+  // maxBodyBytes is respected independently of maxLineBytes in server mode.
+  const boundedBodyServer = createStdioMcpServer(
+    makeSampleServerConfig({ maxLineBytes: 512, maxBodyBytes: 64 }),
+  );
+  const bigBody = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 11,
+    method: 'tools/call',
+    params: { name: 'echo_text', arguments: { text: 'a'.repeat(80) } },
+  });
+  const bodyTooLarge = JSON.parse(await boundedBodyServer.handleLine(bigBody));
+  assert.equal(bodyTooLarge.id, 11);
+  assert.equal(bodyTooLarge.error.code, -32600);
+
+  // Custom handleMessage mode suppresses replies for valid JSON-RPC notifications even if callback returns a value.
+  let seenNotification = false;
   const customServer = createStdioMcpServer({
     handleMessage: async (msg, ctx) => {
+      if (msg.method === 'notifications/initialized') {
+        seenNotification = true;
+        return { jsonrpc: '2.0', result: { shouldBeDropped: true } };
+      }
       if (msg.method === 'fail') throw new Error('custom boom');
       return { jsonrpc: '2.0', id: msg.id, result: { tag: ctx.tag } };
     },
@@ -339,6 +363,11 @@ test('createStdioMcpServer handles falsy IDs, errors, batches, handler mode, and
     JSON.parse(await customServer.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'x' }))).result.tag,
     'ok',
   );
+  assert.equal(
+    await customServer.handleLine(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })),
+    null,
+  );
+  assert.equal(seenNotification, true);
   assert.equal(
     await customServer.handleLine(JSON.stringify({ jsonrpc: '2.0', method: 'fail' })),
     null,

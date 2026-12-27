@@ -13,7 +13,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatProductLock, validateProductLock } from '../../pin/index.mjs';
@@ -26,6 +26,8 @@ export const DEFAULT_WORKER_DEST = 'app/src-tauri/resources/worker.mjs';
 export const DEFAULT_MIGRATIONS_DIR = 'app/vendor/migrations';
 
 const DEFAULT_KIT_APP_DIR = fileURLToPath(new URL('../app', import.meta.url));
+const DEFAULT_KIT_REGISTRY_DIR = fileURLToPath(new URL('../../registry', import.meta.url));
+const requireFromHere = createRequire(import.meta.url);
 const SHA64_RE = /^[0-9a-f]{64}$/;
 const PROSE_EXTENSIONS = new Set(['.html', '.css', '.js', '.mjs']);
 const SCRIPT_EXTENSIONS = new Set(['.js', '.mjs']);
@@ -219,9 +221,12 @@ function assertLocalAssetExists(absDistDir, htmlFile, rawRef, kind, failures) {
     return;
   }
   const cleanRef = ref.split('#')[0].split('?')[0];
+  const targetCandidate = cleanRef.startsWith('/')
+    ? resolve(absDistDir, cleanRef.slice(1))
+    : resolve(dirname(htmlFile), cleanRef);
   let resolvedTarget;
   try {
-    resolvedTarget = resolveContainedPath(absDistDir, resolve(dirname(htmlFile), cleanRef), `${kind} target`);
+    resolvedTarget = resolveContainedPath(absDistDir, targetCandidate, `${kind} target`);
   } catch {
     failures.push(`${htmlFile}: ${kind} target "${ref}" escapes bundle directory`);
     return;
@@ -296,8 +301,18 @@ export function verifyStagedBundle(distDir, options = {}) {
       const prevLastIndex = rule.pattern.lastIndex;
       let matched = false;
       try {
-        rule.pattern.lastIndex = 0;
-        matched = rule.pattern.test(text);
+        if (rule.pattern.sticky) {
+          for (let pos = 0; pos <= text.length; pos += 1) {
+            rule.pattern.lastIndex = pos;
+            if (rule.pattern.test(text)) {
+              matched = true;
+              break;
+            }
+          }
+        } else {
+          rule.pattern.lastIndex = 0;
+          matched = rule.pattern.test(text);
+        }
       } finally {
         rule.pattern.lastIndex = prevLastIndex;
       }
@@ -328,7 +343,7 @@ export function verifyStagedBundle(distDir, options = {}) {
         if (/\son[a-z]+\s*=/i.test(text)) {
           failures.push(`${relName}: inline event handler attribute violates script-src 'self'`);
         }
-        const scriptTagRe = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi;
+        const scriptTagRe = /<script(?=[\t\n\f\r />])([^>]*)>([\s\S]*?)<\/script(?=[\t\n\f\r />])[^>]*>/gi;
         let scriptMatch;
         while ((scriptMatch = scriptTagRe.exec(text)) !== null) {
           const attrs = scriptMatch[1] || '';
@@ -340,7 +355,7 @@ export function verifyStagedBundle(distDir, options = {}) {
             assertLocalAssetExists(absDistDir, filePath, srcMatch[1], 'script src', failures);
           }
         }
-        const linkTagRe = /<link\b([^>]*)>/gi;
+        const linkTagRe = /<link(?=[\t\n\f\r />])([^>]*)>/gi;
         let linkMatch;
         while ((linkMatch = linkTagRe.exec(text)) !== null) {
           const attrs = linkMatch[1] || '';
@@ -349,7 +364,7 @@ export function verifyStagedBundle(distDir, options = {}) {
             assertLocalAssetExists(absDistDir, filePath, hrefMatch[1], 'link href', failures);
           }
         }
-        const imgTagRe = /<img\b([^>]*)>/gi;
+        const imgTagRe = /<img(?=[\t\n\f\r />])([^>]*)>/gi;
         let imgMatch;
         while ((imgMatch = imgTagRe.exec(text)) !== null) {
           const attrs = imgMatch[1] || '';
@@ -379,9 +394,12 @@ function recordStagedFile(map, rootDir, targetPath, bytes) {
   });
 }
 
-function computeMigrationsMap(migrationsDir, baseDir) {
+function computeMigrationsMap(migrationsDir, baseDir, { requireDir = false } = {}) {
   const safeDir = resolveContainedPath(baseDir, migrationsDir, 'migrationsDir');
   if (!existsSync(safeDir) || !statSync(safeDir).isDirectory()) {
+    if (requireDir) {
+      throw new Error(`Missing migrations directory: ${safeDir}`);
+    }
     return {};
   }
   const names = readdirSync(safeDir).sort(compareLex);
@@ -394,6 +412,61 @@ function computeMigrationsMap(migrationsDir, baseDir) {
     }
   }
   return out;
+}
+
+function stageSelfContainedRegistry(rootDir, destAppDir, stagedMap, { sanitizeDashes = false } = {}) {
+  const aacRegEntry = requireFromHere.resolve('@colorado-startups/ai-application-connectors/registry');
+  const aacRegDir = dirname(aacRegEntry);
+  const aiClientsJson = readFileSync(join(aacRegDir, 'ai-clients.json'), 'utf8').replace(/\r\n/g, '\n').trim();
+  const oauthProvidersJson = readFileSync(join(aacRegDir, 'oauth-providers.json'), 'utf8').replace(/\r\n/g, '\n').trim();
+  let aacCode = readFileSync(aacRegEntry, 'utf8').replace(/\r\n/g, '\n');
+  aacCode = aacCode.replace(
+    /import\s+aiClientsData\s+from\s+['"]\.\/ai-clients\.json['"][^;\n]*;?/,
+    () => `const aiClientsData = ${aiClientsJson};`,
+  );
+  aacCode = aacCode.replace(
+    /import\s+oauthProvidersData\s+from\s+['"]\.\/oauth-providers\.json['"][^;\n]*;?/,
+    () => `const oauthProvidersData = ${oauthProvidersJson};`,
+  );
+  if (sanitizeDashes) {
+    aacCode = sanitizeDashesText(aacCode);
+  }
+  const aacOut = writeContainedFile(rootDir, join(destAppDir, 'aac-registry.js'), aacCode, 'kitAppStage[aac-registry.js]');
+  recordStagedFile(stagedMap, rootDir, aacOut, aacCode);
+
+  const cfgWorkersAiEntry = requireFromHere.resolve('@colorado-startups/cloudflare-free-tier-guard/workers-ai');
+  const cfgCatalogPath = join(dirname(cfgWorkersAiEntry), 'catalog.js');
+  let catalogCode = readFileSync(cfgCatalogPath, 'utf8').replace(/\r\n/g, '\n');
+  if (sanitizeDashes) {
+    catalogCode = sanitizeDashesText(catalogCode);
+  }
+  const catalogOut = writeContainedFile(
+    rootDir,
+    join(destAppDir, 'workers-ai-catalog.js'),
+    catalogCode,
+    'kitAppStage[workers-ai-catalog.js]',
+  );
+  recordStagedFile(stagedMap, rootDir, catalogOut, catalogCode);
+
+  const ossStackJson = readFileSync(join(DEFAULT_KIT_REGISTRY_DIR, 'oss-stack.json'), 'utf8').replace(/\r\n/g, '\n').trim();
+  let regCode = readFileSync(join(DEFAULT_KIT_REGISTRY_DIR, 'index.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  regCode = regCode.replace(
+    /import\s+ossStackData\s+from\s+['"]\.\/oss-stack\.json['"][^;\n]*;?/,
+    () => `const ossStackData = ${ossStackJson};`,
+  );
+  regCode = regCode.replace(
+    /(['"])@colorado-startups\/ai-application-connectors\/registry\1/g,
+    (_m, quote) => `${quote}./aac-registry.js${quote}`,
+  );
+  regCode = regCode.replace(
+    /(['"])\.\/workers-ai\.mjs\1/g,
+    (_m, quote) => `${quote}./workers-ai-catalog.js${quote}`,
+  );
+  if (sanitizeDashes) {
+    regCode = sanitizeDashesText(regCode);
+  }
+  const regOut = writeContainedFile(rootDir, join(destAppDir, 'registry.js'), regCode, 'kitAppStage[registry.js]');
+  recordStagedFile(stagedMap, rootDir, regOut, regCode);
 }
 
 /**
@@ -453,7 +526,7 @@ export function prepareAppBundle(options = {}) {
         const shouldHashMigrations = Boolean(options.migrationsDir) || lock.migrations !== undefined;
         let nextMigrations;
         if (shouldHashMigrations) {
-          const found = computeMigrationsMap(migrationsRel, rootDir);
+          const found = computeMigrationsMap(migrationsRel, rootDir, { requireDir: true });
           if (Object.keys(found).length > 0 || lock.migrations !== undefined) {
             nextMigrations = found;
             migrations = found;
@@ -535,6 +608,7 @@ export function prepareAppBundle(options = {}) {
       modules,
       sourceDir,
       rewriteRelative = true,
+      registryImportPath,
       sanitizeDashes = false,
       emitIndex,
     } = options.kitAppStage;
@@ -542,14 +616,21 @@ export function prepareAppBundle(options = {}) {
     if (!existsSync(srcAppDir) || !statSync(srcAppDir).isDirectory()) {
       throw new Error(`Missing kit app source directory: ${srcAppDir}`);
     }
-    const destAppDir = resolveContainedPath(rootDir, outDir, 'kitAppStage.outDir');
-    mkdirSync(destAppDir, { recursive: true });
-
     const requested = Array.isArray(modules) && modules.length > 0
       ? modules.map((m) => (m.endsWith('.mjs') ? m : `${m}.mjs`))
       : readdirSync(srcAppDir).filter((name) => name.endsWith('.mjs') && !name.endsWith('.test.mjs'));
     const uniqueModules = Array.from(new Set(requested)).sort(compareLex);
+    if (emitIndex === true && uniqueModules.includes('index.mjs')) {
+      throw new TypeError('kitAppStage cannot set emitIndex: true when index.mjs is included in staged modules');
+    }
 
+    const destAppDir = resolveContainedPath(rootDir, outDir, 'kitAppStage.outDir');
+    mkdirSync(destAppDir, { recursive: true });
+
+    const registryTarget = typeof registryImportPath === 'string' && registryImportPath.trim()
+      ? registryImportPath.trim()
+      : './registry.js';
+    let needsRegistryStage = false;
     const stagedBases = [];
     for (const fileName of uniqueModules) {
       const safeName = fileName.replace(/\\/g, '/');
@@ -563,6 +644,13 @@ export function prepareAppBundle(options = {}) {
       let code = readFileSync(srcPath, 'utf8').replace(/\r\n/g, '\n');
       if (rewriteRelative) {
         code = code.replace(/(['"])\.\/([a-z0-9_-]+)\.mjs\1/gi, '$1./$2.js$1');
+        if (/['"]\.\.\/\.\.\/registry\/index\.mjs['"]/.test(code)) {
+          needsRegistryStage = true;
+          code = code.replace(
+            /(['"])\.\.\/\.\.\/registry\/index\.mjs\1/g,
+            (_m, quote) => `${quote}${registryTarget}${quote}`,
+          );
+        }
       }
       if (sanitizeDashes) {
         code = sanitizeDashesText(code);
@@ -571,6 +659,10 @@ export function prepareAppBundle(options = {}) {
       const written = writeContainedFile(rootDir, join(destAppDir, outName), code, `kitAppStage[${outName}]`);
       recordStagedFile(stagedMap, rootDir, written, code);
       stagedBases.push(outName.replace(/\.js$/, ''));
+    }
+
+    if (needsRegistryStage && !(typeof registryImportPath === 'string' && registryImportPath.trim())) {
+      stageSelfContainedRegistry(rootDir, destAppDir, stagedMap, { sanitizeDashes });
     }
 
     const shouldEmitIndex = emitIndex === true || (

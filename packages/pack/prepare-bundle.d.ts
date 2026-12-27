@@ -33,6 +33,7 @@ export interface KitAppStageOptions {
   modules?: readonly string[];
   sourceDir?: string;
   rewriteRelative?: boolean;
+  registryImportPath?: string;
   sanitizeDashes?: boolean;
   emitIndex?: boolean;
 }

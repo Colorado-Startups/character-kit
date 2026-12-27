@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { formatProductLock } from '../../pin/index.mjs';
 import {
   BUNDLE_MANIFEST_SCHEMA,
@@ -228,12 +228,21 @@ test('prepareAppBundle updateLock refreshes digests deterministically preserving
     const verified = prepareAppBundle({ rootDir: root });
     assert.equal(verified.lockUpdated, false);
     assert.equal(verified.manifest.bundleSha256, updated.manifest.bundleSha256);
+
+    // Missing migrationsDir fails closed without erasing existing lock.migrations pins.
+    const lockBefore = readFileSync(join(root, 'product.lock'), 'utf8');
+    rmSync(join(root, 'app/vendor/migrations'), { recursive: true, force: true });
+    assert.throws(
+      () => prepareAppBundle({ rootDir: root, updateLock: true }),
+      /Missing migrations directory/,
+    );
+    assert.equal(readFileSync(join(root, 'product.lock'), 'utf8'), lockBefore);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('prepareAppBundle stages kitAppStage modules and strips TypeScript entries', () => {
+test('prepareAppBundle stages kitAppStage modules and strips TypeScript entries', async () => {
   const root = makeTempDir();
   try {
     writeFixture(root, {
@@ -274,6 +283,40 @@ test('prepareAppBundle stages kitAppStage modules and strips TypeScript entries'
     assert.equal(approveJs.includes(': string'), false);
     assert.equal(approveJs.includes(': boolean'), false);
     assert.equal(result.stagedFiles.length, 4);
+
+    // emitIndex: true rejects conflict when index.mjs is explicitly selected.
+    assert.throws(
+      () => prepareAppBundle({
+        rootDir: root,
+        skipLock: true,
+        stageWorker: false,
+        kitAppStage: {
+          outDir: 'app/dist/conflict-app',
+          modules: ['index'],
+          emitIndex: true,
+        },
+      }),
+      /cannot set emitIndex: true when index\.mjs is included/,
+    );
+
+    // Default kitAppStage (no modules list) stages self-contained registry dependencies that load cleanly.
+    prepareAppBundle({
+      rootDir: root,
+      skipLock: true,
+      stageWorker: false,
+      kitAppStage: {
+        outDir: 'app/dist/full-kit-app',
+      },
+    });
+    const fullEntry = await import(pathToFileURL(join(root, 'app/dist/full-kit-app/index.js')).href);
+    const cards = fullEntry.buildClientCards({
+      clientIds: ['hermes', 'claude'],
+      distribution: 'store',
+      appConfig: { slug: 'sample', name: 'Sample', mcpUrl: 'https://example.com/mcp' },
+    });
+    assert.ok(Array.isArray(cards) && cards.length > 0);
+    const roster = fullEntry.createRosterState([{ slug: 'sample', name: 'Sample', role: 'Helper', status: 'idle' }]);
+    assert.equal(roster.snapshot().characters.length, 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -283,28 +326,29 @@ test('verifyStagedBundle enforces required files, dash rules, strict CSP, and We
   const root = makeTempDir();
   try {
     writeFixture(root, {
-      'dist/index.html': '<!doctype html><html><head><link rel="stylesheet" href="./app.css"></head><body><img src="./logo.png" alt="ok"><script src="./app.js"></script></body></html>',
+      'dist/index.html': '<!doctype html><html><head><link rel="stylesheet" href="./app.css"></head><body><script-preview>ok</script-preview><img src="./logo.png" alt="ok"><script src="./app.js"></script></body></html>',
+      'dist/nested/page.html': '<!doctype html><html><body><script src="/app.js"></script></body></html>',
       'dist/app.css': 'body { background: #fff; }',
       'dist/app.js': 'export const ok = 1;',
       'dist/logo.png': 'PNG',
     });
 
     const clean = verifyStagedBundle(join(root, 'dist'), {
-      requiredFiles: ['index.html', 'app.css', 'app.js', 'logo.png'],
+      requiredFiles: ['index.html', 'nested/page.html', 'app.css', 'app.js', 'logo.png'],
       checkProseDashes: true,
       checkStrictCsp: true,
       forbidStructuredClone: true,
     });
     assert.equal(clean.ok, true);
-    assert.equal(clean.checkedFiles, 3);
+    assert.equal(clean.checkedFiles, 4);
 
     writeFixture(root, {
-      'bad/index.html': '<html><head><link href="https://cdn.example.com/x.css"></head><body style="color:red" onclick="x()"><script data-src="./fake.js">alert(1)</script ></body></html>',
+      'bad/index.html': '<html><head><link href="https://cdn.example.com/x.css"></head><body style="color:red" onclick="x()"><script data-src="./fake.js">prefix alert(1)</script ></body></html>',
       'bad/app.css': '@import "other.css";',
       'bad/app.js': 'el.innerHTML = structuredClone(data); // bad \u2014 dash and \u2013 spaced',
     });
 
-    const badPattern = /alert\(/g;
+    const badPattern = /alert\(/gy;
     badPattern.lastIndex = 99;
     const bad = verifyStagedBundle(join(root, 'bad'), {
       requiredFiles: ['missing.js'],
@@ -430,7 +474,7 @@ test('prepare-bundle.mjs contains zero hardcoded repo names, client IDs, or em/e
   assert.doesNotMatch(src, /\u2014| \u2013 /);
   assert.doesNotMatch(
     src,
-    /Colorado-Startups\/[a-z0-9-]+/i,
+    /(?<!@)Colorado-Startups\/[a-z0-9-]+/i,
     'prepare-bundle.mjs must not hardcode product repository slugs',
   );
   assert.doesNotMatch(src, /\b(ASSISTWEN_SRC|LINKEN_SRC|RESOURZEUS_SRC|colympus-src)\b/i);
