@@ -237,6 +237,21 @@ test('prepareAppBundle updateLock refreshes digests deterministically preserving
       /Missing migrations directory/,
     );
     assert.equal(readFileSync(join(root, 'product.lock'), 'utf8'), lockBefore);
+
+    // An empty migration map allows --update-lock even when Git omits the empty default directory.
+    writeFileSync(
+      join(root, 'product.lock'),
+      formatProductLock({
+        repo: 'example-org/sample-engine',
+        ref: 'main',
+        commit: SAMPLE_COMMIT,
+        updatedAt: SAMPLE_UPDATED_AT,
+        workerSha256: sha256Hex(updatedWorker),
+        migrations: {},
+      }),
+    );
+    const emptyMigRefresh = prepareAppBundle({ rootDir: root, updateLock: true });
+    assert.deepEqual(emptyMigRefresh.lock.migrations, {});
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

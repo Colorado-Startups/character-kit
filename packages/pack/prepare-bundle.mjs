@@ -417,16 +417,16 @@ function computeMigrationsMap(migrationsDir, baseDir, { requireDir = false } = {
 function stageSelfContainedRegistry(rootDir, destAppDir, stagedMap, { sanitizeDashes = false } = {}) {
   const aacRegEntry = requireFromHere.resolve('@colorado-startups/ai-application-connectors/registry');
   const aacRegDir = dirname(aacRegEntry);
-  const aiClientsJson = readFileSync(join(aacRegDir, 'ai-clients.json'), 'utf8').replace(/\r\n/g, '\n').trim();
-  const oauthProvidersJson = readFileSync(join(aacRegDir, 'oauth-providers.json'), 'utf8').replace(/\r\n/g, '\n').trim();
+  const clientCatalogJson = readFileSync(join(aacRegDir, 'ai-clients.json'), 'utf8').replace(/\r\n/g, '\n').trim();
+  const providerCatalogJson = readFileSync(join(aacRegDir, 'oauth-providers.json'), 'utf8').replace(/\r\n/g, '\n').trim();
   let aacCode = readFileSync(aacRegEntry, 'utf8').replace(/\r\n/g, '\n');
   aacCode = aacCode.replace(
     /import\s+aiClientsData\s+from\s+['"]\.\/ai-clients\.json['"][^;\n]*;?/,
-    () => `const aiClientsData = ${aiClientsJson};`,
+    () => `const aiClientsData = ${clientCatalogJson};`,
   );
   aacCode = aacCode.replace(
     /import\s+oauthProvidersData\s+from\s+['"]\.\/oauth-providers\.json['"][^;\n]*;?/,
-    () => `const oauthProvidersData = ${oauthProvidersJson};`,
+    () => `const oauthProvidersData = ${providerCatalogJson};`,
   );
   if (sanitizeDashes) {
     aacCode = sanitizeDashesText(aacCode);
@@ -526,7 +526,9 @@ export function prepareAppBundle(options = {}) {
         const shouldHashMigrations = Boolean(options.migrationsDir) || lock.migrations !== undefined;
         let nextMigrations;
         if (shouldHashMigrations) {
-          const found = computeMigrationsMap(migrationsRel, rootDir, { requireDir: true });
+          const found = computeMigrationsMap(migrationsRel, rootDir, {
+            requireDir: Boolean(options.migrationsDir) || Object.keys(lock.migrations ?? {}).length > 0,
+          });
           if (Object.keys(found).length > 0 || lock.migrations !== undefined) {
             nextMigrations = found;
             migrations = found;
