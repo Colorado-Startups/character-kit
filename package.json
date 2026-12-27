@@ -100,7 +100,7 @@
     "@colorado-startups/post-quantum-encrypted-logins": "https://github.com/Colorado-Startups/post-quantum-encrypted-logins/releases/download/v0.1.0/colorado-startups-post-quantum-encrypted-logins-0.1.0.tgz"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "repository": {
     "type": "git",
