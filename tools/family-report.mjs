@@ -345,7 +345,7 @@ function hasNonEmptyStringList(rawList) {
 export function hasSqliteDoMigration(text, isToml = false) {
   const cleaned = stripComments(text, isToml);
   if (isToml) {
-    for (const m of cleaned.matchAll(/(?:^|\n|\{)\s*new_sqlite_classes\s*=\s*\[([\s\S]*?)\]/g)) {
+    for (const m of cleaned.matchAll(/(?:^|[\n{,])\s*new_sqlite_classes\s*=\s*\[([\s\S]*?)\]/g)) {
       if (hasNonEmptyStringList(m[1])) return true;
     }
     return false;
@@ -420,6 +420,10 @@ export function usesDoAlarm(source, { jsx = false } = {}) {
       for (let m = j + 1; m < tokens.length; m++) {
         const cur = tokens[m];
         if (cur.type !== "p") continue;
+        if (cur.value === "=" && tokens[m + 1]?.type === "p" && tokens[m + 1].value === ">") {
+          m++;
+          continue;
+        }
         if (cur.value === "(") pDepth++;
         else if (cur.value === ")") pDepth = Math.max(0, pDepth - 1);
         else if (cur.value === "[") bDepth++;

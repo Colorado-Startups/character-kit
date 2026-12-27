@@ -598,6 +598,10 @@ test("hasSqliteDoMigration detects SQLite DO migrations in JSONC and TOML, ignor
     true,
   );
   assert.equal(
+    hasSqliteDoMigration('migrations = [{ tag = "v1", new_sqlite_classes = ["InlineScheduler"] }]\n', true),
+    true,
+  );
+  assert.equal(
     hasSqliteDoMigration(
       '[[env.prod.migrations]]\ntag = "v1"\nnew_sqlite_classes = ["ProdScheduler"]\n',
       true,
@@ -615,6 +619,7 @@ test("usesDoAlarm matches setAlarm calls and DO alarm() methods while ignoring n
   assert.equal(usesDoAlarm("await storage?.setAlarm(when);"), true);
   assert.equal(usesDoAlarm("class S { async alarm() { await work(); } }"), true);
   assert.equal(usesDoAlarm("class S { alarm(info?: AlarmInvocationInfo): Promise<void> { return run(info); } }"), true);
+  assert.equal(usesDoAlarm("class S { alarm(): Promise<() => void> { return Promise.resolve(() => {}); } }"), true);
   assert.equal(usesDoAlarm("class S { public override alarm() {} }"), true);
   assert.equal(usesDoAlarm("class S { x = 1; alarm() {} }"), true);
   assert.equal(usesDoAlarm("class S { helper() {} }"), false);
