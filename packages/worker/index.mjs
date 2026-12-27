@@ -57,3 +57,12 @@ export {
   buildMcpAppUiResource,
   MCP_APP_MIME_TYPE,
 } from './mcp-apps.mjs';
+export {
+  createStdioLineFramer,
+  createStdioMcpServer,
+  DEFAULT_MAX_LINE_BYTES,
+  encodeStdioMessage,
+  startStdioMcpServer,
+  STDIO_DEFAULT_MCP_PATH,
+  STDIO_DEFAULT_ORIGIN,
+} from './stdio-server.mjs';

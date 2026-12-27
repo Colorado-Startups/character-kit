@@ -27,3 +27,5 @@ export function buildTeammatePack(config: TeammatePackConfig): {
   entries: ZipEntry[];
   zip: Uint8Array;
 };
+
+export * from './prepare-bundle.d.ts';

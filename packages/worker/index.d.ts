@@ -407,3 +407,22 @@ export function buildMcpAppUiResource(
 export function buildMcpAppToolResult(data: unknown, cardState?: McpAppCardState): {
   content: Array<Record<string, unknown>>;
 };
+
+export {
+  createStdioLineFramer,
+  createStdioMcpServer,
+  DEFAULT_MAX_LINE_BYTES,
+  encodeStdioMessage,
+  startStdioMcpServer,
+  STDIO_DEFAULT_MCP_PATH,
+  STDIO_DEFAULT_ORIGIN,
+  type StdioAttachedHandle,
+  type StdioAttachOptions,
+  type StdioCommonOptions,
+  type StdioLineFramer,
+  type StdioLineFramerOptions,
+  type StdioMcpServer,
+  type StdioMcpServerOptions,
+  type StdioReadableStreamLike,
+  type StdioWritableStreamLike,
+} from './stdio-server.d.ts';
