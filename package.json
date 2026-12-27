@@ -13,6 +13,10 @@
       "types": "./packages/worker/stdio-server.d.ts",
       "default": "./packages/worker/stdio-server.mjs"
     },
+    "./worker/federation": {
+      "types": "./packages/worker/federation.d.ts",
+      "default": "./packages/worker/federation.mjs"
+    },
     "./pack": {
       "types": "./packages/pack/index.d.ts",
       "default": "./packages/pack/index.mjs"
@@ -91,11 +95,12 @@
     "README.md"
   ],
   "dependencies": {
-    "@colorado-startups/ai-application-connectors": "https://github.com/Colorado-Startups/ai-application-connectors/archive/da88bb5e6eb642137dca4d22c8251294c4a31bf7.tar.gz",
-    "@colorado-startups/cloudflare-free-tier-guard": "https://github.com/Colorado-Startups/cloudflare-free-tier-guard/releases/download/v0.1.1/colorado-startups-cloudflare-free-tier-guard-0.1.1.tgz"
+    "@colorado-startups/ai-application-connectors": "https://github.com/Colorado-Startups/ai-application-connectors/archive/29d57f3667e4e27be96a3e6a20ed53ef1ee7a717.tar.gz",
+    "@colorado-startups/cloudflare-free-tier-guard": "https://github.com/Colorado-Startups/cloudflare-free-tier-guard/releases/download/v0.1.1/colorado-startups-cloudflare-free-tier-guard-0.1.1.tgz",
+    "@colorado-startups/post-quantum-encrypted-logins": "https://github.com/Colorado-Startups/post-quantum-encrypted-logins/releases/download/v0.1.0/colorado-startups-post-quantum-encrypted-logins-0.1.0.tgz"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "repository": {
     "type": "git",
