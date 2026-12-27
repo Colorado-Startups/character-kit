@@ -8,15 +8,22 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  DUAL_SPEC_PROTOCOL_VERSIONS as CFG_DUAL_SPEC_PROTOCOL_VERSIONS,
+  LATEST_PROTOCOL_VERSION as CFG_LATEST_PROTOCOL_VERSION,
+  SUPPORTED_PROTOCOL_VERSIONS as CFG_SUPPORTED_PROTOCOL_VERSIONS,
+} from "@colorado-startups/cloudflare-free-tier-guard/edge";
+import {
   CLIENT_LIST_THRESHOLD,
   clientListFiles,
   commandNames,
   cronCount,
+  DUAL_SPEC_PROTOCOL_VERSIONS,
   GitError,
   discover,
   distinctSets,
   hasSqliteDoMigration,
   importsKitSubpath,
+  LATEST_PROTOCOL_VERSION,
   main,
   measure,
   pairEngines,
@@ -26,6 +33,7 @@ import {
   stripRef,
   stripRustCfgTest,
   sumCounts,
+  SUPPORTED_PROTOCOL_VERSIONS,
   usesDoAlarm,
   versionSet,
 } from "./family-report.mjs";
@@ -528,6 +536,12 @@ test("stripRustCfgTest ignores #[cfg(test)] TcpListener binds when measuring lis
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("standalone protocol version constants match @colorado-startups/cloudflare-free-tier-guard/edge", () => {
+  assert.deepEqual(SUPPORTED_PROTOCOL_VERSIONS, CFG_SUPPORTED_PROTOCOL_VERSIONS);
+  assert.equal(LATEST_PROTOCOL_VERSION, CFG_LATEST_PROTOCOL_VERSION);
+  assert.deepEqual(DUAL_SPEC_PROTOCOL_VERSIONS, CFG_DUAL_SPEC_PROTOCOL_VERSIONS);
 });
 
 test("measure expands DUAL_SPEC_PROTOCOL_VERSIONS alongside LATEST_PROTOCOL_VERSION and literal versions", () => {

@@ -1,16 +1,18 @@
 {
   "schemaVersion": 1,
+  "canonicalRepo": "Colorado-Startups/brand",
+  "brandTag": "v5.13.0",
   "characters": [
     {
       "id": "assistwen",
       "name": "Assistwen",
       "engineRepo": "Colorado-Startups/assistwen",
       "publicUrl": "https://coloradostartups.org/art/avatars/assistwen.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/assistwen-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/assistwen-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/assistwen-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/assistwen-1024.png",
       "files": {
-        "png512": "avatars/assistwen-512.png",
-        "png1024": "avatars/assistwen-1024.png"
+        "png512": "dist/avatars/assistwen-512.png",
+        "png1024": "dist/avatars/assistwen-1024.png"
       },
       "sha256": {
         "png512": "8170de4443d506a77d4598a0403d4df07de3c161edd2b12c5bd6e8fb574b374e",
@@ -26,11 +28,11 @@
       "name": "Calendriel",
       "engineRepo": "Colorado-Startups/calendriel",
       "publicUrl": "https://coloradostartups.org/art/avatars/calendriel.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/calendriel-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/calendriel-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/calendriel-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/calendriel-1024.png",
       "files": {
-        "png512": "avatars/calendriel-512.png",
-        "png1024": "avatars/calendriel-1024.png"
+        "png512": "dist/avatars/calendriel-512.png",
+        "png1024": "dist/avatars/calendriel-1024.png"
       },
       "sha256": {
         "png512": "06819d17d258f8e4284b3e34d48c20d2aa46785722b36b4e1a4fa6ba36b586eb",
@@ -46,11 +48,11 @@
       "name": "Gameia",
       "engineRepo": "Colorado-Startups/gameia",
       "publicUrl": "https://coloradostartups.org/art/avatars/gameia.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/gameia-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/gameia-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/gameia-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/gameia-1024.png",
       "files": {
-        "png512": "avatars/gameia-512.png",
-        "png1024": "avatars/gameia-1024.png"
+        "png512": "dist/avatars/gameia-512.png",
+        "png1024": "dist/avatars/gameia-1024.png"
       },
       "sha256": {
         "png512": "ff5dae2c649d02468bec0c29af3fa98263a85e2fe136d1d263d269bb7caac765",
@@ -66,11 +68,11 @@
       "name": "Guildalf",
       "engineRepo": "Colorado-Startups/guildalf",
       "publicUrl": "https://coloradostartups.org/art/avatars/guildalf.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/guildalf-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/guildalf-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/guildalf-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/guildalf-1024.png",
       "files": {
-        "png512": "avatars/guildalf-512.png",
-        "png1024": "avatars/guildalf-1024.png"
+        "png512": "dist/avatars/guildalf-512.png",
+        "png1024": "dist/avatars/guildalf-1024.png"
       },
       "sha256": {
         "png512": "a3103e851bbbaa6fd68649658b1b2d228d28abd91acc05a40dcb4382de8c56d3",
@@ -86,11 +88,11 @@
       "name": "Leaderbeard",
       "engineRepo": "Colorado-Startups/leaderbeard",
       "publicUrl": "https://coloradostartups.org/art/avatars/leaderbeard.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/leaderbeard-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/leaderbeard-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/leaderbeard-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/leaderbeard-1024.png",
       "files": {
-        "png512": "avatars/leaderbeard-512.png",
-        "png1024": "avatars/leaderbeard-1024.png"
+        "png512": "dist/avatars/leaderbeard-512.png",
+        "png1024": "dist/avatars/leaderbeard-1024.png"
       },
       "sha256": {
         "png512": "093bf188a25d6b3b9a44c22c73a530bdea91c0e12cc82309bace757981f64035",
@@ -106,11 +108,11 @@
       "name": "Legallas",
       "engineRepo": "Colorado-Startups/legallas",
       "publicUrl": "https://coloradostartups.org/art/avatars/legallas.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/legallas-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/legallas-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/legallas-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/legallas-1024.png",
       "files": {
-        "png512": "avatars/legallas-512.png",
-        "png1024": "avatars/legallas-1024.png"
+        "png512": "dist/avatars/legallas-512.png",
+        "png1024": "dist/avatars/legallas-1024.png"
       },
       "sha256": {
         "png512": "5a5a4dab695918cb8d1d7c0f7c6516cee82ad49d1bbdf2205df784e8aa97b2da",
@@ -126,11 +128,11 @@
       "name": "Linken",
       "engineRepo": "Colorado-Startups/linken",
       "publicUrl": "https://coloradostartups.org/art/avatars/linken.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/linken-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/linken-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/linken-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/linken-1024.png",
       "files": {
-        "png512": "avatars/linken-512.png",
-        "png1024": "avatars/linken-1024.png"
+        "png512": "dist/avatars/linken-512.png",
+        "png1024": "dist/avatars/linken-1024.png"
       },
       "sha256": {
         "png512": "c9cf327ed52fcf7984e199d2229c1dad0754757c5e34be2f933e062181e7c5d9",
@@ -146,11 +148,11 @@
       "name": "Perkules",
       "engineRepo": "Colorado-Startups/perkules",
       "publicUrl": "https://coloradostartups.org/art/avatars/perkules.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/perkules-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/perkules-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/perkules-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/perkules-1024.png",
       "files": {
-        "png512": "avatars/perkules-512.png",
-        "png1024": "avatars/perkules-1024.png"
+        "png512": "dist/avatars/perkules-512.png",
+        "png1024": "dist/avatars/perkules-1024.png"
       },
       "sha256": {
         "png512": "1be40e45ff5cd0cdcb6c616a4024db790122b0357b2b726e4437052f10daa1c9",
@@ -166,11 +168,11 @@
       "name": "Resourzeus",
       "engineRepo": "Colorado-Startups/resourzeus",
       "publicUrl": "https://coloradostartups.org/art/avatars/resourzeus.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/resourzeus-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/resourzeus-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/resourzeus-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/resourzeus-1024.png",
       "files": {
-        "png512": "avatars/resourzeus-512.png",
-        "png1024": "avatars/resourzeus-1024.png"
+        "png512": "dist/avatars/resourzeus-512.png",
+        "png1024": "dist/avatars/resourzeus-1024.png"
       },
       "sha256": {
         "png512": "fad8c981635cc05dad08bc3a3d7fdbe6f8bf9f09b63614bb5b0e3efb607e94fd",
@@ -186,11 +188,11 @@
       "name": "Webseidon",
       "engineRepo": "Colorado-Startups/webseidon",
       "publicUrl": "https://coloradostartups.org/art/avatars/webseidon.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/webseidon-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/character-kit/main/avatars/webseidon-1024.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/webseidon-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/webseidon-1024.png",
       "files": {
-        "png512": "avatars/webseidon-512.png",
-        "png1024": "avatars/webseidon-1024.png"
+        "png512": "dist/avatars/webseidon-512.png",
+        "png1024": "dist/avatars/webseidon-1024.png"
       },
       "sha256": {
         "png512": "0789035076901884459806463103f86354420ace1372bae3593575c6123cd032",

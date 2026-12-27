@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// CSP-safe interactive MCP Apps UI card builder for supporting desktop hosts.
+// CSP-safe interactive MCP Apps UI card builder adapter for Hero Agent hosts.
 
-import { escapeHtml } from './headers.mjs';
+import {
+  buildMcpAppToolMeta as cfgBuildMcpAppToolMeta,
+  buildMcpAppToolResult as cfgBuildMcpAppToolResult,
+  escapeHtml,
+  MCP_APP_MIME_TYPE,
+} from '@colorado-startups/cloudflare-free-tier-guard/edge';
 
-export const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app';
+export { MCP_APP_MIME_TYPE };
 
+const CHARACTER_KIT_NAMESPACE = 'character-kit';
 const VALID_STATUSES = new Set(['sample', 'idle', 'drafting', 'needs_approval', 'live']);
 const PNG_DATA_URI_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
 
@@ -101,18 +107,14 @@ function normalizeUiUri(slugOrUri) {
     return raw;
   }
   const slug = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'character';
-  return `ui://character-kit/${slug}/card.html`;
+  return `ui://${CHARACTER_KIT_NAMESPACE}/${slug}/card.html`;
 }
 
 /**
  * Builds SEP-1865 `_meta.ui.resourceUri` tool metadata linking a tool to its interactive UI resource.
  */
 export function buildMcpAppToolMeta(slugOrUri) {
-  return {
-    ui: {
-      resourceUri: normalizeUiUri(slugOrUri),
-    },
-  };
+  return cfgBuildMcpAppToolMeta(normalizeUiUri(slugOrUri));
 }
 
 /**
@@ -135,22 +137,22 @@ export function buildMcpAppUiResource(cardState, opts = {}) {
  * Formats an MCP tool result combining structured JSON text and an optional MCP Apps HTML resource block.
  */
 export function buildMcpAppToolResult(data, cardState) {
-  const content = [
-    {
-      type: 'text',
-      text: JSON.stringify(data, null, 2),
-    },
-  ];
-  if (cardState) {
-    const html = buildCharacterCardHtml(cardState);
-    content.push({
-      type: 'resource',
-      resource: {
-        uri: normalizeUiUri(cardState.slug || 'character'),
-        mimeType: MCP_APP_MIME_TYPE,
-        text: html,
-      },
-    });
+  if (!cardState) {
+    return cfgBuildMcpAppToolResult(data, undefined, { namespace: CHARACTER_KIT_NAMESPACE });
   }
-  return { content };
+  const html = buildCharacterCardHtml(cardState);
+  const base = cfgBuildMcpAppToolResult(data, undefined, { namespace: CHARACTER_KIT_NAMESPACE });
+  return {
+    content: [
+      base.content[0],
+      {
+        type: 'resource',
+        resource: {
+          uri: normalizeUiUri(cardState.slug || 'character'),
+          mimeType: MCP_APP_MIME_TYPE,
+          text: html,
+        },
+      },
+    ],
+  };
 }
