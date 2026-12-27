@@ -19,6 +19,7 @@
     },
     "quests": {
       "type": "array",
+      "description": "Quest definitions. Uniqueness of quest IDs across items and forbidden prototype-key checks are enforced at runtime by validateSiteQuestCatalog.",
       "minItems": 1,
       "maxItems": 256,
       "items": {
@@ -41,12 +42,14 @@
           "title": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 160
+            "maxLength": 160,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*\\S[^\\u0000-\\u001f\\u007f]*$"
           },
           "description": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*\\S[^\\u0000-\\u001f\\u007f]*$"
           },
           "category": {
             "type": "string",
@@ -55,7 +58,8 @@
           "keeper": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]*\\S[^\\u0000-\\u001f\\u007f]*$"
           },
           "keeperSlug": {
             "type": "string",
@@ -64,7 +68,8 @@
           "href": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 300
+            "maxLength": 300,
+            "pattern": "^(/([^/\\\\\\s\\u0000-\\u001f\\u007f][^\\s\\u0000-\\u001f\\u007f]*)?|https://[^/@?#\\s\\u0000-\\u001f\\u007f]+([/?#][^\\s\\u0000-\\u001f\\u007f]*)?)$"
           },
           "anchor": {
             "type": "string",

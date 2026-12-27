@@ -113,6 +113,47 @@ test('site-quests.schema.json aligns with exported constants', () => {
     schema.properties.quests.items.properties.verification.enum,
     [...SITE_QUEST_VERIFICATION_MODES],
   );
+  assert.match(schema.properties.quests.description, /validateSiteQuestCatalog/);
+
+  const props = schema.properties.quests.items.properties;
+  const nonBlankRe = new RegExp(props.title.pattern);
+  const hrefRe = new RegExp(props.href.pattern);
+  const base = makeSampleCatalog();
+  const baseQuest = base.quests[0];
+
+  assert.equal(props.description.pattern, props.title.pattern);
+  assert.equal(props.keeper.pattern, props.title.pattern);
+
+  for (const goodText of ['Explore Hub', 'A', 'Rate an Econ Dev / SBDC Org']) {
+    assert.equal(nonBlankRe.test(goodText), true, `schema should accept text: ${goodText}`);
+    assert.equal(
+      validateSiteQuestCatalog({ ...base, quests: [{ ...baseQuest, title: goodText, description: goodText, keeper: goodText }] }).ok,
+      true,
+    );
+  }
+  for (const badText of ['', '   ', 'bad\nline', 'tab\tchar']) {
+    assert.equal(nonBlankRe.test(badText), false, `schema should reject text: ${JSON.stringify(badText)}`);
+    assert.equal(
+      validateSiteQuestCatalog({ ...base, quests: [{ ...baseQuest, title: badText }] }).ok,
+      false,
+    );
+  }
+
+  for (const goodHref of ['/', '/regions/', '/perks/?view=perks', 'https://example.org/badge']) {
+    assert.equal(hrefRe.test(goodHref), true, `schema should accept href: ${goodHref}`);
+    assert.equal(validateSiteQuestCatalog({ ...base, quests: [{ ...baseQuest, href: goodHref }] }).ok, true);
+  }
+  for (const badHref of [
+    'http://example.org/',
+    'javascript:alert(1)',
+    '//evil.example/x',
+    '/\\evil.example/x',
+    'https://user:pass@example.org/',
+    'https://example.org/has space',
+  ]) {
+    assert.equal(hrefRe.test(badHref), false, `schema should reject href: ${badHref}`);
+    assert.equal(validateSiteQuestCatalog({ ...base, quests: [{ ...baseQuest, href: badHref }] }).ok, false);
+  }
 });
 
 test('validateSiteQuestCatalog and createSiteQuestCatalog normalize valid catalogs and expose lookups', () => {
