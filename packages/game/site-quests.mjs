@@ -73,10 +73,13 @@ function isPlainObject(value) {
 }
 
 function hasUnsafeKeyRecursive(root) {
+  const visited = new WeakSet();
   const stack = [root];
   while (stack.length > 0) {
     const current = stack.pop();
     if (current === null || typeof current !== 'object') continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
     if (Array.isArray(current)) {
       for (const item of current) stack.push(item);
       continue;
@@ -100,7 +103,7 @@ function isSafeQuestHref(value) {
   }
   try {
     const parsed = new URL(value);
-    return parsed.protocol === 'https:';
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
@@ -928,6 +931,9 @@ export async function signQuestEvidence(claims, signingKey, options = {}) {
   );
   const token = `${signingInput}.${bytesToBase64Url(new Uint8Array(sig))}`;
   const maxBytes = options.maxTokenBytes ?? DEFAULT_MAX_EVIDENCE_BYTES;
+  if (!Number.isInteger(maxBytes) || maxBytes < 1) {
+    throw new TypeError('maxTokenBytes must be a positive integer');
+  }
   if (token.length > maxBytes) {
     throw new Error(`Signed quest evidence exceeds maximum allowed size (${maxBytes} bytes)`);
   }
@@ -944,6 +950,9 @@ function resolveVerifyKeys(keyring) {
 
 export async function verifyQuestEvidence(token, keyring, options = {}) {
   const maxBytes = options.maxTokenBytes ?? DEFAULT_MAX_EVIDENCE_BYTES;
+  if (!Number.isInteger(maxBytes) || maxBytes < 1) {
+    return failEvidence('TOKEN_TOO_LARGE', 'maxTokenBytes must be a positive integer');
+  }
   if (typeof token !== 'string' || token.length === 0) {
     return failEvidence('MALFORMED_TOKEN', 'Evidence token must be a non-empty string');
   }
@@ -1039,12 +1048,21 @@ export async function verifyQuestEvidence(token, keyring, options = {}) {
   }
 
   const maxLifetime = options.maxLifetimeSeconds ?? DEFAULT_MAX_EVIDENCE_LIFETIME_SECONDS;
+  if (!Number.isInteger(maxLifetime) || maxLifetime < 1) {
+    return failEvidence('LIFETIME_EXCEEDED', 'maxLifetimeSeconds must be a positive integer');
+  }
   if (exp - iat > maxLifetime) {
     return failEvidence('LIFETIME_EXCEEDED', 'Evidence token lifetime exceeds maximum allowed duration');
   }
 
   const now = options.nowSeconds ?? Math.floor(Date.now() / 1000);
   const skew = options.clockSkewSeconds ?? DEFAULT_EVIDENCE_CLOCK_SKEW_SECONDS;
+  if (!Number.isFinite(now)) {
+    return failEvidence('TOKEN_EXPIRED', 'nowSeconds must be finite');
+  }
+  if (!Number.isFinite(skew) || skew < 0) {
+    return failEvidence('TOKEN_EXPIRED', 'clockSkewSeconds must be a non-negative finite number');
+  }
   if (exp <= now - skew) {
     return failEvidence('TOKEN_EXPIRED', 'Evidence token has expired');
   }
@@ -1066,7 +1084,7 @@ export async function verifyQuestEvidence(token, keyring, options = {}) {
     }
   }
 
-  if (Array.isArray(keyEntry.issuers) && !keyEntry.issuers.includes(iss)) {
+  if (keyEntry.issuers !== undefined && (!Array.isArray(keyEntry.issuers) || !keyEntry.issuers.includes(iss))) {
     return failEvidence('ISSUER_MISMATCH', 'Signing key is not authorized for evidence issuer');
   }
 

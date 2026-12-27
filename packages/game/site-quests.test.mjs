@@ -171,6 +171,7 @@ test('validateSiteQuestCatalog rejects malformed, duplicate, unsafe, and prototy
     ['empty keeper', { ...base, quests: [{ ...baseQuest, keeper: ' ' }] }, /\.keeper/],
     ['bad keeperSlug', { ...base, quests: [{ ...baseQuest, keeperSlug: 'Bad_Slug' }] }, /\.keeperSlug/],
     ['javascript href', { ...base, quests: [{ ...baseQuest, href: 'javascript:alert(1)' }] }, /\.href/],
+    ['userinfo https href', { ...base, quests: [{ ...baseQuest, href: 'https://user:pass@example.org/' }] }, /\.href/],
     ['http href', { ...base, quests: [{ ...baseQuest, href: 'http://example.org/' }] }, /\.href/],
     ['protocol-relative href', { ...base, quests: [{ ...baseQuest, href: '//evil.example/x' }] }, /\.href/],
     ['backslash href', { ...base, quests: [{ ...baseQuest, href: '/\\evil.example/x' }] }, /\.href/],
@@ -193,6 +194,11 @@ test('validateSiteQuestCatalog rejects malformed, duplicate, unsafe, and prototy
   }
 
   assert.throws(() => createSiteQuestCatalog({ ...base, quests: [] }), TypeError);
+
+  // Cyclic objects terminate safely instead of looping forever.
+  const cyclic = makeSampleCatalog();
+  cyclic.quests[0].self = cyclic;
+  assert.equal(validateSiteQuestCatalog(cyclic).ok, false);
 });
 
 test('createGuestQuestStore enforces dedupe, legacy migration, and SHA-256 email-bound isolation', async () => {
@@ -498,6 +504,32 @@ test('verifyQuestEvidence rejects tampered, expired, oversized, unauthorized, an
   assert.equal(
     (await verifyQuestEvidence(validToken, keyring, { nowSeconds: now, maxLifetimeSeconds: 60 })).code,
     'LIFETIME_EXCEEDED',
+  );
+  // Invalid caller bounds fail closed instead of bypassing checks.
+  for (const badBytes of [Number.NaN, Infinity, 0, -1]) {
+    assert.equal(
+      (await verifyQuestEvidence(validToken, keyring, { nowSeconds: now, maxTokenBytes: badBytes })).code,
+      'TOKEN_TOO_LARGE',
+    );
+  }
+  for (const badLifetime of [Number.NaN, Infinity, 0, -5]) {
+    assert.equal(
+      (await verifyQuestEvidence(validToken, keyring, { nowSeconds: now, maxLifetimeSeconds: badLifetime })).code,
+      'LIFETIME_EXCEEDED',
+    );
+  }
+  assert.equal(
+    (await verifyQuestEvidence(validToken, keyring, { nowSeconds: Number.NaN })).code,
+    'TOKEN_EXPIRED',
+  );
+  assert.equal(
+    (await verifyQuestEvidence(validToken, keyring, { nowSeconds: now, clockSkewSeconds: -1 })).code,
+    'TOKEN_EXPIRED',
+  );
+  // Non-array keyEntry.issuers fails closed.
+  assert.equal(
+    (await verifyQuestEvidence(validToken, [{ kid: 'k1', publicKey: pair.publicKey, issuers: 'character-alpha' }], { nowSeconds: now })).code,
+    'ISSUER_MISMATCH',
   );
 
   // Helper to sign arbitrary payload for claim/type/issuer negative checks.
