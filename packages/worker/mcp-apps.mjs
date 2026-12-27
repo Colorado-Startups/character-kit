@@ -4,7 +4,6 @@
 import {
   buildMcpAppToolMeta as cfgBuildMcpAppToolMeta,
   buildMcpAppToolResult as cfgBuildMcpAppToolResult,
-  buildMcpAppUiResource as cfgBuildMcpAppUiResource,
   escapeHtml,
   MCP_APP_MIME_TYPE,
 } from '@colorado-startups/cloudflare-free-tier-guard/edge';
@@ -122,22 +121,15 @@ export function buildMcpAppToolMeta(slugOrUri) {
  * Builds a static `resources/list` + `resources/read` MCP Apps resource entry for `createMcpWorkerHandler`.
  */
 export function buildMcpAppUiResource(cardState, opts = {}) {
-  const resource = cfgBuildMcpAppUiResource(
-    {
-      ...cardState,
-      name: String(cardState?.name || 'Character').trim() || 'Character',
-      role: String(cardState?.role || 'Hero Agent').trim(),
-    },
-    {
-      namespace: CHARACTER_KIT_NAMESPACE,
-      uri: normalizeUiUri(opts.uri || cardState.slug || 'character'),
-      name: String(opts.name || cardState.name || 'Character Card').trim() || 'Character Card',
-      ...(opts.description ? { description: opts.description } : {}),
-    },
-  );
+  const html = buildCharacterCardHtml(cardState);
+  const uri = normalizeUiUri(opts.uri || cardState.slug || 'character');
+  const title = String(opts.name || cardState.name || 'Character Card').trim() || 'Character Card';
   return {
-    ...resource,
-    text: buildCharacterCardHtml(cardState),
+    uri,
+    name: title,
+    mimeType: MCP_APP_MIME_TYPE,
+    ...(opts.description ? { description: String(opts.description).trim() } : {}),
+    text: html,
   };
 }
 
@@ -145,14 +137,14 @@ export function buildMcpAppUiResource(cardState, opts = {}) {
  * Formats an MCP tool result combining structured JSON text and an optional MCP Apps HTML resource block.
  */
 export function buildMcpAppToolResult(data, cardState) {
-  const result = cfgBuildMcpAppToolResult(data, cardState, { namespace: CHARACTER_KIT_NAMESPACE });
   if (!cardState) {
-    return result;
+    return cfgBuildMcpAppToolResult(data, undefined, { namespace: CHARACTER_KIT_NAMESPACE });
   }
   const html = buildCharacterCardHtml(cardState);
+  const base = cfgBuildMcpAppToolResult(data, undefined, { namespace: CHARACTER_KIT_NAMESPACE });
   return {
     content: [
-      result.content[0],
+      base.content[0],
       {
         type: 'resource',
         resource: {
