@@ -190,9 +190,16 @@ test('normalizeQuestHooks and normalizeCardFederation validate ML-DSA-65 default
   });
   assert.equal(Object.isFrozen(fed), true);
   assert.equal(fed.contractVersion, FEDERATION_CONTRACT_VERSION);
-  assert.equal(fed.issuer, ISSUER);
+  assert.equal(fed.issuer, `${ISSUER}/`);
   assert.equal(fed.verifiedSessionHeader, VERIFIED_SESSION_HEADER);
   assert.deepEqual(fed.signingAlgorithms, ['ML-DSA-65']);
+
+  const fedNoSlash = normalizeCardFederation({
+    issuer: ISSUER,
+    jwksUrl: JWKS_URL,
+    audience: BASE,
+  });
+  assert.equal(fedNoSlash.issuer, ISSUER);
 
   assert.throws(
     () =>
@@ -384,6 +391,58 @@ test('createFederationVerifier supports remote JWKS rotation, static keyring/jwk
   );
   assert.equal(allowed.status, 200);
   assert.deepEqual((await allowed.json()).result.structuredContent, { sub: 'alice' });
+});
+
+test('createFederationVerifier preserves trailing-slash issuers and honors all configured audiences in verifyIdToken', async () => {
+  const key = await createMlDsa65KeyEntryFromSeed('k-slash', new Uint8Array(32).fill(0x61));
+  const slashIssuer = 'https://issuer.example/tenant/';
+  const primaryAud = 'https://primary.example.workers.dev';
+  const legacyAud = 'https://legacy.example.workers.dev';
+  const jwksDoc = await buildFederationJwks({ mlDsa65Keys: [key] });
+  let fetchedUrl = '';
+
+  const verifier = createFederationVerifier({
+    issuer: slashIssuer,
+    audience: [primaryAud, legacyAud],
+    nowSeconds: NOW,
+    fetchImpl: async (url) => {
+      fetchedUrl = String(url);
+      return new Response(JSON.stringify(jwksDoc), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  assert.equal(verifier.issuer, slashIssuer);
+  assert.equal(verifier.jwksUrl, 'https://issuer.example/tenant/.well-known/jwks.json');
+
+  const assertion = await issueVerifiedMemberAssertionV2(
+    { sub: 'slash-user', iss: slashIssuer, aud: legacyAud, emailVerified: true },
+    { kid: key.kid, privateKey: key.privateKey },
+    { nowSeconds: NOW, ttlSeconds: 300 },
+  );
+  const assertionRes = await verifier.verifyAssertion(assertion);
+  assert.equal(assertionRes.ok, true);
+  assert.equal(fetchedUrl, 'https://issuer.example/tenant/.well-known/jwks.json');
+
+  const secondaryIdToken = await signFederationIdToken(
+    { iss: slashIssuer, sub: 'slash-user', aud: legacyAud, email_verified: true },
+    { alg: 'ML-DSA-65', kid: key.kid, privateKey: key.privateKey },
+    { nowSeconds: NOW, ttlSeconds: 300 },
+  );
+  const secondaryIdRes = await verifier.verifyIdToken(secondaryIdToken);
+  assert.equal(secondaryIdRes.ok, true);
+  assert.equal(secondaryIdRes.claims.aud, legacyAud);
+
+  const wrongIdToken = await signFederationIdToken(
+    { iss: slashIssuer, sub: 'slash-user', aud: 'https://unconfigured.example.workers.dev', email_verified: true },
+    { alg: 'ML-DSA-65', kid: key.kid, privateKey: key.privateKey },
+    { nowSeconds: NOW, ttlSeconds: 300 },
+  );
+  const wrongIdRes = await verifier.verifyIdToken(wrongIdToken);
+  assert.equal(wrongIdRes.ok, false);
+  assert.equal(wrongIdRes.code, 'AUDIENCE_MISMATCH');
 });
 
 test('extended agent-card.mjs and server-card.mjs facades preserve backwards compatibility and serve embed/questHooks/federation', async () => {

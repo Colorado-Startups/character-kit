@@ -427,14 +427,17 @@ export function normalizeQuestHooks(input, label = 'questHooks') {
   });
 }
 
+function normalizeIssuerIdentifier(rawIssuer, label) {
+  assertSafeFederationUrl(rawIssuer, label, { forbidQueryAndHash: true });
+  return requireSafeText(rawIssuer, label);
+}
+
 /**
  * Validates and freezes federation discovery metadata attached to Agent Cards and Server Cards.
  */
 export function normalizeCardFederation(input, label = 'federation') {
   assertSafeObject(input, label);
-  const issuer = stripTrailingSlashes(
-    assertSafeFederationUrl(input.issuer, `${label}.issuer`, { forbidQueryAndHash: true }),
-  );
+  const issuer = normalizeIssuerIdentifier(input.issuer, `${label}.issuer`);
   const jwksUrl = assertSafeFederationUrl(input.jwksUrl, `${label}.jwksUrl`);
   const audience = requireSafeText(input.audience, `${label}.audience`);
   const verifiedSessionHeader = input.verifiedSessionHeader === undefined
@@ -516,9 +519,7 @@ function toStaticCombinedKeyring(keyring) {
  */
 export function createFederationVerifier(config = {}) {
   assertSafeObject(config, 'federation');
-  const issuer = stripTrailingSlashes(
-    assertSafeFederationUrl(config.issuer, 'federation.issuer', { forbidQueryAndHash: true }),
-  );
+  const issuer = normalizeIssuerIdentifier(config.issuer, 'federation.issuer');
   const audience = normalizeAudienceOption(config.audience, 'federation.audience');
 
   const keySourceCount =
@@ -557,7 +558,7 @@ export function createFederationVerifier(config = {}) {
     staticJwksPromise = null;
   } else {
     jwksUrl = assertSafeFederationUrl(
-      config.jwksUrl ?? `${issuer}/.well-known/jwks.json`,
+      config.jwksUrl ?? `${stripTrailingSlashes(issuer)}/.well-known/jwks.json`,
       'federation.jwksUrl',
     );
     remoteVerifier = createRemoteJwksVerifier({
@@ -677,10 +678,11 @@ export function createFederationVerifier(config = {}) {
 
   async function verifyIdToken(idToken, overrides = {}) {
     const nowSeconds = resolveNowSeconds(overrides.nowSeconds);
-    const defaultAud = Array.isArray(audience) ? audience[0] : audience;
-    const opts = {
+    const candidateAudiences = overrides.expectedAud !== undefined
+      ? [overrides.expectedAud]
+      : (Array.isArray(audience) ? audience : [audience]);
+    const baseOpts = {
       expectedIss: issuer,
-      expectedAud: overrides.expectedAud ?? defaultAud,
       allowedAlgs: overrides.allowedAlgs ?? ['ML-DSA-65'],
       requireEmailVerified: overrides.requireEmailVerified ?? requireEmailVerified,
       ...(overrides.expectedNonce !== undefined ? { expectedNonce: overrides.expectedNonce } : {}),
@@ -701,13 +703,23 @@ export function createFederationVerifier(config = {}) {
           ? { maxTokenBytes: defaultMaxTokenBytes }
           : {}),
     };
-    if (remoteVerifier) {
-      return remoteVerifier.verifyIdToken(idToken, opts);
+    const combined = remoteVerifier
+      ? null
+      : staticKeyring
+        ? toStaticCombinedKeyring(staticKeyring)
+        : await resolveStaticJwks();
+
+    let lastResult;
+    for (const candidateAud of candidateAudiences) {
+      const opts = { ...baseOpts, expectedAud: candidateAud };
+      lastResult = remoteVerifier
+        ? await remoteVerifier.verifyIdToken(idToken, opts)
+        : await verifyFederationIdToken(idToken, combined, opts);
+      if (lastResult.ok || lastResult.code !== 'AUDIENCE_MISMATCH') {
+        return lastResult;
+      }
     }
-    const combined = staticKeyring
-      ? toStaticCombinedKeyring(staticKeyring)
-      : await resolveStaticJwks();
-    return verifyFederationIdToken(idToken, combined, opts);
+    return lastResult;
   }
 
   function toAuthGateVerifyToken(overrides) {

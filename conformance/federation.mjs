@@ -468,6 +468,8 @@ export async function runFederationConformance(options = {}) {
 
   // 5. Cross-card parity verification.
   if (agentCard && serverCard) {
+    const expectedAgentCardUrl = `${baseUrl}${agentCardPath}`;
+    const expectedServerCardUrl = `${baseUrl}${serverCardPath}`;
     if (!options.skipRemoteParity) {
       const remoteUrls = serverCard.remotes.map((r) => r.url);
       assert.ok(
@@ -475,15 +477,41 @@ export async function runFederationConformance(options = {}) {
         `server-card remotes (${remoteUrls.join(', ')}) must include agent-card mcpUrl (${agentCard.mcpUrl})`,
       );
     }
+    if (agentCard.serverCardUrl !== undefined) {
+      assert.equal(
+        stripTrailingSlashes(agentCard.serverCardUrl),
+        stripTrailingSlashes(expectedServerCardUrl),
+        'cross-card agentCard.serverCardUrl mismatch',
+      );
+    }
+    if (serverCard.agentCardUrl !== undefined) {
+      assert.equal(
+        stripTrailingSlashes(serverCard.agentCardUrl),
+        stripTrailingSlashes(expectedAgentCardUrl),
+        'cross-card serverCard.agentCardUrl mismatch',
+      );
+    }
     if (agentCard.federation && serverCard.federation) {
       assert.equal(agentCard.federation.issuer, serverCard.federation.issuer, 'cross-card federation.issuer mismatch');
       assert.equal(agentCard.federation.jwksUrl, serverCard.federation.jwksUrl, 'cross-card federation.jwksUrl mismatch');
       assert.equal(agentCard.federation.audience, serverCard.federation.audience, 'cross-card federation.audience mismatch');
+      assert.equal(
+        agentCard.federation.verifiedSessionHeader.toLowerCase(),
+        serverCard.federation.verifiedSessionHeader.toLowerCase(),
+        'cross-card federation.verifiedSessionHeader mismatch',
+      );
     }
     if (agentCard.embed && serverCard.embed) {
       const agentSections = agentCard.embed.sections.map((s) => `${s.id}:${s.url}`);
       const serverSections = serverCard.embed.sections.map((s) => `${s.id}:${s.url}`);
       assert.deepEqual(agentSections, serverSections, 'cross-card embed sections mismatch');
+      if (agentCard.embed.verifiedSessionHeader !== undefined || serverCard.embed.verifiedSessionHeader !== undefined) {
+        assert.equal(
+          String(agentCard.embed.verifiedSessionHeader || '').toLowerCase(),
+          String(serverCard.embed.verifiedSessionHeader || '').toLowerCase(),
+          'cross-card embed.verifiedSessionHeader mismatch',
+        );
+      }
     }
     if (agentCard.questHooks && serverCard.questHooks) {
       assert.equal(

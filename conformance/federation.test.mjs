@@ -204,4 +204,114 @@ test('runFederationConformance rejects cross-card federation and embed mismatche
       }),
     /cross-card embed sections mismatch/,
   );
+
+  const mismatchedHeaderHandler = createServerCardHandler({
+    default: {
+      name: 'io.github.Colorado-Startups/demo-companion',
+      title: 'Demo Companion',
+      description: 'Mismatched verified session header.',
+      version: '1.0.0',
+      remoteUrl: `${BASE}/mcp`,
+      embed: sampleEmbed(),
+      federation: {
+        ...sampleFederation(),
+        verifiedSessionHeader: 'X-Session-B',
+      },
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      runFederationConformance({
+        baseUrl: BASE,
+        agentCardHandler,
+        serverCardHandler: mismatchedHeaderHandler,
+        skipMlDsa65: true,
+      }),
+    /cross-card federation\.verifiedSessionHeader mismatch/,
+  );
+
+  const mismatchedEmbedHeaderHandler = createServerCardHandler({
+    default: {
+      name: 'io.github.Colorado-Startups/demo-companion',
+      title: 'Demo Companion',
+      description: 'Mismatched embed verified session header.',
+      version: '1.0.0',
+      remoteUrl: `${BASE}/mcp`,
+      embed: {
+        ...sampleEmbed(),
+        verifiedSessionHeader: 'X-Embed-Other',
+      },
+      federation: sampleFederation(),
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      runFederationConformance({
+        baseUrl: BASE,
+        agentCardHandler,
+        serverCardHandler: mismatchedEmbedHeaderHandler,
+        skipMlDsa65: true,
+      }),
+    /cross-card embed\.verifiedSessionHeader mismatch/,
+  );
+
+  const badLinkAgentHandler = createAgentCardHandler({
+    slug: 'demo-companion',
+    name: 'Demo Companion',
+    role: 'Federation Companion',
+    description: 'Points to stale server-card route.',
+    mcpUrl: `${BASE}/mcp`,
+    serverCardUrl: `${BASE}/mcp/old/server-card`,
+    embed: sampleEmbed(),
+    federation: sampleFederation(),
+  });
+
+  const matchingServerCardHandler = createServerCardHandler({
+    default: {
+      name: 'io.github.Colorado-Startups/demo-companion',
+      title: 'Demo Companion',
+      description: 'Matching server card.',
+      version: '1.0.0',
+      remoteUrl: `${BASE}/mcp`,
+      embed: sampleEmbed(),
+      federation: sampleFederation(),
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      runFederationConformance({
+        baseUrl: BASE,
+        agentCardHandler: badLinkAgentHandler,
+        serverCardHandler: matchingServerCardHandler,
+        skipMlDsa65: true,
+      }),
+    /cross-card agentCard\.serverCardUrl mismatch/,
+  );
+
+  const badLinkServerHandler = createServerCardHandler({
+    default: {
+      name: 'io.github.Colorado-Startups/demo-companion',
+      title: 'Demo Companion',
+      description: 'Points to stale agent-card route.',
+      version: '1.0.0',
+      remoteUrl: `${BASE}/mcp`,
+      agentCardUrl: `${BASE}/.well-known/old-agent-card.json`,
+      embed: sampleEmbed(),
+      federation: sampleFederation(),
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      runFederationConformance({
+        baseUrl: BASE,
+        agentCardHandler,
+        serverCardHandler: badLinkServerHandler,
+        skipMlDsa65: true,
+      }),
+    /cross-card serverCard\.agentCardUrl mismatch/,
+  );
 });
