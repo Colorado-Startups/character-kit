@@ -15,6 +15,7 @@ import {
   GitError,
   discover,
   distinctSets,
+  hasSqliteDoMigration,
   importsKitSubpath,
   main,
   measure,
@@ -25,6 +26,7 @@ import {
   stripRef,
   stripRustCfgTest,
   sumCounts,
+  usesDoAlarm,
   versionSet,
 } from "./family-report.mjs";
 
@@ -290,6 +292,8 @@ test("the report counts a seeded family", () => {
     assert.equal(today.shared_ci, "1 of 4");
     assert.equal(today.ci_pins, "2 at aaaaaaa");
     assert.equal(today.crons, "2");
+    assert.equal(rows.find((r) => r.id === "crons").goal, "0");
+    assert.equal(today.do_alarms, "0 of 2");
     assert.equal(today.on_kit, "2 of 4");
     assert.equal(today.app_ui, "0 of 2");
     assert.equal(today.worker_pkg, "0 of 2");
@@ -563,6 +567,111 @@ test("measure expands DUAL_SPEC_PROTOCOL_VERSIONS alongside LATEST_PROTOCOL_VERS
     assert.deepEqual(report.detail.version_sets.reqorder, allFive);
     assert.deepEqual(report.detail.version_sets.aliased, allFive);
     assert.deepEqual(report.detail.version_sets.latestonly, ["2025-11-25", "2026-07-28"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("hasSqliteDoMigration detects SQLite DO migrations in JSONC and TOML, ignoring comments and KV-only classes", () => {
+  assert.equal(
+    hasSqliteDoMigration('{ "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Spire"] }] }'),
+    true,
+  );
+  assert.equal(
+    hasSqliteDoMigration(
+      '{ "env": { "prod": { "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Mirror"] }] } } }',
+    ),
+    true,
+  );
+  assert.equal(
+    hasSqliteDoMigration(
+      '// "new_sqlite_classes": ["Commented"]\n{ "migrations": [{ "tag": "v1", "new_classes": ["Legacy"] }] }',
+    ),
+    false,
+  );
+  assert.equal(
+    hasSqliteDoMigration('{ "migrations": [{ "tag": "v1", "new_sqlite_classes": [] }] }'),
+    false,
+  );
+  assert.equal(
+    hasSqliteDoMigration('[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["Scheduler"]\n', true),
+    true,
+  );
+  assert.equal(
+    hasSqliteDoMigration('migrations = [{ tag = "v1", new_sqlite_classes = ["InlineScheduler"] }]\n', true),
+    true,
+  );
+  assert.equal(
+    hasSqliteDoMigration(
+      '[[env.prod.migrations]]\ntag = "v1"\nnew_sqlite_classes = ["ProdScheduler"]\n',
+      true,
+    ),
+    true,
+  );
+  assert.equal(
+    hasSqliteDoMigration('# new_sqlite_classes = ["Commented"]\n[[migrations]]\ntag = "v1"\nnew_classes = ["Legacy"]\n', true),
+    false,
+  );
+});
+
+test("usesDoAlarm matches setAlarm calls and DO alarm() methods while ignoring non-code and plain functions", () => {
+  assert.equal(usesDoAlarm("await this.ctx.storage.setAlarm(Date.now() + 60_000);"), true);
+  assert.equal(usesDoAlarm("await storage?.setAlarm(when);"), true);
+  assert.equal(usesDoAlarm("class S { async alarm() { await work(); } }"), true);
+  assert.equal(usesDoAlarm("class S { alarm(info?: AlarmInvocationInfo): Promise<void> { return run(info); } }"), true);
+  assert.equal(usesDoAlarm("class S { alarm(): Promise<() => void> { return Promise.resolve(() => {}); } }"), true);
+  assert.equal(usesDoAlarm("class S { public override alarm() {} }"), true);
+  assert.equal(usesDoAlarm("class S { x = 1; alarm() {} }"), true);
+  assert.equal(usesDoAlarm("class S { helper() {} }"), false);
+  assert.equal(usesDoAlarm("// this.ctx.storage.setAlarm(1); class S { async alarm() {} }"), false);
+  assert.equal(usesDoAlarm('const doc = "storage.setAlarm(1)"; const t = `async alarm() {}`;'), false);
+  assert.equal(usesDoAlarm("const el = <code>this.ctx.storage.setAlarm(1)</code>;", { jsx: true }), false);
+  assert.equal(usesDoAlarm("alarm();"), false);
+  assert.equal(usesDoAlarm("function alarm() { return true; }"), false);
+  assert.equal(usesDoAlarm("async function alarm() { return true; }"), false);
+  assert.equal(usesDoAlarm("interface AlarmApi { alarm(): Promise<void>; }"), false);
+});
+
+test("measure counts SQLite DO alarm() adoption alongside declared cron triggers", () => {
+  const root = mkdtempSync(join(tmpdir(), "family-report-do-alarm-"));
+  try {
+    makeRepo(root, "Alpha App", "https://github.com/example/alpha-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "Alpha", "https://github.com/example/alpha.git", {
+      "worker/wrangler.jsonc": '{ "name": "alpha", "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AlphaDO"] }] }\n',
+      "worker/src/index.ts": "export class AlphaDO {\n  async schedule(ms: number) { await this.ctx.storage.setAlarm /* delay */ (ms); }\n  async alarm\n  () {}\n}\n",
+    });
+    makeRepo(root, "Beta App", "https://github.com/example/beta-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "Beta", "https://github.com/example/beta.git", {
+      "worker/wrangler.jsonc": '{ "name": "beta", "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BetaDO"] }], "triggers": { "crons": ["*/15 * * * *"] } }\n',
+      "worker/src/index.ts": "export class BetaDO { async fetch() { return new Response('ok'); } }\n",
+    });
+    makeRepo(root, "Gamma App", "https://github.com/example/gamma-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "Gamma", "https://github.com/example/gamma.git", {
+      "worker/wrangler.jsonc": '{ "name": "gamma", "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GammaDO"] }] }\n',
+      "worker/worker-configuration.d.ts": "interface DurableObjectStorage { setAlarm(time: number | Date): Promise<void>; }\n",
+      "worker/index.test.ts": "storage.setAlarm(123);\n",
+    });
+    makeRepo(root, "Delta App", "https://github.com/example/delta-app.git", {
+      "app/src-tauri/tauri.conf.json": "{}\n",
+    });
+    makeRepo(root, "Delta", "https://github.com/example/delta.git", {
+      "worker/wrangler.toml": 'name = "delta"\n[[migrations]]\ntag = "v1"\nnew_classes = ["LegacyDO"]\n',
+      "worker/src/index.ts": "await storage.setAlarm(Date.now());\n",
+    });
+
+    const report = measure(discover(root, "origin/main"), { ref: "origin/main", suffix: "-app" });
+    const today = Object.fromEntries(report.rows.map((r) => [r.id, r.today]));
+    assert.equal(today.crons, "1");
+    assert.equal(report.rows.find((r) => r.id === "crons").goal, "0");
+    assert.equal(today.do_alarms, "1 of 4");
+    assert.equal(report.rows.find((r) => r.id === "do_alarms").goal, "replaces crons");
+    assert.deepEqual(report.detail.do_alarms, ["alpha"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

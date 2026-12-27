@@ -57,6 +57,7 @@ const JS_TS_SOURCE = [
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)dist/*", ":(exclude)target/*", ":(exclude)docs/*",
 ];
 const VERSION_JS_TS_SOURCE = [...JS_TS_SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
+const DO_ALARM_JS_TS_SOURCE = [...VERSION_JS_TS_SOURCE, ":(exclude)*.d.ts"];
 /** A path literal for the engine's own authorize route. Another service's full URL does not match. */
 const AUTHORIZE_ROUTE = "[\"'`}]/(oauth/)?authorize";
 /** A live call of the shared CI workflow. A commented-out line does not match. */
@@ -328,6 +329,120 @@ export function cronCount(text, isToml = false) {
     // Malformed partial JSONC falls back to block regex max.
   }
   return regexCronFallback(cleaned);
+}
+
+function hasNonEmptyStringList(rawList) {
+  for (const m of rawList.matchAll(/"([^"]*)"|'([^']*)'/g)) {
+    if ((m[1] ?? m[2] ?? "").trim().length > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Returns `true` when a Wrangler config declares at least one SQLite-backed Durable Object class
+ * via `migrations[].new_sqlite_classes` (root or under `env.*`), ignoring comments.
+ */
+export function hasSqliteDoMigration(text, isToml = false) {
+  const cleaned = stripComments(text, isToml);
+  if (isToml) {
+    for (const m of cleaned.matchAll(/(?:^|[\n{,])\s*new_sqlite_classes\s*=\s*\[([\s\S]*?)\]/g)) {
+      if (hasNonEmptyStringList(m[1])) return true;
+    }
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(stripJsonTrailingCommas(cleaned));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const checkMigrations = (list) =>
+        Array.isArray(list) &&
+        list.some(
+          (entry) =>
+            entry &&
+            typeof entry === "object" &&
+            Array.isArray(entry.new_sqlite_classes) &&
+            entry.new_sqlite_classes.some((c) => typeof c === "string" && c.trim().length > 0),
+        );
+      if (checkMigrations(parsed.migrations)) return true;
+      if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
+        for (const envCfg of Object.values(parsed.env)) {
+          if (envCfg && typeof envCfg === "object" && checkMigrations(envCfg.migrations)) return true;
+        }
+      }
+      return false;
+    }
+  } catch {
+    // Malformed partial JSONC falls back to key regex scan.
+  }
+  for (const m of cleaned.matchAll(/"new_sqlite_classes"\s*:\s*\[([\s\S]*?)\]/g)) {
+    if (hasNonEmptyStringList(m[1])) return true;
+  }
+  return false;
+}
+
+const ALARM_METHOD_MODIFIERS = new Set(["async", "public", "protected", "private", "override"]);
+
+/**
+ * Returns `true` when JS/TS source calls `.setAlarm(` or defines a Durable Object `alarm(...)`
+ * method, ignoring comments, strings, templates, regexes, and JSX text.
+ */
+export function usesDoAlarm(source, { jsx = false } = {}) {
+  const tokens = tokenizeJs(source, { jsx });
+  for (let k = 0; k < tokens.length; k++) {
+    const tok = tokens[k];
+    if (tok.type !== "id") continue;
+    const prev = k > 0 ? tokens[k - 1] : null;
+    const next = tokens[k + 1] ?? null;
+    if (tok.value === "setAlarm" && prev?.type === "p" && prev.value === "." && next?.type === "p" && next.value === "(") {
+      return true;
+    }
+    if (tok.value !== "alarm" || next?.type !== "p" || next.value !== "(") continue;
+    const isMethodPrev =
+      (prev?.type === "p" && (prev.value === "{" || prev.value === "}" || prev.value === ";")) ||
+      (prev?.type === "id" &&
+        ALARM_METHOD_MODIFIERS.has(prev.value) &&
+        !(k >= 2 && tokens[k - 2]?.type === "p" && tokens[k - 2].value === "."));
+    if (!isMethodPrev) continue;
+    let parenDepth = 1;
+    let j = k + 2;
+    while (j < tokens.length && parenDepth > 0) {
+      if (tokens[j].type === "p" && tokens[j].value === "(") parenDepth++;
+      else if (tokens[j].type === "p" && tokens[j].value === ")") parenDepth--;
+      j++;
+    }
+    if (parenDepth !== 0) continue;
+    const afterClose = tokens[j];
+    if (afterClose?.type === "p" && afterClose.value === "{") return true;
+    if (afterClose?.type === "p" && afterClose.value === ":") {
+      let pDepth = 0;
+      let bDepth = 0;
+      let cDepth = 0;
+      let aDepth = 0;
+      for (let m = j + 1; m < tokens.length; m++) {
+        const cur = tokens[m];
+        if (cur.type !== "p") continue;
+        if (cur.value === "=" && tokens[m + 1]?.type === "p" && tokens[m + 1].value === ">") {
+          m++;
+          continue;
+        }
+        if (cur.value === "(") pDepth++;
+        else if (cur.value === ")") pDepth = Math.max(0, pDepth - 1);
+        else if (cur.value === "[") bDepth++;
+        else if (cur.value === "]") bDepth = Math.max(0, bDepth - 1);
+        else if (cur.value === "<") aDepth++;
+        else if (cur.value === ">") aDepth = Math.max(0, aDepth - 1);
+        else if (cur.value === "{") {
+          if (pDepth === 0 && bDepth === 0 && cDepth === 0 && aDepth === 0) return true;
+          cDepth++;
+        } else if (cur.value === "}") {
+          if (cDepth === 0) break;
+          cDepth--;
+        } else if (cur.value === ";" && pDepth === 0 && bDepth === 0 && cDepth === 0 && aDepth === 0) {
+          break;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 const EXPR_KEYWORDS = new Set([
@@ -1354,12 +1469,25 @@ export function measure(repos, { ref, suffix }) {
   }
 
   const crons = {};
+  const doAlarms = [];
   for (const e of engines) {
+    const wranglerFiles = e.files.filter((p) => /(^|\/)wrangler[^/]*\.(jsonc?|toml)$/.test(p));
     let n = 0;
-    for (const f of e.files.filter((p) => /(^|\/)wrangler[^/]*\.(jsonc?|toml)$/.test(p))) {
-      n += cronCount(git(e.dir, ["show", `${ref}:${f}`]), f.endsWith(".toml"));
+    let hasSqliteDo = false;
+    for (const f of wranglerFiles) {
+      const content = git(e.dir, ["show", `${ref}:${f}`]);
+      const isToml = f.endsWith(".toml");
+      n += cronCount(content, isToml);
+      if (!hasSqliteDo && hasSqliteDoMigration(content, isToml)) hasSqliteDo = true;
     }
     if (n) crons[e.name] = n;
+    if (hasSqliteDo) {
+      const candidateFiles = grepFiles(e, ref, "(^|[^A-Za-z0-9_])(setAlarm|alarm)([^A-Za-z0-9_]|$)", DO_ALARM_JS_TS_SOURCE);
+      const hasAlarm = candidateFiles.some((filePath) =>
+        usesDoAlarm(git(e.dir, ["show", `${ref}:${filePath}`]), { jsx: /\.[jt]sx$/i.test(filePath) }),
+      );
+      if (hasAlarm) doAlarms.push(e);
+    }
   }
   const cronTotal = Object.values(crons).reduce((a, b) => a + b, 0);
 
@@ -1379,7 +1507,8 @@ export function measure(repos, { ref, suffix }) {
     { id: "linux", measure: "Engines with a free Linux shell", today: of(linux.length, engines.length), goal: of(engines.length, engines.length) },
     { id: "shared_ci", measure: "Product repos that call the shared CI standard", today: of(sharedCi.length, products.length), goal: of(products.length, products.length) },
     { id: "ci_pins", measure: "Shared CI pins across every repo under the root", today: pinText || "none", goal: "1 pin" },
-    { id: "crons", measure: "Cron triggers declared across engines", today: String(cronTotal), goal: "5 or fewer" },
+    { id: "crons", measure: "Cron triggers declared across engines", today: String(cronTotal), goal: "0" },
+    { id: "do_alarms", measure: "Engines using SQLite DO alarm() scheduling", today: of(doAlarms.length, engines.length), goal: "replaces crons" },
     { id: "on_kit", measure: "Product repos on the kit", today: of(onKit.length, products.length), goal: of(products.length, products.length) },
     { id: "app_ui", measure: "Store apps importing @colorado-startups/character-kit/app", today: of(appUi.length, apps.length), goal: of(apps.length, apps.length) },
     { id: "worker_pkg", measure: "Engines importing @colorado-startups/character-kit/worker", today: of(workerPkg.length, engines.length), goal: of(engines.length, engines.length) },
@@ -1400,6 +1529,7 @@ export function measure(repos, { ref, suffix }) {
     shared_ci: names(sharedCi),
     ci_pins: pins,
     crons,
+    do_alarms: names(doAlarms),
     on_kit: names(onKit),
     app_ui: names(appUi),
     worker_pkg: names(workerPkg),

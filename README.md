@@ -277,6 +277,7 @@ node tools/family-report.mjs --root <folder that holds the clones>
 | Free Linux shell | An engine that holds a `tauri.conf.json` |
 | Shared CI | A workflow that calls `ci-standard.yml` at a full commit |
 | Cron triggers | Strings in `crons` lists per unique Worker across root and `env` blocks, ignoring comments |
+| SQLite DO `alarm()` | Engines declaring `new_sqlite_classes` in a Wrangler config and calling `.setAlarm(` or defining a Durable Object `alarm()` method in non-test, non-`.d.ts` source |
 | On the kit | A `Cargo.toml` or `package.json` that names `character-kit` |
 | Store apps on `/app` | Store apps importing `@colorado-startups/character-kit/app` |
 | Engines on `/worker` | Engines importing `@colorado-startups/character-kit/worker` |
