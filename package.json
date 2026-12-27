@@ -9,9 +9,17 @@
       "types": "./packages/worker/index.d.ts",
       "default": "./packages/worker/index.mjs"
     },
+    "./worker/stdio": {
+      "types": "./packages/worker/stdio-server.d.ts",
+      "default": "./packages/worker/stdio-server.mjs"
+    },
     "./pack": {
       "types": "./packages/pack/index.d.ts",
       "default": "./packages/pack/index.mjs"
+    },
+    "./pack/prepare-bundle": {
+      "types": "./packages/pack/prepare-bundle.d.ts",
+      "default": "./packages/pack/prepare-bundle.mjs"
     },
     "./registry": {
       "types": "./registry/index.d.ts",
