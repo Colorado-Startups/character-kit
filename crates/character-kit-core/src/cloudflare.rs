@@ -1106,7 +1106,9 @@ impl<'a> Api<'a> {
 
     /// Reads current account usage and refuses if deploying adds a Worker, D1 DB, or cron trigger
     /// past Cloudflare Workers Free limits (`100` Workers, `10` D1 databases, `5` Cron triggers).
-    /// Non-Workers read permissions degrade gracefully into `warnings`.
+    /// Hitting `5/5` cron triggers emits a saturation warning recommending SQLite Durable Object
+    /// `alarm()` migration; exceeding `5` returns [`DeployError::PlanLimit`] with the same
+    /// guidance. Non-Workers read permissions degrade gracefully into `warnings`.
     pub async fn check_free_plan_limits(
         &self,
         account_id: &str,
@@ -1173,10 +1175,17 @@ impl<'a> Api<'a> {
                 warnings.push(String::from(
                     "Skipped cron count check: token cannot read script schedules",
                 ));
-            } else if cron_triggers.saturating_add(adding_crons) > FREE_CRONS_LIMIT {
-                return Err(DeployError::PlanLimit(format!(
-                    "Deploying adds {adding_crons} cron(s) to {cron_triggers} existing (free limit is {FREE_CRONS_LIMIT})"
-                )));
+            } else {
+                let projected = cron_triggers.saturating_add(adding_crons);
+                if projected > FREE_CRONS_LIMIT {
+                    return Err(DeployError::PlanLimit(format!(
+                        "Cloudflare Workers Free cron limit reached ({cron_triggers}/{FREE_CRONS_LIMIT} used; deploying adds {adding_crons}, total {projected}/{FREE_CRONS_LIMIT}). Migrate scheduled work to SQLite Durable Object alarm() triggers to stay within the Free tier."
+                    )));
+                } else if projected == FREE_CRONS_LIMIT {
+                    warnings.push(format!(
+                        "Cloudflare Workers Free cron limit is saturated ({projected}/{FREE_CRONS_LIMIT} after adding {adding_crons} to {cron_triggers} existing). Any additional scheduled app or cron will block deployment; migrate scheduled work to SQLite Durable Object alarm() triggers."
+                    ));
+                }
             }
         }
 
@@ -1748,7 +1757,73 @@ mod tests {
             assert_eq!(ok.usage.cron_triggers, 1);
             assert_eq!(ok.warnings.len(), 1);
             let limit_err = api.check_free_plan_limits(ACCOUNT, true, false, 1).await.unwrap_err();
-            assert!(matches!(limit_err, DeployError::PlanLimit(_)));
+            assert!(matches!(
+                limit_err,
+                DeployError::PlanLimit(ref msg)
+                    if msg.contains("5/5")
+                        && msg.contains("6/5")
+                        && msg.contains("SQLite Durable Object alarm()")
+            ));
+            handle.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn free_plan_limits_warns_on_exact_five_of_five_cron_saturation_and_blocks_overage() {
+        run(async {
+            let three_crons = json!({"success":true,"result":{"schedules":[{"cron":"0 * * * *"},{"cron":"0 0 * * *"},{"cron":"0 6 * * *"}]}});
+            let one_cron = json!({"success":true,"result":{"schedules":[{"cron":"0 0 * * 0"}]}});
+            let five_crons = json!({"success":true,"result":{"schedules":[{"cron":"* * * * *"},{"cron":"0 * * * *"},{"cron":"0 0 * * *"},{"cron":"0 0 * * 0"},{"cron":"0 6 * * *"}]}});
+            let replies = vec![
+                // 1. Exact 5/5 saturation (3 + 1 existing, adding 1 = 5/5).
+                MockReply::json("200 OK", r#"{"success":true,"result":[{"id":"a"},{"id":"b"}]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json("200 OK", three_crons.to_string()),
+                MockReply::json("200 OK", one_cron.to_string()),
+                // 2. Overage (5 existing, adding 1 = 6/5).
+                MockReply::json("200 OK", r#"{"success":true,"result":[{"id":"a"}]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json("200 OK", five_crons.to_string()),
+                // 3. Below ceiling (3 existing, adding 1 = 4/5).
+                MockReply::json("200 OK", r#"{"success":true,"result":[{"id":"a"}]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json("200 OK", three_crons.to_string()),
+                // 4. adding_crons == 0 skips /schedules calls.
+                MockReply::json("200 OK", r#"{"success":true,"result":[{"id":"a"}]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+            ];
+            let (base, seen, handle) = mock_server(replies).await;
+            let http = reqwest::Client::new();
+            let api = fast_api(&http, &base);
+
+            let sat = api.check_free_plan_limits(ACCOUNT, false, false, 1).await.unwrap();
+            assert_eq!(sat.usage.cron_triggers, 4);
+            assert_eq!(sat.warnings.len(), 1);
+            assert!(sat.warnings[0].contains("5/5"));
+            assert!(sat.warnings[0].contains("saturated"));
+            assert!(sat.warnings[0].contains("SQLite Durable Object alarm()"));
+
+            let over = api.check_free_plan_limits(ACCOUNT, false, false, 1).await.unwrap_err();
+            assert!(matches!(
+                over,
+                DeployError::PlanLimit(ref msg)
+                    if msg.contains("5/5")
+                        && msg.contains("6/5")
+                        && msg.contains("SQLite Durable Object alarm()")
+            ));
+
+            let below = api.check_free_plan_limits(ACCOUNT, false, false, 1).await.unwrap();
+            assert_eq!(below.usage.cron_triggers, 3);
+            assert!(below.warnings.is_empty());
+
+            let reqs_before_zero = seen.lock().unwrap().len();
+            let zero = api.check_free_plan_limits(ACCOUNT, false, false, 0).await.unwrap();
+            assert_eq!(zero.usage.cron_triggers, 0);
+            assert!(zero.warnings.is_empty());
+            let new_reqs = seen.lock().unwrap();
+            assert!(!new_reqs[reqs_before_zero..].iter().any(|r| r.target.ends_with("/schedules")));
+            drop(new_reqs);
+
             handle.await.unwrap();
         });
     }
