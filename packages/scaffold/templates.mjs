@@ -3,7 +3,7 @@
 
 import { WORKERS_AI_REGISTRY } from '../../registry/workers-ai.mjs';
 import { formatProductLock } from '../../pin/index.mjs';
-import { escapeHtml } from '../worker/headers.mjs';
+import { escapeHtml } from '@colorado-startups/cloudflare-free-tier-guard/edge';
 import { hasExplicitWorkersAiBlueprint, WORKERS_AI_TOOL_NAME } from './schema.mjs';
 
 function yamlQuote(value) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Barrel export for @colorado-startups/character-kit/worker.
+// Barrel export for @colorado-startups/character-kit/worker (facade over @colorado-startups/cloudflare-free-tier-guard).
 
 export {
   createWorkersAiClient,
@@ -19,32 +19,37 @@ export {
   WORKERS_AI_RETRY_AT_UTC,
 } from './ai.mjs';
 export { AUTH_MODES, createAuthGate, formatSessionCookie, parseCookies, signHmacSha256, verifyHmacSha256 } from './auth.mjs';
-export { checkOriginAndCsrf, createRateLimiter, DEFAULT_MAX_BODY_BYTES, readBoundedBody, timingSafeEqual } from './gates.mjs';
-export { applySecurityHeaders, DEFAULT_CSP, escapeHtml, jsonResponse, rpcError, rpcOk } from './headers.mjs';
 export {
+  AGENT_CARD_MEDIA_TYPE,
+  AGENT_CARD_PATH,
+  applySecurityHeaders,
+  buildAgentCard,
+  buildServerCard,
+  checkOriginAndCsrf,
+  createAgentCardHandler,
   createMcpWorkerHandler,
+  createRateLimiter,
+  createServerCardHandler,
+  DEFAULT_CSP,
+  DEFAULT_MAX_BODY_BYTES,
   DEFAULT_PROTOCOL_VERSION,
   DUAL_SPEC_PROTOCOL_VERSIONS,
+  escapeHtml,
+  etagMatches,
+  jsonResponse,
   LATEST_PROTOCOL_VERSION,
   LEGACY_PROTOCOL_VERSION,
-  SUPPORTED_PROTOCOL_VERSIONS,
-} from './mcp.mjs';
-export {
-  buildServerCard,
-  createServerCardHandler,
-  etagMatches,
   makeServerCardEtag,
+  readBoundedBody,
+  rpcError,
+  rpcOk,
   SERVER_CARD_CACHE_CONTROL,
   SERVER_CARD_CORS_HEADERS,
   SERVER_CARD_MEDIA_TYPE,
   SERVER_CARD_SCHEMA,
-} from './server-card.mjs';
-export {
-  AGENT_CARD_MEDIA_TYPE,
-  AGENT_CARD_PATH,
-  buildAgentCard,
-  createAgentCardHandler,
-} from './agent-card.mjs';
+  SUPPORTED_PROTOCOL_VERSIONS,
+  timingSafeEqual,
+} from '@colorado-startups/cloudflare-free-tier-guard/edge';
 export {
   buildCharacterCardHtml,
   buildMcpAppToolMeta,

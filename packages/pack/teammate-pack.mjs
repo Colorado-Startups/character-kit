@@ -2,7 +2,7 @@
 // Portable Teammate Pack ZIP builder (SKILL.md + A2A v1.0 agent-card.json + non-PRC MCP recipes).
 
 import { filterClientsForApp, renderClientRecipe } from '../../registry/index.mjs';
-import { buildAgentCard, hasControlOrLoneSurrogate } from '../worker/agent-card.mjs';
+import { buildAgentCard, hasControlOrLoneSurrogate } from '@colorado-startups/cloudflare-free-tier-guard/edge';
 import { assertSafePublicUrl, buildZip } from '@colorado-startups/ai-application-connectors/pack';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

@@ -611,6 +611,10 @@ test('standalone Workers AI catalog exports, freezes, validates free-tier models
   assert.equal(workersAiSource.includes('oss-stack.json'), false);
   assert.equal(workersAiSource.includes('ai-clients.json'), false);
   assert.equal(workersAiSource.includes('structuredClone'), false);
+  assert.ok(workersAiSource.includes('@colorado-startups/cloudflare-free-tier-guard/workers-ai'));
+
+  const workersAiJson = JSON.parse(readFileSync(new URL('./workers-ai.json', import.meta.url), 'utf8'));
+  assert.deepEqual(workersAiJson, STANDALONE_WORKERS_AI_REGISTRY);
 
   assert.equal(WORKERS_AI_REGISTRY, STANDALONE_WORKERS_AI_REGISTRY);
   assert.equal(WORKERS_AI_MODELS, STANDALONE_WORKERS_AI_MODELS);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   AGENT_CARD_MEDIA_TYPE,
@@ -315,14 +315,29 @@ test('readBoundedBody enforces streaming size cap and UTF-8 checks, rate limiter
   );
   assert.equal(tooBigHeader.status, 413);
   assert.equal(tooBigHeader.headers.get('cache-control'), 'no-store');
+  // Missing or non-JSON content-type -> 415 unsupported_media_type.
+  const wrongContentType = await handler(
+    new Request(`${BASE}/mcp`, { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.10' }, body: '{}' }),
+  );
+  assert.equal(wrongContentType.status, 415);
+  assert.equal((await wrongContentType.json()).error, 'unsupported_media_type');
+
   const badLen = await handler(
-    new Request(`${BASE}/mcp`, { method: 'POST', headers: { 'content-length': 'abc', 'cf-connecting-ip': '203.0.113.11' }, body: '{}' }),
+    new Request(`${BASE}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': 'abc', 'cf-connecting-ip': '203.0.113.11' },
+      body: '{}',
+    }),
   );
   assert.equal(badLen.status, 400);
 
   // Invalid UTF-8 bytes -> 400 invalid_utf8.
   const badUtf8 = await handler(
-    new Request(`${BASE}/mcp`, { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.12' }, body: new Uint8Array([0xff, 0xfe]) }),
+    new Request(`${BASE}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.12' },
+      body: new Uint8Array([0xff, 0xfe]),
+    }),
   );
   assert.equal(badUtf8.status, 400);
   assert.equal((await badUtf8.json()).error, 'invalid_utf8');
@@ -826,14 +841,20 @@ test('dual-spec protocol version constants preserve backwards-compatible orderin
   assert.deepEqual(DUAL_SPEC_PROTOCOL_VERSIONS.slice(1), SUPPORTED_PROTOCOL_VERSIONS);
 });
 
-test('packages/worker/ai.mjs keeps zero cold-start bloat by importing only registry/workers-ai.mjs', () => {
+test('packages/worker/ai.mjs keeps zero cold-start bloat by importing only cloudflare-free-tier-guard/workers-ai', () => {
   const aiSource = readFileSync(new URL('./ai.mjs', import.meta.url), 'utf8');
   const importSpecifiers = [...aiSource.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  assert.deepEqual(importSpecifiers, ['../../registry/workers-ai.mjs']);
+  assert.deepEqual(importSpecifiers, ['@colorado-startups/cloudflare-free-tier-guard/workers-ai']);
   assert.equal(aiSource.includes('oss-stack.json'), false);
   assert.equal(aiSource.includes('ai-clients.json'), false);
   assert.equal(aiSource.includes('registry/index.mjs'), false);
   assert.equal(aiSource.includes('structuredClone'), false);
+});
+
+test('duplicated worker edge files are removed in favor of cloudflare-free-tier-guard facade', () => {
+  for (const rel of ['./gates.mjs', './headers.mjs', './mcp.mjs', './server-card.mjs', './agent-card.mjs']) {
+    assert.equal(existsSync(new URL(rel, import.meta.url)), false, `expected ${rel} to be deleted`);
+  }
 });
 
 test('createWorkersAiClient runs text, json, embed, image, transcribe, and listModels with defaults and guardrails', async () => {

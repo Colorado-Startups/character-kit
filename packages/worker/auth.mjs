@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cookie, HMAC-SHA256 signing, and 3-mode auth gate ('none' | 'bearer' | 'oauth').
 
-import { timingSafeEqual } from './gates.mjs';
+import { timingSafeEqual } from '@colorado-startups/cloudflare-free-tier-guard/edge';
 
 const enc = new TextEncoder();
 export const AUTH_MODES = new Set(['none', 'bearer', 'oauth']);
