@@ -8,6 +8,32 @@ export { createBossAuditEngine, DEFAULT_SHIELD_CATEGORIES } from './bosses.mjs';
 export { createGameMcpTools } from './mcp-tools.mjs';
 export { createGameSession } from './session.mjs';
 export {
+  createGuestQuestStore,
+  createSiteQuestCatalog,
+  DEFAULT_EVIDENCE_CLOCK_SKEW_SECONDS,
+  DEFAULT_EVIDENCE_TTL_SECONDS,
+  DEFAULT_GUEST_QUESTS_STORAGE_KEY,
+  DEFAULT_MAX_BOUND_IDENTITIES,
+  DEFAULT_MAX_EVIDENCE_BYTES,
+  DEFAULT_MAX_EVIDENCE_LIFETIME_SECONDS,
+  generateQuestEvidenceKeyPair,
+  hashEmailForGuestQuests,
+  importQuestEvidencePrivateKey,
+  importQuestEvidencePublicKey,
+  isMlDsa65Supported,
+  ML_DSA_65_ALGORITHM,
+  ML_DSA_65_PUBLIC_KEY_BYTES,
+  ML_DSA_65_SEED_BYTES,
+  ML_DSA_65_SIGNATURE_BYTES,
+  QUEST_EVIDENCE_TOKEN_TYPE,
+  QUEST_EVIDENCE_TOKEN_VERSION,
+  signQuestEvidence,
+  SITE_QUEST_SCHEMA_ID,
+  SITE_QUEST_VERIFICATION_MODES,
+  validateSiteQuestCatalog,
+  verifyQuestEvidence,
+} from './site-quests.mjs';
+export {
   assertStrictCspHtml,
   buildMinimalGlb,
   createStageController,

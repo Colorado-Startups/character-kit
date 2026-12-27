@@ -48,6 +48,11 @@
       "types": "./packages/game/index.d.ts",
       "default": "./packages/game/index.mjs"
     },
+    "./game/site-quests": {
+      "types": "./packages/game/site-quests.d.ts",
+      "default": "./packages/game/site-quests.mjs"
+    },
+    "./game/site-quests.schema.json": "./packages/game/site-quests.schema.json",
     "./scaffold": {
       "types": "./packages/scaffold/index.d.ts",
       "default": "./packages/scaffold/index.mjs"

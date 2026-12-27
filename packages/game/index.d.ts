@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export { createQuestEngine, levelFromXp } from '../app/index.d.ts';
+export * from './site-quests.d.ts';
 
 export const DEFAULT_SHIELD_CATEGORIES: readonly string[];
 
