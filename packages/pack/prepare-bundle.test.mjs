@@ -299,19 +299,22 @@ test('verifyStagedBundle enforces required files, dash rules, strict CSP, and We
     assert.equal(clean.checkedFiles, 3);
 
     writeFixture(root, {
-      'bad/index.html': '<html><head><link href="https://cdn.example.com/x.css"></head><body style="color:red" onclick="x()"><script>alert(1)</script></body></html>',
+      'bad/index.html': '<html><head><link href="https://cdn.example.com/x.css"></head><body style="color:red" onclick="x()"><script data-src="./fake.js">alert(1)</script ></body></html>',
       'bad/app.css': '@import "other.css";',
       'bad/app.js': 'el.innerHTML = structuredClone(data); // bad \u2014 dash and \u2013 spaced',
     });
 
+    const badPattern = /alert\(/g;
+    badPattern.lastIndex = 99;
     const bad = verifyStagedBundle(join(root, 'bad'), {
       requiredFiles: ['missing.js'],
       checkProseDashes: true,
       checkStrictCsp: true,
       forbidStructuredClone: true,
-      forbiddenPatterns: [{ name: 'secret-marker', pattern: /alert\(/ }],
+      forbiddenPatterns: [{ name: 'secret-marker', pattern: badPattern }],
       throwOnError: false,
     });
+    assert.equal(badPattern.lastIndex, 99);
     assert.equal(bad.ok, false);
     const joined = bad.failures.join('\n');
     assert.match(joined, /Missing or empty bundle file: missing\.js/);

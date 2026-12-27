@@ -382,6 +382,18 @@ test('encodeStdioMessage escapes Unicode line separators and createStdioLineFram
   assert.deepEqual(lines, ['{"msg":"🏔️ café"}', '{"ok":true}']);
   assert.equal(errors.length, 1);
   assert.ok(errors[0] instanceof RangeError);
+
+  // Verify Buffer mutation after push cannot corrupt buffered partial line bytes.
+  const bufLines = [];
+  const bufFramer = createStdioLineFramer({
+    maxLineBytes: 64,
+    onLine: (line) => bufLines.push(line),
+  });
+  const shared = Buffer.from('{"k":"val"}');
+  bufFramer.push(shared.subarray(0, 6));
+  shared.fill(0x58); // Overwrite caller buffer with 'X'.
+  bufFramer.push(Buffer.from('val"}\n'));
+  assert.deepEqual(bufLines, ['{"k":"val"}']);
 });
 
 test('startStdioMcpServer preserves FIFO ordering for async tool calls and recovers after oversized lines', async () => {

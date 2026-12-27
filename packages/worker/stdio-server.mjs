@@ -156,7 +156,7 @@ export function createStdioLineFramer(options = {}) {
       }
       return;
     }
-    chunks.push(segment.slice());
+    chunks.push(new Uint8Array(segment));
     bufferedBytes += segment.byteLength;
   }
 

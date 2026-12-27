@@ -293,11 +293,16 @@ export function verifyStagedBundle(distDir, options = {}) {
       if (!rule || !(rule.pattern instanceof RegExp)) {
         throw new TypeError('verifyStagedBundle forbiddenPatterns entries require { name, pattern: RegExp }');
       }
-      const probe = rule.pattern.global || rule.pattern.sticky
-        ? new RegExp(rule.pattern.source, rule.pattern.flags.replace(/[gy]/g, ''))
-        : rule.pattern;
-      if (probe.test(text)) {
-        failures.push(`${relName}: matched forbidden pattern ${rule.name || probe.source}`);
+      const prevLastIndex = rule.pattern.lastIndex;
+      let matched = false;
+      try {
+        rule.pattern.lastIndex = 0;
+        matched = rule.pattern.test(text);
+      } finally {
+        rule.pattern.lastIndex = prevLastIndex;
+      }
+      if (matched) {
+        failures.push(`${relName}: matched forbidden pattern ${rule.name || rule.pattern.source}`);
       }
     }
 
@@ -323,12 +328,12 @@ export function verifyStagedBundle(distDir, options = {}) {
         if (/\son[a-z]+\s*=/i.test(text)) {
           failures.push(`${relName}: inline event handler attribute violates script-src 'self'`);
         }
-        const scriptTagRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+        const scriptTagRe = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi;
         let scriptMatch;
         while ((scriptMatch = scriptTagRe.exec(text)) !== null) {
           const attrs = scriptMatch[1] || '';
           const body = (scriptMatch[2] || '').trim();
-          const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
+          const srcMatch = /(?:^|\s)src\s*=\s*["']([^"']+)["']/i.exec(attrs);
           if (!srcMatch || body.length > 0) {
             failures.push(`${relName}: inline <script> tag violates script-src 'self'`);
           } else {
@@ -339,7 +344,7 @@ export function verifyStagedBundle(distDir, options = {}) {
         let linkMatch;
         while ((linkMatch = linkTagRe.exec(text)) !== null) {
           const attrs = linkMatch[1] || '';
-          const hrefMatch = /\bhref\s*=\s*["']([^"']+)["']/i.exec(attrs);
+          const hrefMatch = /(?:^|\s)href\s*=\s*["']([^"']+)["']/i.exec(attrs);
           if (hrefMatch) {
             assertLocalAssetExists(absDistDir, filePath, hrefMatch[1], 'link href', failures);
           }
@@ -348,7 +353,7 @@ export function verifyStagedBundle(distDir, options = {}) {
         let imgMatch;
         while ((imgMatch = imgTagRe.exec(text)) !== null) {
           const attrs = imgMatch[1] || '';
-          const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
+          const srcMatch = /(?:^|\s)src\s*=\s*["']([^"']+)["']/i.exec(attrs);
           if (srcMatch) {
             assertLocalAssetExists(absDistDir, filePath, srcMatch[1], 'img src', failures);
           }
