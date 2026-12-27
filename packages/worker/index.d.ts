@@ -130,11 +130,44 @@ export function createAuthGate(config?: AuthGateConfig): {
 };
 export function createMcpWorkerHandler(config: McpWorkerHandlerConfig): (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response>;
 
+export type {
+  CardFederationDocument,
+  CardFederationInput,
+  EmbedAuthMode,
+  EmbedContractDocument,
+  EmbedContractInput,
+  EmbedSandboxToken,
+  EmbedSectionInput,
+  EmbedSectionNormalized,
+  EmbedSurfaceMode,
+  FederationVerifier,
+  FederationVerifierConfig,
+  FederationVerifierPrincipal,
+  NonDuplicatingDomainBoundary,
+  QuestHookVerificationMode,
+  QuestHooksDocument,
+  QuestHooksInput,
+  SafeFederationUrlOptions,
+} from './federation.d.ts';
+
+import type {
+  CardFederationDocument,
+  CardFederationInput,
+  EmbedContractDocument,
+  EmbedContractInput,
+  QuestHooksDocument,
+  QuestHooksInput,
+} from './federation.d.ts';
+
 export interface ServerCardBase {
   name: string;
   title: string;
   description: string;
   version: string;
+  agentCardUrl?: string;
+  embed?: EmbedContractInput;
+  questHooks?: QuestHooksInput;
+  federation?: CardFederationInput;
 }
 
 export type ServerCardInput =
@@ -148,6 +181,15 @@ export interface ServerCardDocument {
   readonly description: string;
   readonly version: string;
   readonly remotes: ReadonlyArray<{ readonly type: 'streamable-http'; readonly url: string }>;
+  readonly agentCardUrl?: string;
+  readonly capabilities?: {
+    readonly embeddableSections?: boolean;
+    readonly questHooks?: boolean;
+    readonly pqFederation?: boolean;
+  };
+  readonly embed?: EmbedContractDocument;
+  readonly questHooks?: QuestHooksDocument;
+  readonly federation?: CardFederationDocument;
 }
 
 export interface ServerCardHandlerOptions {
@@ -345,6 +387,10 @@ export interface AgentCardInput {
   authSchemes?: readonly string[];
   skills?: readonly AgentCardSkill[];
   handoffTargets?: readonly string[];
+  serverCardUrl?: string;
+  embed?: EmbedContractInput;
+  questHooks?: QuestHooksInput;
+  federation?: CardFederationInput;
 }
 
 export interface AgentCardDocument {
@@ -357,6 +403,7 @@ export interface AgentCardDocument {
   readonly supportedInterfaces: readonly AgentCardInterface[];
   readonly url: string;
   readonly mcpUrl: string;
+  readonly serverCardUrl?: string;
   readonly iconUrl?: string;
   readonly avatarUrl?: string;
   readonly capabilities: {
@@ -365,12 +412,18 @@ export interface AgentCardDocument {
     readonly extendedAgentCard: boolean;
     readonly mcpApps: boolean;
     readonly humanApprovalGate: boolean;
+    readonly embeddableSections?: boolean;
+    readonly questHooks?: boolean;
+    readonly pqFederation?: boolean;
   };
   readonly defaultInputModes: readonly string[];
   readonly defaultOutputModes: readonly string[];
   readonly securitySchemes: Readonly<Record<string, Record<string, unknown>>>;
   readonly skills: readonly AgentCardSkill[];
   readonly handoffTargets: readonly string[];
+  readonly embed?: EmbedContractDocument;
+  readonly questHooks?: QuestHooksDocument;
+  readonly federation?: CardFederationDocument;
 }
 
 export const AGENT_CARD_PATH: string;
@@ -407,6 +460,49 @@ export function buildMcpAppUiResource(
 export function buildMcpAppToolResult(data: unknown, cardState?: McpAppCardState): {
   content: Array<Record<string, unknown>>;
 };
+
+export {
+  assertSafeFederationUrl,
+  attachVerifiedSessionHeader,
+  buildFederationJwks,
+  createFederationSigningKeyring,
+  createFederationVerifier,
+  createMlDsa65KeyEntryFromSeed,
+  createRemoteJwksVerifier,
+  DEFAULT_ASSERTION_TTL_SECONDS,
+  DEFAULT_FEDERATION_CLOCK_SKEW_SECONDS,
+  DEFAULT_JWKS_CACHE_TTL_MS,
+  DEFAULT_JWKS_FETCH_TIMEOUT_MS,
+  DEFAULT_JWKS_MIN_REFRESH_INTERVAL_MS,
+  DEFAULT_MAX_VERIFY_LIFETIME_SECONDS,
+  EMBED_ALLOWED_SANDBOX_TOKENS,
+  EMBED_AUTH_MODES,
+  EMBED_CONTRACT_VERSION,
+  EMBED_SURFACE_MODES,
+  exportEs256PublicJwk,
+  exportMlDsa65PublicJwk,
+  extractVerifiedSessionToken,
+  FEDERATION_CONTRACT_VERSION,
+  fetchFederationJwks,
+  importKeyringFromJwks,
+  issueVerifiedMemberAssertionV1Legacy,
+  issueVerifiedMemberAssertionV2,
+  MAX_FEDERATION_JWKS_BYTES,
+  MAX_FEDERATION_JWKS_KEYS,
+  NON_DUPLICATING_DOMAIN_API_BOUNDARIES,
+  normalizeCardFederation,
+  normalizeEmbedContract,
+  normalizeQuestHooks,
+  QUEST_HOOK_CONTRACT_VERSION,
+  QUEST_HOOK_VERIFICATION_MODES,
+  requireVerifiedMember,
+  signFederationIdToken,
+  toDualVerifyKeyring,
+  VERIFIED_SESSION_HEADER,
+  verifyFederationIdToken,
+  verifyVerifiedMemberAssertion,
+  verifyVerifiedSessionRequest,
+} from './federation.d.ts';
 
 export {
   createStdioLineFramer,

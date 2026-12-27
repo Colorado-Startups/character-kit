@@ -79,4 +79,41 @@ export function runMcpConformance(
 
 export function runGameConformance(options: GameConformanceOptions): Promise<GameConformanceResult>;
 
+export interface FederationBoundaryResult {
+  passed: boolean;
+  checks: string[];
+}
+
+export interface FederationConformanceOptions {
+  baseUrl?: string;
+  agentCardPath?: string;
+  serverCardPath?: string;
+  handler?: (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+  agentCardHandler?: (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+  serverCardHandler?: (request: Request, runtimeCtx?: Record<string, unknown>) => Promise<Response | null>;
+  workerDir?: string;
+  requireEmbed?: boolean;
+  requireQuestHooks?: boolean;
+  requireFederation?: boolean;
+  skipRemoteParity?: boolean;
+  skipMlDsa65?: boolean;
+  verifier?: {
+    verifyAssertion: (token: string) => Promise<{ ok: boolean; algorithm?: string; code?: string }>;
+  };
+  validToken?: string;
+  tamperedToken?: string;
+  wrongAudienceToken?: string;
+}
+
+export interface FederationConformanceResult {
+  passed: boolean;
+  checks: string[];
+  agentCard?: Record<string, unknown>;
+  serverCard?: Record<string, unknown>;
+}
+
+export function assertNonDuplicatingWorkerBoundaries(options?: { workerDir?: string }): FederationBoundaryResult;
+
+export function runFederationConformance(options?: FederationConformanceOptions): Promise<FederationConformanceResult>;
+
 export function runSkeletonConformance(spec?: SkeletonConformanceSpec): Promise<SkeletonConformanceResult>;

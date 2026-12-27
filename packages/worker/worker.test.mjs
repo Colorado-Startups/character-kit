@@ -851,9 +851,16 @@ test('packages/worker/ai.mjs keeps zero cold-start bloat by importing only cloud
   assert.equal(aiSource.includes('structuredClone'), false);
 });
 
-test('duplicated worker edge files are removed in favor of cloudflare-free-tier-guard facade', () => {
-  for (const rel of ['./gates.mjs', './headers.mjs', './mcp.mjs', './server-card.mjs', './agent-card.mjs']) {
+test('duplicated worker edge files stay removed while agent-card and server-card remain thin facades', () => {
+  for (const rel of ['./gates.mjs', './headers.mjs', './mcp.mjs']) {
     assert.equal(existsSync(new URL(rel, import.meta.url)), false, `expected ${rel} to be deleted`);
+  }
+  for (const rel of ['./agent-card.mjs', './server-card.mjs']) {
+    const source = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.match(source, /@colorado-startups\/cloudflare-free-tier-guard\/edge/);
+    assert.match(source, /\.\/federation\.mjs/);
+    assert.equal(/from\s+['"]node:/.test(source), false, `expected ${rel} to avoid node:* imports`);
+    assert.equal(source.includes('structuredClone'), false, `expected ${rel} to avoid structuredClone`);
   }
 });
 
