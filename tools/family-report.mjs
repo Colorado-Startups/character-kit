@@ -19,7 +19,18 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DUAL_SPEC_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "@colorado-startups/cloudflare-free-tier-guard/edge";
+// Keep standalone family-report runnable without node_modules on fresh clones; parity-tested in tools/family-report.test.mjs.
+export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+]);
+export const LATEST_PROTOCOL_VERSION = "2026-07-28";
+export const DUAL_SPEC_PROTOCOL_VERSIONS = Object.freeze([
+  LATEST_PROTOCOL_VERSION,
+  ...SUPPORTED_PROTOCOL_VERSIONS,
+]);
 
 /** AI clients a list would name. Each value is a case-insensitive extended regex. */
 export const CLIENTS = {

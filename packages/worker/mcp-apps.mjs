@@ -114,7 +114,7 @@ function normalizeUiUri(slugOrUri) {
  * Builds SEP-1865 `_meta.ui.resourceUri` tool metadata linking a tool to its interactive UI resource.
  */
 export function buildMcpAppToolMeta(slugOrUri) {
-  return cfgBuildMcpAppToolMeta(String(slugOrUri || 'character'), { namespace: CHARACTER_KIT_NAMESPACE });
+  return cfgBuildMcpAppToolMeta(normalizeUiUri(slugOrUri));
 }
 
 /**

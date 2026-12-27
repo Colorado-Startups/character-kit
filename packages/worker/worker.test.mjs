@@ -1430,4 +1430,14 @@ test('MCP Apps SEP-1865 cards expose _meta.ui.resourceUri in tools/list, serve u
   assert.ok(emojiHtml.includes('>🦊</div>'));
   const validImgHtml = buildCharacterCardHtml({ name: '🦊Fox', avatarDataUri: 'data:image/png;base64,AAAA' });
   assert.ok(validImgHtml.includes('src="data:image/png;base64,AAAA"'));
+
+  // Blank or stripped slugs fall back consistently across tool metadata, UI resource, and tool result.
+  const blankMeta = buildMcpAppToolMeta('   ');
+  const blankRes = buildMcpAppUiResource({ slug: '   ', name: 'Test' });
+  const blankToolResult = buildMcpAppToolResult({ ok: true }, { slug: '   ', name: 'Test' });
+  assert.equal(blankMeta.ui.resourceUri, 'ui://character-kit/character/card.html');
+  assert.equal(blankRes.uri, blankMeta.ui.resourceUri);
+  assert.equal(blankToolResult.content[1].resource.uri, blankMeta.ui.resourceUri);
+  assert.throws(() => buildMcpAppUiResource(null), TypeError);
+  assert.throws(() => buildMcpAppToolResult({ ok: true }, 'bad-state'), TypeError);
 });
