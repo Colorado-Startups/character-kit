@@ -117,4 +117,37 @@ export function assertNonDuplicatingWorkerBoundaries(options?: { workerDir?: str
 
 export function runFederationConformance(options?: FederationConformanceOptions): Promise<FederationConformanceResult>;
 
+export interface SqliteDoStorageHarness {
+  readonly sql: {
+    databaseSize: number;
+    exec: (query: string, ...bindings: unknown[]) => { toArray: () => Array<Record<string, unknown>> };
+  };
+  readonly db: unknown;
+  transactionSync: <T>(closure: () => T) => T;
+  getAlarm: () => Promise<number | null>;
+  setAlarm: (scheduledTime: number | Date) => Promise<void>;
+  deleteAlarm: () => Promise<void>;
+  clearAlarmOnFire: () => void;
+  getAlarmHistory: () => Array<{ op: 'set' | 'delete'; timeMs: number | null }>;
+  close: () => void;
+}
+
+export interface AlarmSchedulerConformanceOptions {
+  workerDir?: string;
+  createScheduler?: (storage: SqliteDoStorageHarness, options?: Record<string, unknown>) => unknown;
+  wranglerConfig?: string;
+  wranglerFormat?: 'json' | 'jsonc' | 'toml';
+}
+
+export interface AlarmSchedulerConformanceResult {
+  passed: boolean;
+  checks: string[];
+}
+
+export function createSqliteDoStorageHarness(options?: { databaseSize?: number }): SqliteDoStorageHarness;
+
+export function runAlarmSchedulerConformance(
+  options?: AlarmSchedulerConformanceOptions,
+): Promise<AlarmSchedulerConformanceResult>;
+
 export function runSkeletonConformance(spec?: SkeletonConformanceSpec): Promise<SkeletonConformanceResult>;

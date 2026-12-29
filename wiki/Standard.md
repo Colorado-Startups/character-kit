@@ -118,3 +118,14 @@ Every game app shares `packages/game/`, `registry/oss-stack.json`, and `conforma
 | Native binding digest | `cf_deploy` validates `env.AI` binding names and surfaces billing warning in the SHA-256 approval payload | `bundle.rs`, `commands.rs` (`PR #79`) |
 | PRC API/cloud block | `23` PRC API/cloud domains permanently blocked (`PRC_BLOCKED_DOMAINS`, zero data egress) | `registry/index.mjs`, Rust `registry` |
 | PRC open-weight policy | PRC open-weight models (`@cf/qwen/`, `@cf/deepseek-ai/`, `@cf/baai/`, `excludedModelTokens`) held off and deferred by owner policy | `registry/workers-ai.json`, `registry/oss-stack.json` |
+
+## Zero-Cron Standard (SQLite Durable Object `alarm()`)
+
+Cloudflare Workers Free caps Cron Triggers at `5` per account (`5/5` consumed across Hero Agent engines per `tools/family-report.mjs`). Recurring jobs standardize on SQLite Durable Object `alarm()` schedules via `createDoAlarmScheduler` (`@colorado-startups/character-kit/worker/alarm-scheduler`), aligned with `@colorado-startups/cloudflare-free-tier-guard/durable-objects` (`CFG-7`).
+
+| Guardrail | Standard Rule | Source |
+|---|---|---|
+| Cron budget | `0` `triggers.crons` entries per migrated Worker; use `migrations[].new_sqlite_classes` + `alarm()` | `conformance/alarm-scheduler.mjs` |
+| Multiplexing | Multiple recurring and one-shot intervals share one active DO alarm pinned to `MIN(next_run_at_ms)` | `packages/worker/alarm-scheduler.mjs` |
+| Delivery & retries | Idempotency keys (`do_alarm_idempotency`), in-flight lease dedup (`alarmInfo.isRetry` reclaim), reschedule-on-complete, exponential backoff (`dead_letter` or `reschedule`), and `deleteAlarm()` when empty | `packages/worker/alarm-scheduler.mjs` |
+| CFG-7 limits | `100,000` req/day, `13,000` GB-s/day, `5` GB storage (`45 MB` default per-DO cap), `100` classes/account, `60s` min interval, `15`-min wall-time ceiling (verified 2026-12-26) | `cloudflare-free-tier-guard@1.0.0` |
