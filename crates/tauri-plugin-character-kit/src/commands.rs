@@ -721,6 +721,54 @@ pub async fn fetch_public_https(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(any(mobile, test))]
+pub(crate) fn write_mobile_download_unique(
+    dir: &std::path::Path,
+    safe_name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write as _;
+
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (stem, ext) = match safe_name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && !e.is_empty() => (s, Some(e)),
+        _ => (safe_name, None),
+    };
+    for attempt in 0..=999u32 {
+        let candidate_name = if attempt == 0 {
+            safe_name.to_owned()
+        } else if let Some(ext) = ext {
+            format!("{stem}-{attempt}.{ext}")
+        } else {
+            format!("{stem}-{attempt}")
+        };
+        let path_buf = dir.join(&candidate_name);
+        if matches!(fs::symlink_metadata(&path_buf), Ok(m) if m.file_type().is_symlink()) {
+            continue;
+        }
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        match opts.open(&path_buf) {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                    let _ = fs::remove_file(&path_buf);
+                    return Err(err.to_string());
+                }
+                return Ok(path_buf);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(format!("Too many existing downloads named {safe_name}"))
+}
+
 #[tauri::command]
 pub async fn save_download<R: Runtime>(
     app: AppHandle<R>,
@@ -760,14 +808,13 @@ pub async fn save_download<R: Runtime>(
     }
     #[cfg(mobile)]
     {
-        // Mobile sandboxes do not offer a desktop Save As dialog; write atomically into the app container.
+        // Mobile sandboxes do not offer a desktop Save As dialog; write uniquely without overwriting.
         let dir = app
             .path()
             .document_dir()
             .or_else(|_| app.path().app_data_dir())
             .map_err(|e| e.to_string())?;
-        let path_buf = dir.join(&safe_name);
-        files::write_atomic(&path_buf, &bytes).map_err(|e| e.to_string())?;
+        let path_buf = write_mobile_download_unique(&dir, &safe_name, &bytes)?;
         Ok(path_buf.display().to_string())
     }
 }
@@ -1250,5 +1297,20 @@ mod tests {
             assert_eq!(reply.reply, "Unlocked reply.");
             srv.await.unwrap();
         });
+    }
+
+    #[test]
+    fn write_mobile_download_unique_never_overwrites_existing_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "ck-mobile-dl-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let first = write_mobile_download_unique(&dir, "pack.zip", b"first").unwrap();
+        let second = write_mobile_download_unique(&dir, "pack.zip", b"second").unwrap();
+        assert_eq!(first.file_name().and_then(|n| n.to_str()), Some("pack.zip"));
+        assert_eq!(second.file_name().and_then(|n| n.to_str()), Some("pack-1.zip"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

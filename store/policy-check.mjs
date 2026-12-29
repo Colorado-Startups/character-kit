@@ -241,14 +241,16 @@ function validateCapabilities(srcTauriDir, errors) {
 /**
  * Validates one Tauri 2 app folder (`src-tauri/`) against Store packaging and isolation rules.
  * @param {string} appDir
- * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, requireNetworkServer?: boolean, requireIos?: boolean, requireIosStoreKit2?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
+ * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, requireNetworkServer?: boolean, requireIos?: boolean, iosOnly?: boolean, requireIosEntitlements?: boolean, requireIosStoreKit2?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
  * @returns {{ ok: boolean, errors: string[] }}
  */
 export function validateStoreApp(appDir, opts = {}) {
-  const requireStoreTargets = opts.requireStoreTargets ?? true;
-  const requireEntitlements = opts.requireEntitlements ?? true;
-  const requireMsix = opts.requireMsix ?? true;
-  const requireIos = opts.requireIos ?? false;
+  const iosOnly = opts.iosOnly ?? false;
+  const requireStoreTargets = iosOnly ? false : (opts.requireStoreTargets ?? true);
+  const requireEntitlements = iosOnly ? false : (opts.requireEntitlements ?? true);
+  const requireMsix = iosOnly ? false : (opts.requireMsix ?? true);
+  const requireIos = iosOnly ? true : (opts.requireIos ?? false);
+  const requireIosEntitlements = opts.requireIosEntitlements ?? (iosOnly ? false : requireEntitlements);
   const requireIosStoreKit2 = opts.requireIosStoreKit2 ?? true;
   const windowsArch = opts.windowsArch ?? 'x64';
   if (windowsArch !== 'x64' && windowsArch !== 'arm64') {
@@ -397,17 +399,67 @@ export function validateStoreApp(appDir, opts = {}) {
   }
 
   if (requireIos) {
-    validateIosApp(srcTauri, conf, { requireEntitlements, requireIosStoreKit2 }, errors);
+    validateIosApp(srcTauri, conf, { requireIosEntitlements, requireIosStoreKit2 }, errors);
   }
 
   return { ok: errors.length === 0, errors };
 }
 
-function validateIosApp(srcTauri, conf, { requireEntitlements, requireIosStoreKit2 }, errors) {
+function stripRustComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+}
+
+function findIosEntitlementsPath(srcTauri, conf) {
+  const genApple = join(srcTauri, 'gen', 'apple');
+  if (existsSync(genApple)) {
+    for (const entry of readdirSync(genApple, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.endsWith('_iOS')) {
+        const candidate = join(genApple, entry.name, `${entry.name}.entitlements`);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  const relIosEnt = conf?.bundle?.iOS?.entitlements;
+  if (relIosEnt) return resolve(srcTauri, relIosEnt);
+  return join(srcTauri, 'Entitlements.ios.plist');
+}
+
+function validateIosCargo(cargo, requireIosStoreKit2, errors) {
+  let section = '';
+  let hasLibStaticlib = false;
+  let hasIosStoreKit2 = false;
+  for (const rawLine of cargo.split(/\r?\n/)) {
+    const line = stripTomlComment(rawLine);
+    if (!line) continue;
+    const secMatch = /^(\[\[?\s*[^\]]+\s*\]\]?)$/.exec(line);
+    if (secMatch) {
+      section = secMatch[1].replace(/\s+/g, '');
+      continue;
+    }
+    if (section === '[lib]' && /^crate-type\s*=\s*\[[^\]]*"staticlib"[^\]]*\]/.test(line)) {
+      hasLibStaticlib = true;
+    }
+    const isIosTargetDeps = section === `[target.'cfg(target_os="ios")'.dependencies]`;
+    const isIosPluginTable = section === `[target.'cfg(target_os="ios")'.dependencies.tauri-plugin-character-kit]`;
+    if (isIosTargetDeps && /^tauri-plugin-character-kit\s*=/.test(line) && /features\s*=\s*\[[^\]]*"storekit2"[^\]]*\]/.test(line)) {
+      hasIosStoreKit2 = true;
+    } else if (isIosPluginTable && /^features\s*=\s*\[[^\]]*"storekit2"[^\]]*\]/.test(line)) {
+      hasIosStoreKit2 = true;
+    }
+  }
+  if (!hasLibStaticlib) {
+    errors.push('Cargo.toml [lib] must include "staticlib" in crate-type for iOS builds');
+  }
+  if (requireIosStoreKit2 && !hasIosStoreKit2) {
+    errors.push('Cargo.toml [target.\'cfg(target_os = "ios")\'.dependencies] must enable storekit2 on tauri-plugin-character-kit');
+  }
+}
+
+function validateIosApp(srcTauri, conf, { requireIosEntitlements, requireIosStoreKit2 }, errors) {
   const minIosRaw = String(conf?.bundle?.iOS?.minimumSystemVersion ?? '').trim();
-  const minParts = minIosRaw.split('.');
-  const major = Number(minParts[0]);
-  if (!minIosRaw || Number.isNaN(major) || major < 16) {
+  const verMatch = /^(\d+)(?:\.\d+)*$/.exec(minIosRaw);
+  const major = verMatch ? Number(verMatch[1]) : NaN;
+  if (!verMatch || Number.isNaN(major) || major < 16) {
     errors.push(`tauri.conf.json bundle.iOS.minimumSystemVersion must be >= 16.0 (got "${minIosRaw || 'missing'}")`);
   }
 
@@ -415,32 +467,21 @@ function validateIosApp(srcTauri, conf, { requireEntitlements, requireIosStoreKi
   if (!existsSync(cargoPath)) {
     errors.push('Missing src-tauri/Cargo.toml for iOS target validation');
   } else {
-    const cargo = readFileSync(cargoPath, 'utf8');
-    const hasLibStaticlib = /\[lib\][\s\S]*?crate-type\s*=\s*\[[^\]]*"staticlib"[^\]]*\]/.test(cargo);
-    if (!hasLibStaticlib) {
-      errors.push('Cargo.toml [lib] must include "staticlib" in crate-type for iOS builds');
-    }
-    if (requireIosStoreKit2) {
-      const iosTargetMatch = /\[target\.'cfg\(target_os\s*=\s*"ios"\)'\.dependencies\]([\s\S]*?)(?:\n\[|$)/.exec(cargo);
-      if (!iosTargetMatch || !/tauri-plugin-character-kit[\s\S]*?storekit2/.test(iosTargetMatch[1])) {
-        errors.push('Cargo.toml [target.\'cfg(target_os = "ios")\'.dependencies] must enable storekit2 on tauri-plugin-character-kit');
-      }
-    }
+    validateIosCargo(readFileSync(cargoPath, 'utf8'), requireIosStoreKit2, errors);
   }
 
   const libRsPath = join(srcTauri, 'src', 'lib.rs');
   if (!existsSync(libRsPath)) {
     errors.push('Missing src-tauri/src/lib.rs for iOS mobile entry point validation');
   } else {
-    const libRs = readFileSync(libRsPath, 'utf8');
+    const libRs = stripRustComments(readFileSync(libRsPath, 'utf8'));
     if (!/tauri::mobile_entry_point/.test(libRs)) {
       errors.push('src-tauri/src/lib.rs must declare #[cfg_attr(mobile, tauri::mobile_entry_point)] for iOS builds');
     }
   }
 
-  if (requireEntitlements) {
-    const relIosEnt = conf?.bundle?.iOS?.entitlements;
-    const iosEntPath = relIosEnt ? resolve(srcTauri, relIosEnt) : join(srcTauri, 'Entitlements.ios.plist');
+  if (requireIosEntitlements) {
+    const iosEntPath = findIosEntitlementsPath(srcTauri, conf);
     if (!existsSync(iosEntPath)) {
       errors.push('Missing iOS Entitlements.ios.plist');
     } else {
@@ -450,13 +491,15 @@ function validateIosApp(srcTauri, conf, { requireEntitlements, requireIosStoreKi
           errors.push(`Entitlements.ios.plist must not include desktop-only key ${desktopOnly}`);
         }
       }
-      if (!/<key>com\.apple\.developer\.associated-domains<\/key>/.test(plist)) {
+      const assocMatch = /<key>com\.apple\.developer\.associated-domains<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist);
+      if (!assocMatch) {
         errors.push('Entitlements.ios.plist missing com.apple.developer.associated-domains');
       } else {
-        if (!/<string>applinks:[A-Za-z0-9.-]+<\/string>/.test(plist)) {
+        const assocBody = assocMatch[1];
+        if (!/<string>applinks:[A-Za-z0-9.-]+<\/string>/.test(assocBody)) {
           errors.push('Entitlements.ios.plist associated-domains missing valid applinks:<host> entry');
         }
-        if (!/<string>webcredentials:[A-Za-z0-9.-]+<\/string>/.test(plist)) {
+        if (!/<string>webcredentials:[A-Za-z0-9.-]+<\/string>/.test(assocBody)) {
           errors.push('Entitlements.ios.plist associated-domains missing valid webcredentials:<host> entry');
         }
       }
@@ -903,6 +946,8 @@ function main() {
   let requireEntitlements = true;
   let requireMsix = true;
   let requireIos = false;
+  let iosOnly = false;
+  let requireIosEntitlements;
   let requireIosStoreKit2 = true;
   let requireNetworkServer;
   let windowsArch = 'x64';
@@ -917,6 +962,11 @@ function main() {
       requireNetworkServer = true;
     } else if (args[i] === '--require-ios') {
       requireIos = true;
+    } else if (args[i] === '--ios-only') {
+      iosOnly = true;
+      requireIos = true;
+    } else if (args[i] === '--require-ios-entitlements') {
+      requireIosEntitlements = true;
     } else if (args[i] === '--no-ios-storekit2') {
       requireIosStoreKit2 = false;
     } else if (args[i] === '--no-msix') {
@@ -933,11 +983,11 @@ function main() {
     }
   }
   if (!appDir) {
-    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--require-network-server] [--require-ios] [--no-ios-storekit2] [--no-msix] [--no-entitlements] [--no-store-targets]');
+    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--require-network-server] [--require-ios] [--ios-only] [--require-ios-entitlements] [--no-ios-storekit2] [--no-msix] [--no-entitlements] [--no-store-targets]');
     process.exit(2);
   }
-  if (!requireEntitlements && requireNetworkServer === true) {
-    console.error('Conflicting flags: --require-network-server cannot be combined with --no-store-targets');
+  if ((iosOnly || !requireEntitlements) && requireNetworkServer === true) {
+    console.error('Conflicting flags: --require-network-server cannot be combined with --no-store-targets or --ios-only');
     process.exit(2);
   }
   const res = validateStoreApp(appDir, {
@@ -945,6 +995,8 @@ function main() {
     requireEntitlements,
     requireMsix,
     requireIos,
+    iosOnly,
+    requireIosEntitlements,
     requireIosStoreKit2,
     requireNetworkServer,
     windowsArch,

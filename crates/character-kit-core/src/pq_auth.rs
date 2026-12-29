@@ -25,6 +25,8 @@ pub use pq_auth_native::{
 };
 
 const AUTH_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum UTF-8 bytes accepted from an OAuth/OIDC token endpoint response (64 KiB).
+pub const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// Mobile OAuth/OIDC callback configuration used by iOS `ASWebAuthenticationSession`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,10 +51,10 @@ impl MobileAuthCallback {
                     || parsed.password().is_some()
                     || parsed.query().is_some()
                     || parsed.fragment().is_some()
-                    || parsed.path().is_empty()
+                    || parsed.path().len() <= 1
                 {
                     return Err(String::from(
-                        "universal link redirect_uri must be a clean https:// URL with a path",
+                        "universal link redirect_uri must be a clean https:// URL with a non-root path",
                     ));
                 }
                 Ok(())
@@ -177,16 +179,17 @@ fn scrub_secrets(raw: &str, secrets: &[&str]) -> String {
     out
 }
 
-fn run_blocking_future<F: Future>(fut: F) -> Result<F::Output, SessionError> {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        Ok(handle.block_on(fut))
-    } else {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| SessionError::TransportFailed(format!("runtime init failed: {e}")))?;
-        Ok(rt.block_on(fut))
-    }
+/// Runs an async future on a dedicated isolated single-threaded Tokio runtime.
+///
+/// Must be called from a blocking/non-async thread (for example inside `spawn_blocking`).
+/// Never reuses `Handle::try_current().block_on(...)`, avoiding panics in async contexts and
+/// scheduler contention on outer `current_thread` runtimes.
+pub fn run_blocking_io<F: Future>(fut: F) -> Result<F::Output, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("runtime init failed: {e}"))?;
+    Ok(rt.block_on(fut))
 }
 
 /// Blocking `AuthHttpTransport` backed by `reqwest` with OS native TLS and redirects disabled.
@@ -215,6 +218,9 @@ impl ReqwestAuthHttpTransport {
     }
 
     /// Wraps an already-configured `reqwest::Client`.
+    ///
+    /// Callers must configure a request timeout and `reqwest::redirect::Policy::none()` to
+    /// prevent hanging calls and redirect-based credential/SSRF leakage.
     pub fn with_client(client: reqwest::Client) -> Self {
         Self { client }
     }
@@ -229,18 +235,39 @@ impl ReqwestAuthHttpTransport {
         let url = endpoint.to_owned();
         let owned_form: Vec<(String, String)> =
             form.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-        let (status, text) = run_blocking_future(async move {
-            let resp = client
+        let (status, text) = run_blocking_io(async move {
+            let mut resp = client
                 .post(&url)
                 .form(&owned_form)
                 .send()
                 .await
-                .map_err(|e| e.without_url().to_string())?;
+                .map_err(|e| SessionError::TransportFailed(e.without_url().to_string()))?;
             let status = resp.status().as_u16();
-            let text = resp.text().await.map_err(|e| e.without_url().to_string())?;
-            Ok::<_, String>((status, text))
-        })?
-        .map_err(|msg| SessionError::TransportFailed(scrub_secrets(&msg, secrets)))?;
+            let mut buf = Vec::new();
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e| SessionError::TransportFailed(e.without_url().to_string()))?
+            {
+                if buf.len().saturating_add(chunk.len()) > MAX_TOKEN_RESPONSE_BYTES {
+                    return Err(SessionError::InvalidTokenResponse(String::from(
+                        "response body exceeds maximum size",
+                    )));
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            let text = String::from_utf8(buf).map_err(|_| {
+                SessionError::InvalidTokenResponse(String::from("malformed UTF-8 response body"))
+            })?;
+            Ok::<_, SessionError>((status, text))
+        })
+        .map_err(SessionError::TransportFailed)?
+        .map_err(|err| match err {
+            SessionError::TransportFailed(msg) => {
+                SessionError::TransportFailed(scrub_secrets(&msg, secrets))
+            }
+            other => other,
+        })?;
 
         if !(200..300).contains(&status) {
             let err_detail = serde_json::from_str::<OAuthTokenPayload>(&text)
@@ -280,7 +307,7 @@ impl ReqwestAuthHttpTransport {
             (String::from("token"), token.to_owned()),
             (String::from("client_id"), client_id.to_owned()),
         ];
-        let status = run_blocking_future(async move {
+        let status = run_blocking_io(async move {
             let resp = client
                 .post(&url)
                 .form(&form)
@@ -288,7 +315,8 @@ impl ReqwestAuthHttpTransport {
                 .await
                 .map_err(|e| e.without_url().to_string())?;
             Ok::<_, String>(resp.status().as_u16())
-        })?
+        })
+        .map_err(SessionError::TransportFailed)?
         .map_err(|msg| SessionError::TransportFailed(scrub_secrets(&msg, secrets)))?;
 
         if (200..300).contains(&status) {
@@ -333,21 +361,29 @@ impl AuthHttpTransport for ReqwestAuthHttpTransport {
     fn revoke_session(&self, request: &TokenRevokeRequest<'_>) -> Result<(), SessionError> {
         let secrets: Vec<&str> =
             [Some(request.access_token), request.refresh_token].into_iter().flatten().collect();
-        self.post_revoke_form(
-            request.revocation_endpoint,
-            request.client_id,
-            request.access_token,
-            &secrets,
-        )?;
-        if let Some(refresh_token) = request.refresh_token {
-            self.post_revoke_form(
+        let mut first_err = self
+            .post_revoke_form(
+                request.revocation_endpoint,
+                request.client_id,
+                request.access_token,
+                &secrets,
+            )
+            .err();
+        if let Some(refresh_token) = request.refresh_token
+            && let Err(err) = self.post_revoke_form(
                 request.revocation_endpoint,
                 request.client_id,
                 refresh_token,
                 &secrets,
-            )?;
+            )
+            && first_err.is_none()
+        {
+            first_err = Some(err);
         }
-        Ok(())
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 }
 
@@ -378,35 +414,6 @@ mod tests {
     impl BrowserLauncher for NoopLauncher {
         fn open_authorize_url(&self, _url: &str) -> Result<(), SessionError> {
             Ok(())
-        }
-    }
-
-    struct MockUniversalLinkAuth {
-        redirect_uri: String,
-        seen_url: Mutex<Option<String>>,
-    }
-
-    impl SystemBrowserAuth for MockUniversalLinkAuth {
-        fn callback_mode(&self) -> BrowserCallbackMode {
-            BrowserCallbackMode::UniversalLink { redirect_uri: self.redirect_uri.clone() }
-        }
-
-        fn authorize(
-            &self,
-            request: &SystemBrowserAuthRequest,
-        ) -> Result<SystemBrowserCallback, SessionError> {
-            let url = format!(
-                "{}?client_id={}&state={}",
-                request.authorization_endpoint,
-                request.client_id,
-                request.state.as_str()
-            );
-            *self.seen_url.lock().unwrap() = Some(url);
-            Ok(SystemBrowserCallback::new(
-                Zeroizing::new(String::from("test-auth-code")),
-                request.state.clone(),
-                self.redirect_uri.clone(),
-            ))
         }
     }
 
@@ -505,6 +512,12 @@ mod tests {
                 redirect_uri: String::from("http://auth.example.org/callback"),
             },
             MobileAuthCallback::UniversalLink {
+                redirect_uri: String::from("https://auth.example.org"),
+            },
+            MobileAuthCallback::UniversalLink {
+                redirect_uri: String::from("https://auth.example.org/"),
+            },
+            MobileAuthCallback::UniversalLink {
                 redirect_uri: String::from("https://user:pass@auth.example.org/callback"),
             },
             MobileAuthCallback::UniversalLink {
@@ -581,10 +594,8 @@ mod tests {
             }),
         );
 
-        let nonce = "placeholder-nonce-check";
-        let _ = nonce;
-
-        // Exercise transport directly: exchange, refresh, revoke, and error scrubbing.
+        // Exercise transport directly: exchange, refresh, revoke, oversized body cap, and error scrubbing.
+        let oversized_body = "x".repeat(MAX_TOKEN_RESPONSE_BYTES + 128);
         let (base, seen) = spawn_mock_oauth_server(vec![
             (
                 String::from("200 OK"),
@@ -615,7 +626,8 @@ mod tests {
                 })
                 .to_string(),
             ),
-            (String::from("200 OK"), String::from("{}")),
+            (String::from("200 OK"), oversized_body),
+            (String::from("500 Internal Server Error"), String::from("{}")),
             (String::from("200 OK"), String::from("{}")),
         ]);
 
@@ -653,15 +665,26 @@ mod tests {
         assert!(!err.to_string().contains("rt-secret-2"));
         assert!(err.to_string().contains("[REDACTED]"));
 
-        transport
+        let oversize_err = transport
+            .refresh_token(&TokenRefreshRequest {
+                token_endpoint: &format!("{base}/token"),
+                client_id: "org.example.app",
+                refresh_token: "rt-secret-2",
+                scopes: None,
+            })
+            .unwrap_err();
+        assert!(matches!(oversize_err, SessionError::InvalidTokenResponse(_)));
+
+        let revoke_err = transport
             .revoke_session(&TokenRevokeRequest {
                 revocation_endpoint: &format!("{base}/revoke"),
                 client_id: "org.example.app",
                 access_token: "at-1",
                 refresh_token: Some("rt-secret-2"),
             })
-            .unwrap();
-        assert_eq!(seen.lock().unwrap().len(), 5);
+            .unwrap_err();
+        assert!(revoke_err.to_string().contains("500"));
+        assert_eq!(seen.lock().unwrap().len(), 6);
 
         // Exercise SessionManager::start_login_with_browser_auth with real ML-DSA-65 tokens.
         struct SigningTransport {
@@ -766,10 +789,6 @@ mod tests {
         );
         session_cfg.allow_http_loopback = true;
 
-        let _ul_mock = MockUniversalLinkAuth {
-            redirect_uri: String::from("https://auth.example.org/native/callback"),
-            seen_url: Mutex::new(None),
-        };
         let keyring = MlDsa65Keyring::from_jwks_json(&jwks_json).unwrap();
         let store = InMemorySecretStore::new();
         let browser_auth = NonceCapturingAuth {

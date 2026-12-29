@@ -717,6 +717,57 @@ test('validateStoreApp enforces iOS deployment target, staticlib, storekit2, mob
     assert.ok(bad.errors.some((e) => e.includes('mobile_entry_point')));
     assert.ok(bad.errors.some((e) => e.includes('desktop-only key')));
     assert.ok(bad.errors.some((e) => e.includes('applinks:<host>')));
+
+    // iOS-only mode passes for 0.1.0 app without macOS plists or MSIX assets.
+    const iosOnlyDir = mkdtempSync(join(tmpdir(), 'ck-store-ios-only-'));
+    try {
+      cpSync(SAMPLE_APP, iosOnlyDir, { recursive: true, filter: (s) => !/[/\\]target(?:[/\\]|$)/.test(s) });
+      const iosOnlyTauri = join(iosOnlyDir, 'src-tauri');
+      copyFileSync(join(TEMPLATES_DIR, 'Entitlements.ios.plist'), join(iosOnlyTauri, 'Entitlements.ios.plist'));
+      copyFileSync(join(TEMPLATES_DIR, 'Info.ios.plist'), join(iosOnlyTauri, 'Info.ios.plist'));
+      const cliIosOnly = execFileSync(
+        process.execPath,
+        [join(__dirname, 'policy-check.mjs'), '--app-dir', iosOnlyDir, '--ios-only', '--require-ios-entitlements'],
+        { encoding: 'utf8' }
+      );
+      assert.match(cliIosOnly, /store policy check passed/);
+
+      // Rejects non-numeric minimumSystemVersion, commented-out mobile_entry_point/storekit2, and misplaced applinks.
+      const iosOnlyConf = join(iosOnlyTauri, 'tauri.conf.json');
+      const parsedConf = JSON.parse(readFileSync(iosOnlyConf, 'utf8'));
+      parsedConf.bundle.iOS.minimumSystemVersion = '16.foo';
+      writeFileSync(iosOnlyConf, JSON.stringify(parsedConf, null, 2));
+      writeFileSync(
+        join(iosOnlyTauri, 'Cargo.toml'),
+        readFileSync(join(iosOnlyTauri, 'Cargo.toml'), 'utf8').replaceAll(
+          'tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }',
+          '# tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }'
+        )
+      );
+      writeFileSync(
+        join(iosOnlyTauri, 'src', 'lib.rs'),
+        readFileSync(join(iosOnlyTauri, 'src', 'lib.rs'), 'utf8').replace(
+          '#[cfg_attr(mobile, tauri::mobile_entry_point)]',
+          '// #[cfg_attr(mobile, tauri::mobile_entry_point)]'
+        )
+      );
+      writeFileSync(
+        join(iosOnlyTauri, 'Entitlements.ios.plist'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>com.apple.developer.associated-domains</key><array></array>
+  <key>other</key><array><string>applinks:auth.example.org</string><string>webcredentials:auth.example.org</string></array>
+</dict></plist>`
+      );
+      const strictBad = validateStoreApp(iosOnlyDir, { iosOnly: true, requireIosEntitlements: true });
+      assert.equal(strictBad.ok, false);
+      assert.ok(strictBad.errors.some((e) => e.includes('minimumSystemVersion')));
+      assert.ok(strictBad.errors.some((e) => e.includes('storekit2')));
+      assert.ok(strictBad.errors.some((e) => e.includes('mobile_entry_point')));
+      assert.ok(strictBad.errors.some((e) => e.includes('applinks:<host>')));
+    } finally {
+      rmSync(iosOnlyDir, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

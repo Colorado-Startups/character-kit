@@ -15,8 +15,9 @@ winrt-store = ["dep:windows", "dep:windows-collections"]
 
 [dependencies]
 character-kit-core = { path = "../character-kit-core", features = ["os-keychain"] }
-pq-auth-native = { git = "https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git", tag = "v0.2.0", features = ["os-keychain"] }
-pq-auth-tauri = { git = "https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git", tag = "v0.2.0", features = ["tauri-plugin", "os-keychain"] }
+# v0.2.0 + Windows base64 runtime dependency fix (post-quantum-encrypted-logins#65)
+pq-auth-native = { git = "https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git", rev = "c9ab639bc27260b4bef55347be1947f3d58c1235", features = ["os-keychain"] }
+pq-auth-tauri = { git = "https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git", rev = "c9ab639bc27260b4bef55347be1947f3d58c1235", features = ["tauri-plugin", "os-keychain"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "form"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

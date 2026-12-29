@@ -68,14 +68,16 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
 
             #[cfg(target_os = "ios")]
             {
-                let ios_channel = api
-                    .register_ios_plugin(pq_auth_tauri::plugin::ios_plugin_init())
-                    .map(|handle| {
-                        crate::pq_auth::SharedIosChannel(Arc::new(
-                            pq_auth_tauri::TauriIosMobileChannel::new(handle),
-                        ))
-                    })
-                    .ok();
+                let (ios_channel, ios_plugin_err) =
+                    match api.register_ios_plugin(pq_auth_tauri::plugin::ios_plugin_init()) {
+                        Ok(handle) => (
+                            Some(crate::pq_auth::SharedIosChannel(Arc::new(
+                                pq_auth_tauri::TauriIosMobileChannel::new(handle),
+                            ))),
+                            None,
+                        ),
+                        Err(err) => (None, Some(err.to_string())),
+                    };
                 if let Some(ref channel) = ios_channel {
                     let passkey: Arc<dyn character_kit_core::pq_auth::NativePasskeyProvider> =
                         Arc::new(pq_auth_tauri::IosPasskeyProvider::new(channel.clone()));
@@ -84,6 +86,12 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                 if plugin_state.pq_auth_runtime().is_none()
                     && let Some(ref pq_cfg) = plugin_state.config.pq_auth
                 {
+                    if let Some(err) = ios_plugin_err {
+                        return Err(format!(
+                            "Failed to register pq-auth-tauri iOS Swift plugin: {err}"
+                        )
+                        .into());
+                    }
                     let runtime = crate::pq_auth::build_runtime_for_app(
                         app,
                         &plugin_state.config.service_id,
@@ -91,6 +99,8 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                         ios_channel,
                     )?;
                     plugin_state.set_pq_auth_runtime(runtime);
+                } else if let Some(err) = ios_plugin_err {
+                    eprintln!("character-kit: pq-auth-tauri iOS plugin unavailable: {err}");
                 }
             }
 

@@ -13,7 +13,7 @@ on:
         type: string
         default: app
       targets:
-        description: Comma-separated Rust iOS targets (aarch64-apple-ios-sim, aarch64-apple-ios, x86_64-apple-ios)
+        description: Comma-separated Rust iOS targets with no spaces (aarch64-apple-ios-sim,aarch64-apple-ios,x86_64-apple-ios)
         type: string
         default: aarch64-apple-ios-sim,aarch64-apple-ios
       require-ios-entitlements:
@@ -130,16 +130,16 @@ jobs:
           fi
           for target in "${target_list[@]}"; do
             echo "Checking $APP/src-tauri for target $target"
-            cargo check --locked --lib --manifest-path "$APP/src-tauri/Cargo.toml" --target "$target" "${feature_args[@]}"
+            cargo check --locked --lib --manifest-path "$APP/src-tauri/Cargo.toml" --target "$target" ${feature_args[@]+"${feature_args[@]}"}
           done
 
       - name: Run iOS Store policy checks
         run: |
           set -euo pipefail
           if [ -f store/policy-check.mjs ]; then
-            args=(--app-dir "$APP" --require-ios --no-msix)
-            if [ "$REQUIRE_IOS_ENTITLEMENTS" != "true" ]; then
-              args+=(--no-entitlements --no-store-targets)
+            args=(--app-dir "$APP" --ios-only)
+            if [ "$REQUIRE_IOS_ENTITLEMENTS" = "true" ]; then
+              args+=(--require-ios-entitlements)
             fi
             node store/policy-check.mjs "${args[@]}"
           else

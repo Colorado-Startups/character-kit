@@ -2762,7 +2762,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 [[package]]
 name = "pq-auth-native"
 version = "0.2.0"
-source = "git+https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git?tag=v0.2.0#1dfe7739c6875d5fc02adac4131c02e8461c7e79"
+source = "git+https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git?rev=c9ab639bc27260b4bef55347be1947f3d58c1235#c9ab639bc27260b4bef55347be1947f3d58c1235"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.23.1",
@@ -2782,8 +2782,9 @@ dependencies = [
 [[package]]
 name = "pq-auth-tauri"
 version = "0.2.0"
-source = "git+https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git?tag=v0.2.0#1dfe7739c6875d5fc02adac4131c02e8461c7e79"
+source = "git+https://github.com/Colorado-Startups/post-quantum-encrypted-logins.git?rev=c9ab639bc27260b4bef55347be1947f3d58c1235#c9ab639bc27260b4bef55347be1947f3d58c1235"
 dependencies = [
+ "base64 0.23.1",
  "pq-auth-native",
  "serde",
  "serde_json",

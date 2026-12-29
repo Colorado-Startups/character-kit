@@ -22,9 +22,10 @@ test('ios-build.yml exposes reusable inputs, sets iOS 16 deployment target, and 
     'x86_64-apple-ios',
     'IPHONEOS_DEPLOYMENT_TARGET: "16.0"',
     'MACOSX_DEPLOYMENT_TARGET: "13.0"',
-    'cargo check --locked --lib --manifest-path "$APP/src-tauri/Cargo.toml" --target "$target"',
+    'cargo check --locked --lib --manifest-path "$APP/src-tauri/Cargo.toml" --target "$target" ${feature_args[@]+"${feature_args[@]}"}',
     'store/policy-check.mjs',
-    '--require-ios --no-msix',
+    '--ios-only',
+    '--require-ios-entitlements',
   ]) {
     assert.ok(raw.includes(required), `missing required ios-build.yml fragment: ${required}`);
   }

@@ -63,10 +63,10 @@ fn compile_storekit2_bridge() {
         ("ios", "aarch64", "sim") => {
             ("iphonesimulator", "arm64-apple-ios16.0-simulator", "/swift/iphonesimulator")
         }
-        ("ios", "x86_64", _) => {
+        ("ios", "x86_64", "sim" | "") => {
             ("iphonesimulator", "x86_64-apple-ios16.0-simulator", "/swift/iphonesimulator")
         }
-        ("ios", "aarch64", _) => ("iphoneos", "arm64-apple-ios16.0", "/swift/iphoneos"),
+        ("ios", "aarch64", "") => ("iphoneos", "arm64-apple-ios16.0", "/swift/iphoneos"),
         _ => panic!(
             "Unsupported Apple target for storekit2 bridge: os={target_os}, arch={target_arch}, abi={target_abi}"
         ),

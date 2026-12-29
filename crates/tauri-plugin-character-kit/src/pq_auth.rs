@@ -9,14 +9,15 @@
 //!   iOS Protected Data Store, Credential Manager, Secret Service) and only cross outbound HTTPS
 //!   to allowlisted origins via [`ReqwestProxyHttpClient`].
 
-use std::{fmt, future::Future, sync::Arc, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
+#[cfg(target_os = "ios")]
+use character_kit_core::pq_auth::MobileAuthCallback;
 use character_kit_core::pq_auth::{
-    AuthHttpTransport, AuthenticationResponseJson, BrowserLauncher, Clock, MobileAuthCallback,
-    NativePasskeyProvider, PqAuthConfig, PublicKeyCredentialCreationOptionsJson,
-    PublicKeyCredentialRequestOptionsJson, RegistrationResponseJson, ReqwestAuthHttpTransport,
-    SecretStore, SessionError, SessionManager, SessionSummary, SystemBrowserAuth,
-    SystemBrowserAuthOptions, SystemClock,
+    AuthHttpTransport, AuthenticationResponseJson, BrowserLauncher, Clock, NativePasskeyProvider,
+    PqAuthConfig, PublicKeyCredentialCreationOptionsJson, PublicKeyCredentialRequestOptionsJson,
+    RegistrationResponseJson, ReqwestAuthHttpTransport, SecretStore, SessionError, SessionManager,
+    SessionSummary, SystemBrowserAuth, SystemBrowserAuthOptions, SystemClock, run_blocking_io,
 };
 use pq_auth_tauri::{
     AuthenticatedFetchRequest, AuthenticatedFetchResponse, AuthenticatedHttpClient, HttpMethod,
@@ -46,18 +47,6 @@ impl IosMobileChannel for SharedIosChannel {
         payload: &serde_json::Value,
     ) -> Result<serde_json::Value, IosChannelError> {
         self.0.invoke_json(command, payload)
-    }
-}
-
-fn run_blocking_future<F: Future>(fut: F) -> Result<F::Output, IpcError> {
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        Ok(handle.block_on(fut))
-    } else {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| IpcError::new("runtime_error", "HTTP runtime initialization failed"))?;
-        Ok(rt.block_on(fut))
     }
 }
 
@@ -116,7 +105,7 @@ impl AuthenticatedHttpClient for ReqwestProxyHttpClient {
         let body = request.body;
         let auth_scrub = auth_val.as_str().to_owned();
 
-        run_blocking_future(async move {
+        run_blocking_io(async move {
             let mut builder = client.request(method, url);
             for (name, value) in headers {
                 let hdr_name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
@@ -167,7 +156,8 @@ impl AuthenticatedHttpClient for ReqwestProxyHttpClient {
                 headers: resp_headers,
                 body: String::from_utf8_lossy(&buf).into_owned(),
             })
-        })?
+        })
+        .map_err(|_| IpcError::new("runtime_error", "HTTP runtime initialization failed"))?
     }
 }
 
@@ -411,11 +401,13 @@ pub fn build_runtime_for_app<R: Runtime>(
         PlatformBrowserAuth,
         Option<Arc<dyn NativePasskeyProvider>>,
     ) = {
-        let _ = MobileAuthCallback::validate;
         #[cfg(target_os = "windows")]
         let win_passkey = {
-            if url::Url::parse(&cfg.session.issuer).is_ok_and(|u| u.scheme() == "https") {
-                pq_auth_tauri::WindowsHelloConfig::new(&cfg.session.issuer).ok().map(|wcfg| {
+            if let Ok(u) = url::Url::parse(&cfg.session.issuer)
+                && u.scheme() == "https"
+            {
+                let origin = u.origin().ascii_serialization();
+                pq_auth_tauri::WindowsHelloConfig::new(&origin).ok().map(|wcfg| {
                     Arc::new(pq_auth_tauri::WindowsHelloPasskeyProvider::new(wcfg))
                         as Arc<dyn NativePasskeyProvider>
                 })
