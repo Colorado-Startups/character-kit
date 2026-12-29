@@ -10,8 +10,13 @@ import {
   CLIENT_TIERS,
   DEFAULT_OSS_MODEL_IDS,
   EXCLUDED_OSS_MODEL_TOKENS,
+  FEATURED_CLOSED_CLIENT_IDS,
+  FEATURED_CLOSED_CLIENTS,
+  FEATURED_OPEN_CLIENT_IDS,
+  FEATURED_OPEN_CLIENTS,
   filterClientsForApp,
   getClient,
+  getFeaturedClients,
   getOAuthProvider,
   getOssTool,
   getWorkersAiModel,
@@ -47,16 +52,25 @@ import {
   validateWorkersAiRegistry as standaloneValidateWorkersAiRegistry,
 } from './workers-ai.mjs';
 
-test('re-exported AI clients registry validates cleanly with 20 non-PRC dated clients and 15 OAuth/OIDC providers', () => {
+test('re-exported AI clients registry validates cleanly with 23 non-PRC dated clients and 15 OAuth/OIDC providers', () => {
   const summary = validateRegistry();
-  assert.equal(summary.count, 20);
+  assert.equal(summary.count, 23);
   assert.equal(summary.oauthProviderCount, 15);
-  assert.equal(summary.checkedAt, '2026-12-25');
-  assert.equal(REGISTRY_VERSION, '1.0.0');
-  assert.equal(CHECKED_AT, '2026-12-25');
-  assert.equal(AI_CLIENTS.length, 20);
-  assert.equal(AI_CLIENT_IDS.length, 20);
+  assert.equal(summary.featuredOpenCount, 7);
+  assert.equal(summary.featuredClosedCount, 7);
+  assert.equal(summary.checkedAt, '2026-12-27');
+  assert.equal(REGISTRY_VERSION, '1.1.0');
+  assert.equal(CHECKED_AT, '2026-12-27');
+  assert.equal(AI_CLIENTS.length, 23);
+  assert.equal(AI_CLIENT_IDS.length, 23);
   assert.equal(AI_CLIENTS[0]?.id, 'hermes');
+  assert.equal(FEATURED_OPEN_CLIENT_IDS.length, 7);
+  assert.equal(FEATURED_CLOSED_CLIENT_IDS.length, 7);
+  assert.equal(FEATURED_OPEN_CLIENTS[0]?.id, 'hermes');
+  assert.equal(FEATURED_CLOSED_CLIENTS[0]?.id, 'devin');
+  const featured = getFeaturedClients();
+  assert.equal(featured.open.length, 7);
+  assert.equal(featured.closed.length, 7);
   for (const client of AI_CLIENTS) {
     assert.ok(client.docUrl.startsWith('https://'));
     assert.match(client.checkedAt, /^\d{4}-\d{2}-\d{2}$/);
@@ -70,17 +84,21 @@ test('re-exported AI clients registry validates cleanly with 20 non-PRC dated cl
   assert.ok(groups['oss-local'].some((c) => c.id === 'jan'));
   assert.ok(groups['oss-local'].some((c) => c.id === 'anythingllm'));
   assert.ok(getClient('boodlebox'));
+  assert.ok(getClient('mistral-vibe'));
+  assert.ok(getClient('kilo'));
+  assert.ok(getClient('cline'));
+  assert.ok(getClient('kiro'));
   assert.equal(getClient('openbot'), null);
 
   const lmstudio = getClient('lmstudio');
-  assert.equal(lmstudio?.checkedAt, '2026-12-25');
+  assert.equal(lmstudio?.checkedAt, '2026-12-26');
   const lmSteps = lmstudio?.stepsTemplate.join(' ') || '';
   assert.ok(lmSteps.includes('Streamable HTTP'));
   assert.ok(lmSteps.includes('OAuth loopback'));
   assert.ok(lmSteps.includes('mcp.json'));
 
   const ollama = getClient('ollama');
-  assert.equal(ollama?.checkedAt, '2026-12-25');
+  assert.equal(ollama?.checkedAt, '2026-12-26');
   const ollamaSteps = ollama?.stepsTemplate.join(' ') || '';
   assert.ok(ollamaSteps.includes('localhost:11434'));
   assert.ok(ollamaSteps.includes('OpenCode'));
@@ -241,8 +259,11 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   });
 
   const openhands = getClient('openhands');
-  assert.equal(openhands?.configFormat, 'portal');
-  assert.equal(openhands?.configPath, 'Settings > MCP Servers');
+  assert.equal(openhands?.configFormat, 'json');
+  assert.equal(openhands?.configPath, '~/.openhands/mcp.json');
+
+  const mistralVibe = renderClientRecipe('mistral-vibe', cfg);
+  assert.ok(mistralVibe.remoteConfig?.includes('[[mcp_servers]]'));
 
   const ollama = getClient('ollama');
   assert.equal(ollama?.licenseNote, 'MIT (local model engine; pair with ollmcp or any MCP host)');
