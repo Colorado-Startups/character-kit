@@ -8,6 +8,20 @@ export { createBossAuditEngine, DEFAULT_SHIELD_CATEGORIES } from './bosses.mjs';
 export { createGameMcpTools } from './mcp-tools.mjs';
 export { createGameSession } from './session.mjs';
 export {
+  CHARACTER_NPC_BOUNDS,
+  CHARACTER_NPC_DEFAULTS,
+  CHARACTER_NPC_SCHEMA_ID,
+  CHARACTER_NPC_SCHEMA_VERSION,
+  CORE_NPC_PROP_IDS,
+  createCharacterNpc,
+  createCharacterNpcCatalog,
+  CREATIVE_NPC_PROP_IDS,
+  isNpcPropId,
+  NPC_PROP_IDS,
+  validateCharacterNpc,
+  validateCharacterNpcList,
+} from './character-npc.mjs';
+export {
   createGuestQuestStore,
   createSiteQuestCatalog,
   DEFAULT_EVIDENCE_CLOCK_SKEW_SECONDS,

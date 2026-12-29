@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Colorado-Startups/character-kit/blob/main/packages/game/character-npc.schema.json",
+  "title": "Colorado Startups 3D Character NPC Metadata and Quest Contract v1",
+  "description": "Shared 3D NPC metadata and quest contract modeled on CharacterNpcStage.astro (website#418) for website, Colympus, and all 10 character repositories. Runtime Three.js rendering stays in consumers. Runtime validation in validateCharacterNpc also rejects prototype-pollution keys, non-plain objects, IP/local https:// hosts, and invalid https:// URL ports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "slug",
+    "modelUrl",
+    "posterSrc",
+    "questTitle",
+    "questTask",
+    "questWhy",
+    "questReward",
+    "disclosure"
+  ],
+  "properties": {
+    "schema": {
+      "const": "colorado-startups.character-npc/v1"
+    },
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "modelUrl": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 300,
+      "pattern": "^(?:\\.?|https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*\\.glb(?:\\?[A-Za-z0-9._~=&%-]{1,128})?$"
+    },
+    "posterSrc": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 300,
+      "pattern": "^(?:\\.?|https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*\\.(?:webp|png|avif|jpe?g)(?:\\?[A-Za-z0-9._~=&%-]{1,128})?$"
+    },
+    "prop": {
+      "type": "string",
+      "enum": [
+        "ocarina",
+        "ledger",
+        "astrolabe",
+        "staff",
+        "spyglass",
+        "scroll",
+        "trident",
+        "prism",
+        "scales",
+        "coin",
+        "prism_lens",
+        "zoetrope",
+        "tuning_fork",
+        "cittern",
+        "speaking_horn"
+      ]
+    },
+    "baseYaw": {
+      "type": "number",
+      "minimum": -6.2832,
+      "maximum": 6.2832,
+      "default": 0
+    },
+    "cameraY": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 5,
+      "default": 1.02
+    },
+    "cameraZ": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 15,
+      "default": 3.85
+    },
+    "questTitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
+    "questTask": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
+    "questWhy": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
+    "questReward": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    },
+    "disclosure": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+    }
+  }
+}

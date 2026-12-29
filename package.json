@@ -65,6 +65,11 @@
       "default": "./packages/game/site-quests.mjs"
     },
     "./game/site-quests.schema.json": "./packages/game/site-quests.schema.json",
+    "./game/character-npc": {
+      "types": "./packages/game/character-npc.d.ts",
+      "default": "./packages/game/character-npc.mjs"
+    },
+    "./game/character-npc.schema.json": "./packages/game/character-npc.schema.json",
     "./scaffold": {
       "types": "./packages/scaffold/index.d.ts",
       "default": "./packages/scaffold/index.mjs"
