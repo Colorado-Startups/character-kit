@@ -955,7 +955,9 @@ pub async fn execute_character_desk_chat(
             }
         }
         None => {
-            if !snapshot.full_team && snapshot.unlocked_slugs.is_empty() {
+            if snapshot.mode != character_kit_core::entitlements::EntitlementsMode::AlwaysUnlocked
+                && snapshot.unlocked_slugs.is_empty()
+            {
                 return Err(String::from(
                     "Unlock at least one character or the Full Team Pack before calling live inference",
                 ));
@@ -1334,6 +1336,105 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(reply.reply, "Unlocked reply.");
+            srv.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn execute_character_desk_chat_scopes_full_team_to_catalog_slugs_in_store_mode() {
+        use character_kit_core::{
+            desk::{DeskMessage, DeskProvider, DeskRole},
+            entitlements::{
+                EntitlementBackend, EntitlementsMode, MemoryEntitlementBackend, SkuKind,
+            },
+            secrets::MemoryStore,
+        };
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let mut cfg = crate::config::PluginConfig::new("Sample Desk", "org.example.desk");
+        cfg.entitlements_mode = EntitlementsMode::StoreKit2;
+        cfg.iap_catalog = vec![
+            SkuEntry {
+                id: String::from("org.example.desk.legallas"),
+                title: String::from("Legallas"),
+                kind: SkuKind::Character,
+                unlocks: vec![String::from("legallas")],
+                price_label: Some(String::from("$99.99")),
+            },
+            SkuEntry {
+                id: String::from("org.example.desk.full_team"),
+                title: String::from("Full Team"),
+                kind: SkuKind::Bundle,
+                unlocks: vec![String::from("legallas")],
+                price_label: Some(String::from("$499.99")),
+            },
+        ];
+
+        let backend = Arc::new(MemoryEntitlementBackend::default());
+        let snap = backend
+            .purchase(EntitlementsMode::StoreKit2, &cfg.iap_catalog, "org.example.desk.full_team")
+            .unwrap();
+        assert!(snap.full_team);
+
+        let state = PluginState::with_backends(cfg, Arc::new(MemoryStore::new()), backend).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            // Uncataloged slug must stay in Sample Mode even when full_team is true.
+            let err = execute_character_desk_chat(
+                &state,
+                DeskChatRequest {
+                    provider: DeskProvider::OllamaLocal,
+                    model: String::from("qwen3:8b"),
+                    messages: vec![DeskMessage {
+                        role: DeskRole::User,
+                        content: String::from("Hello"),
+                    }],
+                    system_prompt: None,
+                    character_slug: Some(String::from("magelin")),
+                    cloud_consent_granted: false,
+                    ollama_base_url: None,
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(err.contains("is in Sample Mode"), "unexpected error: {err}");
+
+            // Cataloged slug passes and reaches loopback Ollama mock.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let srv = tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await.unwrap();
+                let body = r#"{"message":{"role":"assistant","content":"Cataloged reply."}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            });
+
+            let reply = execute_character_desk_chat(
+                &state,
+                DeskChatRequest {
+                    provider: DeskProvider::OllamaLocal,
+                    model: String::from("qwen3:8b"),
+                    messages: vec![DeskMessage {
+                        role: DeskRole::User,
+                        content: String::from("Hello"),
+                    }],
+                    system_prompt: None,
+                    character_slug: Some(String::from("legallas")),
+                    cloud_consent_granted: false,
+                    ollama_base_url: Some(format!("http://{addr}")),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(reply.reply, "Cataloged reply.");
             srv.await.unwrap();
         });
     }
