@@ -4,7 +4,11 @@
 import { WORKERS_AI_REGISTRY } from '../../registry/workers-ai.mjs';
 import { formatProductLock } from '../../pin/index.mjs';
 import { escapeHtml } from '@colorado-startups/cloudflare-free-tier-guard/edge';
-import { hasExplicitWorkersAiBlueprint, WORKERS_AI_TOOL_NAME } from './schema.mjs';
+import {
+  hasExplicitArtifactsBlueprint,
+  hasExplicitWorkersAiBlueprint,
+  WORKERS_AI_TOOL_NAME,
+} from './schema.mjs';
 
 function yamlQuote(value) {
   return JSON.stringify(String(value));
@@ -81,6 +85,21 @@ export function generateBlueprintYaml(bp) {
       `  embedding_model: ${yamlQuote(workersAi.embeddingModel)}`,
       `  image_model: ${yamlQuote(workersAi.imageModel)}`,
       `  asr_model: ${yamlQuote(workersAi.asrModel)}`,
+    );
+  }
+  const artifacts = bp.artifacts;
+  const emitArtifacts = Boolean(artifacts) && (
+    hasExplicitArtifactsBlueprint(bp)
+    || artifacts.enabled
+    || artifacts.binding !== 'ARTIFACTS'
+    || artifacts.namespace !== 'default'
+  );
+  if (emitArtifacts) {
+    lines.push(
+      'artifacts:',
+      `  enabled: ${Boolean(artifacts.enabled)}`,
+      `  binding: ${yamlQuote(artifacts.binding)}`,
+      `  namespace: ${yamlQuote(artifacts.namespace)}`,
     );
   }
   lines.push('');
@@ -181,6 +200,9 @@ function buildWorkerModule(bp) {
 
   const workersAiConst = workersAiEnabled
     ? `\nexport const WORKERS_AI_CONFIG = ${JSON.stringify(bp.workersAi, null, 2)};\n`
+    : '';
+  const artifactsConst = bp.artifacts?.enabled
+    ? `\nexport const ARTIFACTS_CONFIG = ${JSON.stringify(bp.artifacts, null, 2)};\n`
     : '';
 
   const aiGateSetup = workersAiEnabled
@@ -319,7 +341,7 @@ import {
 } from '@colorado-startups/character-kit/game';
 
 export const QUEST_DEFINITIONS = ${JSON.stringify(bp.quests, null, 2)};
-export const BOSS_DEFINITIONS = ${JSON.stringify(bp.bossAudits, null, 2)};${workersAiConst}
+export const BOSS_DEFINITIONS = ${JSON.stringify(bp.bossAudits, null, 2)};${workersAiConst}${artifactsConst}
 
 export function createAppState() {
   return createGameSession({
@@ -1429,6 +1451,9 @@ export function generateEngineFiles(bp) {
       run_worker_first: ['/mcp', '/mcp/server-card', '/api/*', '/health'],
     },
     ...(bp.workersAi?.enabled ? { ai: { binding: bp.workersAi.binding } } : {}),
+    ...(bp.artifacts?.enabled
+      ? { artifacts: [{ binding: bp.artifacts.binding, namespace: bp.artifacts.namespace }] }
+      : {}),
   };
   const files = {
     'package.json': buildEnginePackageJson(bp),

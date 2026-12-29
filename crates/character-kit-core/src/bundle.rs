@@ -171,6 +171,42 @@ fn validate_content_type(ct: &str) -> Result<(), BundleError> {
     Ok(())
 }
 
+/// One validated Cloudflare Artifacts binding mapped into Worker upload metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactsBinding {
+    #[serde(alias = "binding")]
+    pub name: String,
+    pub namespace: String,
+}
+
+/// Validates an Artifacts binding name and namespace identifier fail-closed.
+pub fn validate_artifacts_binding(
+    name: &str,
+    namespace: &str,
+) -> Result<ArtifactsBinding, BundleError> {
+    let clean_name = validate_worker_binding_name(name)?;
+    let clean_ns = crate::artifacts::validate_namespace_name(namespace)
+        .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+    Ok(ArtifactsBinding { name: clean_name.to_owned(), namespace: clean_ns.to_owned() })
+}
+
+fn push_unique_artifacts_binding(
+    out: &mut Vec<ArtifactsBinding>,
+    entry: ArtifactsBinding,
+) -> Result<(), BundleError> {
+    if let Some(existing) = out.iter().find(|b| b.name == entry.name) {
+        if existing.namespace != entry.namespace {
+            return Err(BundleError::InvalidMetadata(format!(
+                "Conflicting Artifacts binding namespaces for {}: {} and {}",
+                entry.name, existing.namespace, entry.namespace
+            )));
+        }
+        return Ok(());
+    }
+    out.push(entry);
+    Ok(())
+}
+
 /// Validates a Worker binding identifier (`1..=64`, `[A-Za-z_][A-Za-z0-9_]*`).
 pub fn validate_worker_binding_name(name: &str) -> Result<&str, BundleError> {
     let trimmed = name.trim();
@@ -439,13 +475,72 @@ impl Bundle {
             .map(str::to_owned)
     }
 
+    /// Resolves and validates Artifacts bindings declared in `metadata.bindings` (`type == "artifacts"`)
+    /// and Wrangler-style `metadata.artifacts` entries, rejecting invalid names, invalid namespaces,
+    /// and conflicting namespaces for the same binding name.
+    pub fn artifacts_bindings(&self) -> Result<Vec<ArtifactsBinding>, BundleError> {
+        let mut out: Vec<ArtifactsBinding> = Vec::new();
+        if let Some(bindings) = self.metadata.get("bindings") {
+            let Some(arr) = bindings.as_array() else {
+                return Err(BundleError::InvalidMetadata(String::from(
+                    "metadata.bindings must be an array",
+                )));
+            };
+            for item in arr {
+                if item.get("type").and_then(Value::as_str) == Some("artifacts") {
+                    let raw_name = item.get("name").and_then(Value::as_str).ok_or_else(|| {
+                        BundleError::InvalidMetadata(String::from(
+                            "Artifacts binding entry must include a name string",
+                        ))
+                    })?;
+                    let raw_ns =
+                        item.get("namespace").and_then(Value::as_str).ok_or_else(|| {
+                            BundleError::InvalidMetadata(String::from(
+                                "Artifacts binding entry must include a namespace string",
+                            ))
+                        })?;
+                    let valid = validate_artifacts_binding(raw_name, raw_ns)?;
+                    push_unique_artifacts_binding(&mut out, valid)?;
+                }
+            }
+        }
+        if let Some(wrangler_artifacts) = self.metadata.get("artifacts")
+            && !wrangler_artifacts.is_null()
+        {
+            let Some(arr) = wrangler_artifacts.as_array() else {
+                return Err(BundleError::InvalidMetadata(String::from(
+                    "metadata.artifacts must be an array",
+                )));
+            };
+            for item in arr {
+                let raw_name = item
+                    .get("binding")
+                    .or_else(|| item.get("name"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        BundleError::InvalidMetadata(String::from(
+                            "metadata.artifacts entry must include a binding string",
+                        ))
+                    })?;
+                let raw_ns = item.get("namespace").and_then(Value::as_str).ok_or_else(|| {
+                    BundleError::InvalidMetadata(String::from(
+                        "metadata.artifacts entry must include a namespace string",
+                    ))
+                })?;
+                let valid = validate_artifacts_binding(raw_name, raw_ns)?;
+                push_unique_artifacts_binding(&mut out, valid)?;
+            }
+        }
+        Ok(out)
+    }
+
     /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
-    /// and optionally binding a provisioned D1 `database_id` and/or Workers AI binding without
-    /// mutating `self.metadata`.
-    pub fn upload_metadata_with_bindings(
+    /// and optionally binding D1, Workers AI, and Artifacts bindings without mutating `self.metadata`.
+    pub fn upload_metadata_with_all_bindings(
         &self,
         database_id: Option<&str>,
         ai_binding: Option<&str>,
+        artifacts_bindings: &[ArtifactsBinding],
     ) -> Result<Vec<u8>, BundleError> {
         let mut obj = match &self.metadata {
             Value::Null => Map::new(),
@@ -514,6 +609,12 @@ impl Bundle {
         }
         let resolved_ai = explicit_ai.or(bindings_ai).or(wrangler_ai);
 
+        let mut resolved_artifacts = self.artifacts_bindings()?;
+        for extra in artifacts_bindings {
+            let valid = validate_artifacts_binding(&extra.name, &extra.namespace)?;
+            push_unique_artifacts_binding(&mut resolved_artifacts, valid)?;
+        }
+
         if let Some(raw_id) = database_id {
             let clean_id = crate::cloudflare::validate_d1_database_id(raw_id)
                 .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
@@ -573,8 +674,41 @@ impl Bundle {
             obj.insert(String::from("bindings"), Value::Array(bindings));
         }
 
+        if !resolved_artifacts.is_empty() || obj.contains_key("artifacts") {
+            obj.remove("artifacts");
+            let mut bindings = take_bindings_array(&obj)?;
+            bindings.retain(|b| b.get("type").and_then(Value::as_str) != Some("artifacts"));
+            for art in &resolved_artifacts {
+                if bindings.iter().any(|b| {
+                    b.get("name").and_then(Value::as_str).is_some_and(|n| n.trim() == art.name)
+                }) {
+                    return Err(BundleError::InvalidMetadata(format!(
+                        "Artifacts binding name {} collides with an existing binding",
+                        art.name
+                    )));
+                }
+                bindings.push(json!({
+                    "type": "artifacts",
+                    "name": art.name,
+                    "namespace": art.namespace,
+                }));
+            }
+            obj.insert(String::from("bindings"), Value::Array(bindings));
+        }
+
         serde_json::to_vec(&Value::Object(obj))
             .map_err(|e| BundleError::InvalidMetadata(e.to_string()))
+    }
+
+    /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
+    /// and optionally binding a provisioned D1 `database_id` and/or Workers AI binding without
+    /// mutating `self.metadata`.
+    pub fn upload_metadata_with_bindings(
+        &self,
+        database_id: Option<&str>,
+        ai_binding: Option<&str>,
+    ) -> Result<Vec<u8>, BundleError> {
+        self.upload_metadata_with_all_bindings(database_id, ai_binding, &[])
     }
 
     /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
@@ -629,14 +763,17 @@ impl Bundle {
         Ok((format!("multipart/form-data; boundary={boundary}"), body))
     }
 
-    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 and AI bindings.
-    pub fn form_with_bindings(
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1, AI, and
+    /// Artifacts bindings.
+    pub fn form_with_all_bindings(
         &self,
         database_id: Option<&str>,
         ai_binding: Option<&str>,
+        artifacts_bindings: &[ArtifactsBinding],
     ) -> Result<(String, Vec<u8>), BundleError> {
         let decoded = self.decode_and_verify()?;
-        let meta_bytes = self.upload_metadata_with_bindings(database_id, ai_binding)?;
+        let meta_bytes =
+            self.upload_metadata_with_all_bindings(database_id, ai_binding, artifacts_bindings)?;
         for _ in 0..8 {
             let boundary = random_boundary()?;
             match self.build_multipart_with_boundary(&boundary, &decoded, &meta_bytes) {
@@ -646,6 +783,15 @@ impl Bundle {
             }
         }
         Err(BundleError::BoundaryCollision)
+    }
+
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 and AI bindings.
+    pub fn form_with_bindings(
+        &self,
+        database_id: Option<&str>,
+        ai_binding: Option<&str>,
+    ) -> Result<(String, Vec<u8>), BundleError> {
+        self.form_with_all_bindings(database_id, ai_binding, &[])
     }
 
     /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 binding ID.
@@ -1029,6 +1175,101 @@ mod tests {
         kv_collision.manifest_sha256 = kv_collision.expected_manifest_sha256();
         assert!(matches!(
             kv_collision.form_with_bindings(None, Some("ASSETS")),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+    }
+
+    #[test]
+    fn artifacts_bindings_normalize_validate_and_guard_collisions() {
+        let d1_uuid = "11111111-2222-4333-8444-555555555555";
+        let mut bundle = sample_bundle();
+        bundle.metadata = json!({
+            "compatibility_date": "2026-12-01",
+            "artifacts": [{ "binding": "ARTIFACTS", "namespace": "hero-vault" }],
+        });
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+
+        let parsed = bundle.artifacts_bindings().unwrap();
+        assert_eq!(
+            parsed,
+            vec![ArtifactsBinding {
+                name: String::from("ARTIFACTS"),
+                namespace: String::from("hero-vault"),
+            }]
+        );
+
+        let meta: Value = serde_json::from_slice(
+            &bundle
+                .upload_metadata_with_all_bindings(
+                    Some(d1_uuid),
+                    Some("AI"),
+                    &[ArtifactsBinding {
+                        name: String::from("SECONDARY_VAULT"),
+                        namespace: String::from("team_docs.v1"),
+                    }],
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(meta.get("artifacts").is_none());
+        assert_eq!(
+            meta["bindings"],
+            json!([
+                { "type": "d1", "name": "DB", "id": d1_uuid },
+                { "type": "ai", "name": "AI" },
+                { "type": "artifacts", "name": "ARTIFACTS", "namespace": "hero-vault" },
+                { "type": "artifacts", "name": "SECONDARY_VAULT", "namespace": "team_docs.v1" }
+            ])
+        );
+
+        let (_ct, form_body) =
+            bundle.form_with_all_bindings(Some(d1_uuid), Some("AI"), &[]).unwrap();
+        assert!(String::from_utf8_lossy(&form_body).contains("hero-vault"));
+
+        // Invalid namespace or binding name rejected.
+        assert!(matches!(
+            validate_artifacts_binding("ARTIFACTS", "a"),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+        assert!(matches!(
+            validate_artifacts_binding("1BAD", "valid-ns"),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Conflicting duplicate Artifacts binding namespace rejected.
+        assert!(matches!(
+            bundle.upload_metadata_with_all_bindings(
+                None,
+                None,
+                &[ArtifactsBinding {
+                    name: String::from("ARTIFACTS"),
+                    namespace: String::from("other-ns"),
+                }],
+            ),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Collision with D1 and AI binding names rejected.
+        assert!(matches!(
+            bundle.upload_metadata_with_all_bindings(
+                Some(d1_uuid),
+                None,
+                &[ArtifactsBinding {
+                    name: String::from("DB"),
+                    namespace: String::from("valid-ns"),
+                }],
+            ),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+        assert!(matches!(
+            bundle.upload_metadata_with_all_bindings(
+                None,
+                Some("AI"),
+                &[ArtifactsBinding {
+                    name: String::from("AI"),
+                    namespace: String::from("valid-ns"),
+                }],
+            ),
             Err(BundleError::InvalidMetadata(_))
         ));
     }

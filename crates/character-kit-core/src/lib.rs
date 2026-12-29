@@ -4,6 +4,7 @@
 //! Tokens this crate obtains stay in native memory: no function returns one to a web layer.
 
 pub mod approval;
+pub mod artifacts;
 pub mod bundle;
 pub mod cloudflare;
 pub mod desk;

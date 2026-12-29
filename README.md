@@ -57,6 +57,15 @@ flowchart TB
 | Game & Scaffold | `packages/game/` (`createGameSession`, `createStageViewerAdapter`, `createGameAudioBus`, `createTriageDeck`, `createApprovalSeal`, `createProceduralSfx`, `createBossAuditEngine`, GLB/CSP/SVG gates, `createGameMcpTools`, `character-npc.schema.json` / `validateCharacterNpc`) + `packages/scaffold/` (5 archetypes, `$0` OSS defaults, `scripts/blender-export-glb.py`, opt-in `workersAi`, `-app` Store emitter) | ✅ `v1.7.0+` (`PRs #79-#83, #100, #103`; `Issue #78` closed) |
 | Policy & Crusoe Runtime | `policy/` (Pragmatic Open-Source `licence_classes.json`, `licence_policy.py`, `index.mjs`, Decision 30 consent templates, 15 blocked model-weight extensions) + `runtime/crusoe/` (`l40s-48gb.1x` scripts, fail-closed `licence_gate.py`, disk/cost helpers, 5 locked Creative Hero Agent specs) | ✅ migrated (Decisions 36 & 37) |
 
+### Cloudflare Artifacts (Git-free versioned storage)
+
+| Surface | Details | Where |
+|---|---|---|
+| Native control-plane client | Namespace/repo lookup, creation, `ALREADY_EXISTS` recovery, short-lived repo-scoped tokens (`60..=3600s`, `Zeroizing<String>`, never `Serialize`, redacted `Debug`), Wax Seal `ApprovalGate` helpers, and Workers Free guardrails (`1,000` ops/day with `900` safe cap, `100 MB` account / `32 MB` repo, `64 MiB` push, `32 MiB` file, `1,000` repos with `900` safe cap) | [`crates/character-kit-core/src/artifacts.rs`](crates/character-kit-core/src/artifacts.rs) |
+| Bundle & deploy bindings | `ArtifactsBinding` normalization (`metadata.artifacts` and `metadata.bindings` -> upload API `{ type: "artifacts", name, namespace }`), collision checks, and `cf_deploy` Wax Seal summary support | [`crates/character-kit-core/src/bundle.rs`](crates/character-kit-core/src/bundle.rs), [`crates/tauri-plugin-character-kit/src/commands.rs`](crates/tauri-plugin-character-kit/src/commands.rs) |
+| Worker binding helpers | `@colorado-startups/character-kit/worker/artifacts` facade over `@colorado-startups/cloudflare-free-tier-guard/artifacts` (atomic D1 ops reservation, numeric error codes, `Symbol.dispose` cleanup, dropped `create()` initial token, zero module-scope caching) | [`packages/worker/artifacts.mjs`](packages/worker/artifacts.mjs) |
+| Scaffold opt-in | `artifacts: { enabled, binding, namespace }` blueprint field emitting Wrangler `artifacts` config and `ARTIFACTS_CONFIG` only when enabled | [`packages/scaffold/schema.mjs`](packages/scaffold/schema.mjs), [`packages/scaffold/templates.mjs`](packages/scaffold/templates.mjs) |
+
 ### What `v1.7.0` adds
 
 | Area | Highlight | Where |

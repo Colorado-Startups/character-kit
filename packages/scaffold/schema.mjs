@@ -18,14 +18,21 @@ const SHA40_RE = /^[0-9a-f]{40}$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,47}$/;
 const WORKERS_AI_BINDING_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
+const ARTIFACTS_BINDING_RE = /^[A-Z][A-Z0-9_]{0,31}$/;
+const ARTIFACTS_NAMESPACE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$/;
 const RESERVED_GAME_TOOLS = new Set(['game_state', 'game_quests', 'game_guide', 'game_act']);
 export const WORKERS_AI_TOOL_NAME = 'ai_assist';
 const RESERVED_WORKERS_AI_TOOLS = new Set([WORKERS_AI_TOOL_NAME]);
 const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const EXPLICIT_WORKERS_AI_BLUEPRINTS = new WeakSet();
+const EXPLICIT_ARTIFACTS_BLUEPRINTS = new WeakSet();
 
 export function hasExplicitWorkersAiBlueprint(blueprint) {
   return Boolean(blueprint && EXPLICIT_WORKERS_AI_BLUEPRINTS.has(blueprint));
+}
+
+export function hasExplicitArtifactsBlueprint(blueprint) {
+  return Boolean(blueprint && EXPLICIT_ARTIFACTS_BLUEPRINTS.has(blueprint));
 }
 
 const VALID_ARCHETYPE_IDS = new Set([
@@ -282,6 +289,74 @@ function normalizeWorkersAi(rawWorkersAi, errors) {
   return { explicit: true, config: Object.freeze(resolved) };
 }
 
+function normalizeArtifacts(rawArtifacts, errors) {
+  const resolved = {
+    enabled: false,
+    binding: 'ARTIFACTS',
+    namespace: 'default',
+  };
+
+  if (rawArtifacts === undefined) {
+    return { explicit: false, config: Object.freeze(resolved) };
+  }
+
+  if (!isStrictPlainObject(rawArtifacts)) {
+    errors.push('artifacts must be a plain object');
+    return { explicit: true, config: Object.freeze(resolved) };
+  }
+
+  for (const key of Object.getOwnPropertyNames(rawArtifacts)) {
+    if (RESERVED_OBJECT_KEYS.has(key)) {
+      errors.push(`artifacts key "${key}" is reserved`);
+    } else if (hasControlOrBidi(key)) {
+      errors.push('artifacts keys must not contain control, newline, or bidi characters');
+    }
+  }
+
+  if (rawArtifacts.enabled !== undefined) {
+    if (typeof rawArtifacts.enabled !== 'boolean') {
+      errors.push('artifacts.enabled must be a boolean');
+    } else {
+      resolved.enabled = rawArtifacts.enabled;
+    }
+  }
+
+  if (rawArtifacts.binding !== undefined) {
+    if (typeof rawArtifacts.binding !== 'string') {
+      errors.push('artifacts.binding must be a string matching ^[A-Z][A-Z0-9_]{0,31}$');
+    } else if (hasControlOrBidi(rawArtifacts.binding)) {
+      errors.push('artifacts.binding must not contain control, newline, or bidi characters');
+    } else {
+      const trimmedBinding = rawArtifacts.binding.trim();
+      if (!ARTIFACTS_BINDING_RE.test(trimmedBinding) || RESERVED_OBJECT_KEYS.has(trimmedBinding)) {
+        errors.push('artifacts.binding must match ^[A-Z][A-Z0-9_]{0,31}$');
+      } else {
+        resolved.binding = trimmedBinding;
+      }
+    }
+  }
+
+  if (rawArtifacts.namespace !== undefined) {
+    if (typeof rawArtifacts.namespace !== 'string') {
+      errors.push('artifacts.namespace must be a string matching ^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}$');
+    } else if (hasControlOrBidi(rawArtifacts.namespace)) {
+      errors.push('artifacts.namespace must not contain control, newline, or bidi characters');
+    } else if (!ARTIFACTS_NAMESPACE_RE.test(rawArtifacts.namespace)) {
+      errors.push('artifacts.namespace must be 2 to 63 chars starting alphanumeric using [a-zA-Z0-9._-]');
+    } else {
+      const lowerWords = rawArtifacts.namespace.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      for (const w of lowerWords) {
+        if (PRC_EXCLUDED_TOKENS.has(w)) {
+          errors.push(`artifacts.namespace references excluded PRC token "${w}"`);
+        }
+      }
+      resolved.namespace = rawArtifacts.namespace;
+    }
+  }
+
+  return { explicit: true, config: Object.freeze(resolved) };
+}
+
 /**
  * Validates and normalizes a Character App Blueprint.
  * Guarantees open-source defaults, AI disclosure, clean naming, and zero embedded secrets.
@@ -412,6 +487,14 @@ export function validateBlueprint(input) {
   });
 
   const workersAiResult = normalizeWorkersAi(input.workersAi, errors);
+  const artifactsResult = normalizeArtifacts(input.artifacts, errors);
+  if (
+    workersAiResult.config.enabled
+    && artifactsResult.config.enabled
+    && workersAiResult.config.binding === artifactsResult.config.binding
+  ) {
+    errors.push(`artifacts.binding "${artifactsResult.config.binding}" collides with workersAi.binding`);
+  }
 
   let bundleIdPrefix = 'org.example';
   if (input.bundleIdPrefix !== undefined) {
@@ -472,6 +555,7 @@ export function validateBlueprint(input) {
     distribution: Object.freeze({ linuxFree, storeApp, storePro: storeApp, storePriceUsd }),
     assetPipelines,
     workersAi: workersAiResult.config,
+    artifacts: artifactsResult.config,
     quests,
     bossAudits,
     domainTools,
@@ -479,6 +563,9 @@ export function validateBlueprint(input) {
   });
   if (workersAiResult.explicit) {
     EXPLICIT_WORKERS_AI_BLUEPRINTS.add(blueprint);
+  }
+  if (artifactsResult.explicit) {
+    EXPLICIT_ARTIFACTS_BLUEPRINTS.add(blueprint);
   }
 
   return {
