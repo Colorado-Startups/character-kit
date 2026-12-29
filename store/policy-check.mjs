@@ -428,23 +428,61 @@ function validateIosCargo(cargo, requireIosStoreKit2, errors) {
   let section = '';
   let hasLibStaticlib = false;
   let hasIosStoreKit2 = false;
+  let pendingKey = '';
+  let pendingVal = '';
+  let pendingClose = '';
+
+  const inspectEntry = (key, rawVal) => {
+    if (section === '[lib]' && key === 'crate-type') {
+      if (parseTomlStringArray(rawVal).includes('staticlib')) {
+        hasLibStaticlib = true;
+      }
+    }
+    const isIosTargetDeps = section === `[target.'cfg(target_os="ios")'.dependencies]`;
+    const isIosPluginTable = section === `[target.'cfg(target_os="ios")'.dependencies.tauri-plugin-character-kit]`;
+    if (isIosTargetDeps && key === 'tauri-plugin-character-kit') {
+      const featMatch = /features\s*=\s*(\[[^\]]*\])/.exec(rawVal);
+      if (featMatch && parseTomlStringArray(featMatch[1]).includes('storekit2')) {
+        hasIosStoreKit2 = true;
+      }
+    } else if (isIosPluginTable && key === 'features') {
+      if (parseTomlStringArray(rawVal).includes('storekit2')) {
+        hasIosStoreKit2 = true;
+      }
+    }
+  };
+
   for (const rawLine of cargo.split(/\r?\n/)) {
     const line = stripTomlComment(rawLine);
     if (!line) continue;
+    if (pendingKey) {
+      pendingVal += ` ${line}`;
+      if (line.includes(pendingClose)) {
+        inspectEntry(pendingKey, pendingVal);
+        pendingKey = '';
+        pendingVal = '';
+        pendingClose = '';
+      }
+      continue;
+    }
     const secMatch = /^(\[\[?\s*[^\]]+\s*\]\]?)$/.exec(line);
     if (secMatch) {
       section = secMatch[1].replace(/\s+/g, '');
       continue;
     }
-    if (section === '[lib]' && /^crate-type\s*=\s*\[[^\]]*"staticlib"[^\]]*\]/.test(line)) {
-      hasLibStaticlib = true;
-    }
-    const isIosTargetDeps = section === `[target.'cfg(target_os="ios")'.dependencies]`;
-    const isIosPluginTable = section === `[target.'cfg(target_os="ios")'.dependencies.tauri-plugin-character-kit]`;
-    if (isIosTargetDeps && /^tauri-plugin-character-kit\s*=/.test(line) && /features\s*=\s*\[[^\]]*"storekit2"[^\]]*\]/.test(line)) {
-      hasIosStoreKit2 = true;
-    } else if (isIosPluginTable && /^features\s*=\s*\[[^\]]*"storekit2"[^\]]*\]/.test(line)) {
-      hasIosStoreKit2 = true;
+    const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+    if (!kv) continue;
+    const val = kv[2].trim();
+    if (val.startsWith('[') && !val.includes(']')) {
+      pendingKey = kv[1];
+      pendingVal = val;
+      pendingClose = ']';
+    } else if (val.startsWith('{') && !val.includes('}')) {
+      pendingKey = kv[1];
+      pendingVal = val;
+      pendingClose = '}';
+    } else {
+      inspectEntry(kv[1], val);
     }
   }
   if (!hasLibStaticlib) {
@@ -495,11 +533,11 @@ function validateIosApp(srcTauri, conf, { requireIosEntitlements, requireIosStor
       if (!assocMatch) {
         errors.push('Entitlements.ios.plist missing com.apple.developer.associated-domains');
       } else {
-        const assocBody = assocMatch[1];
-        if (!/<string>applinks:[A-Za-z0-9.-]+<\/string>/.test(assocBody)) {
+        const assocBody = assocMatch[1].replace(/<!--[\s\S]*?-->/g, '');
+        if (!/<string>applinks:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+<\/string>/.test(assocBody)) {
           errors.push('Entitlements.ios.plist associated-domains missing valid applinks:<host> entry');
         }
-        if (!/<string>webcredentials:[A-Za-z0-9.-]+<\/string>/.test(assocBody)) {
+        if (!/<string>webcredentials:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+<\/string>/.test(assocBody)) {
           errors.push('Entitlements.ios.plist associated-domains missing valid webcredentials:<host> entry');
         }
       }

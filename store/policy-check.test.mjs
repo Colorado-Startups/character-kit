@@ -765,6 +765,29 @@ test('validateStoreApp enforces iOS deployment target, staticlib, storekit2, mob
       assert.ok(strictBad.errors.some((e) => e.includes('storekit2')));
       assert.ok(strictBad.errors.some((e) => e.includes('mobile_entry_point')));
       assert.ok(strictBad.errors.some((e) => e.includes('applinks:<host>')));
+
+      // Multiline Cargo arrays for crate-type and features pass validation.
+      const multiDir = mkdtempSync(join(tmpdir(), 'ck-store-ios-multi-'));
+      try {
+        cpSync(SAMPLE_APP, multiDir, { recursive: true, filter: (s) => !/[/\\]target(?:[/\\]|$)/.test(s) });
+        const multiTauri = join(multiDir, 'src-tauri');
+        copyFileSync(join(TEMPLATES_DIR, 'Entitlements.ios.plist'), join(multiTauri, 'Entitlements.ios.plist'));
+        copyFileSync(join(TEMPLATES_DIR, 'Info.ios.plist'), join(multiTauri, 'Info.ios.plist'));
+        const multiCargo = readFileSync(join(multiTauri, 'Cargo.toml'), 'utf8')
+          .replace(
+            'crate-type = ["staticlib", "cdylib", "rlib"]',
+            'crate-type = [\n  "staticlib",\n  "cdylib",\n  "rlib",\n]'
+          )
+          .replace(
+            '[target.\'cfg(target_os = "ios")\'.dependencies]\ntauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }',
+            '[target.\'cfg(target_os = "ios")\'.dependencies.tauri-plugin-character-kit]\npath = "../../crates/tauri-plugin-character-kit"\nfeatures = [\n  "storekit2",\n]'
+          );
+        writeFileSync(join(multiTauri, 'Cargo.toml'), multiCargo);
+        const multiRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(multiRes.ok, true, multiRes.errors.join('; '));
+      } finally {
+        rmSync(multiDir, { recursive: true, force: true });
+      }
     } finally {
       rmSync(iosOnlyDir, { recursive: true, force: true });
     }

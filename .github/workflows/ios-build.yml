@@ -39,6 +39,7 @@ jobs:
     env:
       APP: ${{ inputs.app-dir }}
       TARGETS: ${{ inputs.targets }}
+      BUNDLE_SCRIPT: ${{ inputs.bundle-script }}
       CARGO_FEATURES: ${{ inputs.cargo-features }}
     steps:
       - name: Validate iOS build check inputs
@@ -62,7 +63,11 @@ jobs:
                 ;;
             esac
           done
-          if [ -n "$CARGO_FEATURES" ] && [[ ! "$CARGO_FEATURES" =~ ^[A-Za-z0-9_.,-]+$ ]]; then
+          if [ -n "$BUNDLE_SCRIPT" ] && ([[ "$BUNDLE_SCRIPT" == /* ]] || [[ "$BUNDLE_SCRIPT" == *".."* ]] || [[ ! "$BUNDLE_SCRIPT" =~ ^[A-Za-z0-9._/-]+$ ]]); then
+            echo "::error::Invalid bundle-script '$BUNDLE_SCRIPT'"
+            exit 1
+          fi
+          if [ -n "$CARGO_FEATURES" ] && ([[ "$CARGO_FEATURES" == -* ]] || [[ ! "$CARGO_FEATURES" =~ ^[A-Za-z0-9_.,-]+$ ]]); then
             echo "::error::Invalid cargo-features '$CARGO_FEATURES'"
             exit 1
           fi
