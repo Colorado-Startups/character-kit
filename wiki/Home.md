@@ -4,7 +4,7 @@ Shared base of the Colorado Startups Hero Agent apps (`Apache-2.0`). Each app de
 
 ```mermaid
 flowchart TB
-  K["character-kit (Apache-2.0 · v1.7.0)"]
+  K["character-kit (Apache-2.0 · v1.8.1)"]
   K --> N["Native Shell (Rust core + Tauri plugin + desk + env.AI)"]
   K --> U["Setup UI (TS modules + 23 AI clients Hermes #1 + 15 OAuth/OIDC + 23 PRC domains)"]
   K --> G["Game, Stage, Scaffold & OSS Stack (/game + /scaffold + /conformance + 10/10 Avatars)"]
@@ -58,12 +58,13 @@ flowchart TB
 | `#33` | **Published npmjs.org Semver Package Upgrade & `23`-Client Sync** | ✅ Done | Replaced the `3` legacy GitHub tarball URLs and removed temporary `.npmrc` (`allow-remote=root`); resolved `@colorado-startups/cloudflare-free-tier-guard@^1.0.0` (`1.0.0`), `@colorado-startups/post-quantum-encrypted-logins@^0.2.0` (`0.2.0`), and `@colorado-startups/ai-application-connectors@^0.1.0` (`0.1.0`) from `registry.npmjs.org` (`0` vulnerabilities); synced Rust `registry_data.rs` to schema `1.1.0` (`23` clients, Top `7` open / Top `7` closed featured metadata) while preserving legacy desktop paths in `OS_DESKTOP_HOME_VARIANTS` |
 | `#34` | **Cloudflare Artifacts Client, Binding Helpers & Opt-In Scaffold** | ✅ Done | [`PR #132`](https://github.com/Colorado-Startups/character-kit/pull/132) (`1626c33`), Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVNJHA`) Done; adds `crates/character-kit-core/src/artifacts.rs` (namespace/repo lookup/create, `ALREADY_EXISTS` recovery, short-lived `60..=3600s` `Zeroizing` tokens, Wax Seal `ApprovalGate`, CFG-6 free-tier guards), `env.ARTIFACTS` binding normalization and collision checks in `bundle.rs` + `commands.rs`, `@colorado-startups/character-kit/worker/artifacts` facade over `@colorado-startups/cloudflare-free-tier-guard@^1.0.0`, and opt-in `artifacts` config in `packages/scaffold/`; `16/16` CI/CodeQL/DCO checks green |
 | `#35` | **Shared SQLite DO Alarm Scheduler (Zero-Cron Standard)** | ✅ Done | [`PR #136`](https://github.com/Colorado-Startups/character-kit/pull/136) (`6a7f1b8`), Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVNJHE`) Done; adds `packages/worker/alarm-scheduler.{mjs,d.ts}` (`@colorado-startups/character-kit/worker/alarm-scheduler`) layered on `@colorado-startups/cloudflare-free-tier-guard/durable-objects` (`CFG-7`), `conformance/alarm-scheduler.{mjs,test.mjs}` (`createSqliteDoStorageHarness` + `runAlarmSchedulerConformance`), unit tests in `packages/worker/worker.test.mjs`, and zero-cron migration docs; `22/22` worker, `4/4` alarm-scheduler conformance, `ci / ci-ok`, `ci / standard`, `DCO`, and `CodeQL` JS/TS/Python/Actions/Rust green |
+| `#36` | **Tier 0 Local-First MCP & Portable SQLite Seam (`v1.8.1`)** | ✅ Done | [`PR #141`](https://github.com/Colorado-Startups/character-kit/pull/141) (`3d09c94`), Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVNJHI`) Done; adds pure Web Standards `./worker/sqlite`, Node `>=26` loopback/stdio `./worker/local-mcp` (`127.0.0.1` binding, `0600` DB, `0700` dir, `O_NOFOLLOW`, `-wal`/`-shm` checks, DNS-rebinding guards, clean shutdown), atomic `0600` `./connect/local` writers (without `auth: oauth`), and `packages/app/tiers.mjs` catalog; published via [`PR #145`](https://github.com/Colorado-Startups/character-kit/pull/145) (`456b632`, `zbus 5.19.2` `RUSTSEC-2026-0724`) as `@colorado-startups/character-kit@1.8.1` (release run `52600275482`) |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D7["✅ v1.7.0 Complete<br/>10/10 Character Pairs · Localized Prices · Opt-In network.server · 104 Node / 102 Rust Tests"] --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
+  D7["✅ v1.8.1 Complete<br/>Tier 0 Local MCP/SQLite · CK-8 · Zero-Cron DO · 23 AI Hosts · Native Store Backends"] --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
   D7 --> T6E["#22 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;

@@ -150,6 +150,17 @@ export class HeroAlarmScheduler extends DurableObject {
 }
 ```
 
+### Tier 0 Local-First MCP & Portable SQLite Seam (`v1.8.1`)
+
+Enables zero-cloud-account desktop MCP sessions across Hermes and local AI hosts using the same SQL migrations as Cloudflare Durable Objects (`@colorado-startups/character-kit@1.8.1`, `PR #141` / `3d09c94`, `PR #145` / `456b632`).
+
+| Surface | Details | Where |
+|---|---|---|
+| Portable SQLite seam | Pure Web Standards `nodeSql`, `durableSql`, `createPortableSql`, and multi-statement `runSqlMigrations` (zero `node:*`, zero `structuredClone`) | [`packages/worker/sqlite.mjs`](packages/worker/sqlite.mjs) (`@colorado-startups/character-kit/worker/sqlite`) |
+| Local MCP runner | Node `>=26` strict `127.0.0.1` loopback/stdio MCP runner with `0600` DB, `0700` dir, `O_NOFOLLOW`, `-wal`/`-shm` symlink checks, DNS-rebinding `Host`/`Origin` blocks, bounded bodies, idempotent shutdown, `SIGTERM` stdin pause, and restart persistence | [`packages/worker/local-mcp.mjs`](packages/worker/local-mcp.mjs) (`@colorado-startups/character-kit/worker/local-mcp`) |
+| Local config writer | Atomic `0600` writers across JSON/JSONC, TOML, and YAML omitting `auth: oauth` (supports `geminiHttpUrl`, `clineStreamableHttp`, Goose `args: []`, Vibe `mcp_servers = []`, Codex inline/dotted `[mcp_servers]`, quoted YAML keys, and `...` doc-end marker) | [`packages/connect/local.mjs`](packages/connect/local.mjs) (`@colorado-startups/character-kit/connect/local`) |
+| Setup tier catalog | Ordered Tier 0 (`Local, 0 accounts`) -> Tier 1 (`Cloudflare, 1 login`) -> Tier 2 (`HF ZeroGPU, Creative only`) metadata and upgrade guidance | [`packages/app/tiers.mjs`](packages/app/tiers.mjs) |
+
 ### What `v1.7.0` adds
 
 | Area | Highlight | Where |
