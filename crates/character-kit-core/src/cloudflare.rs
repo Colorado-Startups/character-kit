@@ -807,13 +807,38 @@ impl<'a> Api<'a> {
             .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
     }
 
-    /// Returns whether `script` already exists on `account_id` via its JSON settings endpoint.
-    pub async fn script_exists(&self, account_id: &str, script: &str) -> Result<bool, DeployError> {
+    /// Returns the existing `secret_text` binding names on `script`, or `Ok(None)` if absent.
+    pub async fn script_secret_names(
+        &self,
+        account_id: &str,
+        script: &str,
+    ) -> Result<Option<Vec<String>>, DeployError> {
         let acct = validate_account_id(account_id)?;
         let script = validate_script_name(script)?;
-        self.find(Method::GET, &format!("/accounts/{acct}/workers/scripts/{script}/settings"))
-            .await
-            .map(|found| found.is_some())
+        let Some(res) = self
+            .find(Method::GET, &format!("/accounts/{acct}/workers/scripts/{script}/settings"))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let names = res
+            .get("bindings")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item.get("type").and_then(Value::as_str) == Some("secret_text"))
+                    .filter_map(|item| item.get("name").and_then(Value::as_str))
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Some(names))
+    }
+
+    /// Returns whether `script` already exists on `account_id` via its JSON settings endpoint.
+    pub async fn script_exists(&self, account_id: &str, script: &str) -> Result<bool, DeployError> {
+        self.script_secret_names(account_id, script).await.map(|found| found.is_some())
     }
 
     /// Uploads a multipart Worker bundle body to `script` on `account_id`.
@@ -2647,6 +2672,39 @@ mod tests {
                 matches!(d1_err, DeployError::PlanLimit(ref m) if m.contains("9") && m.contains("adding 2"))
             );
 
+            handle.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn script_secret_names_extracts_secret_text_bindings_or_none_on_404() {
+        run(async {
+            let settings = json!({
+                "success": true,
+                "result": {
+                    "bindings": [
+                        { "type": "d1", "name": "DB", "id": D1_UUID },
+                        { "type": "secret_text", "name": "PQ_SIGNING_SEED_V2" },
+                        { "type": "plain_text", "name": "PUBLIC_VAR", "text": "ok" },
+                        { "type": "secret_text", "name": "PQ_VERIFY_KEYS_V2" }
+                    ]
+                }
+            });
+            let replies = vec![
+                MockReply::json("200 OK", settings.to_string()),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+            ];
+            let (base, _, handle) = mock_server(replies).await;
+            let http = reqwest::Client::new();
+            let api = fast_api(&http, &base);
+            assert_eq!(
+                api.script_secret_names(ACCOUNT, "demo").await.unwrap(),
+                Some(vec![String::from("PQ_SIGNING_SEED_V2"), String::from("PQ_VERIFY_KEYS_V2")])
+            );
+            assert_eq!(api.script_secret_names(ACCOUNT, "missing").await.unwrap(), None);
             handle.await.unwrap();
         });
     }

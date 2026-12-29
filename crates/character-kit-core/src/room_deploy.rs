@@ -430,6 +430,7 @@ struct PreparedWorker<'a> {
     resolved_zone_id: Option<String>,
     health_path: String,
     replaces_existing: bool,
+    existing_secret_names: Vec<String>,
     generated_kinds: Vec<RoomSecretKind>,
 }
 
@@ -454,6 +455,15 @@ impl PreparedRoomDeploy<'_> {
     /// Returns whether execution will mint fresh post-quantum secrets (vs preserving existing).
     pub fn will_mint_pq_secrets(&self) -> bool {
         self.mint_pq_secrets
+    }
+
+    /// Returns whether execution will mint and push `PQ_SIGNING_SEED_V2` to the `web` Worker.
+    pub fn web_generates_signing_seed(&self) -> bool {
+        self.mint_pq_secrets
+            && self.workers.iter().any(|w| {
+                w.plan.role == RoomWorkerRole::Web
+                    && w.generated_kinds.contains(&RoomSecretKind::PqSigningSeedV2)
+            })
     }
 }
 
@@ -529,8 +539,31 @@ pub fn route_origin_if_non_wildcard(pattern: &str) -> Option<String> {
     Some(format!("https://{host_part}"))
 }
 
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    if !pattern.contains('*') {
+        return text == pattern;
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let first = parts[0];
+    if !text.starts_with(first) {
+        return false;
+    }
+    let mut remainder = &text[first.len()..];
+    for middle in &parts[1..parts.len() - 1] {
+        if middle.is_empty() {
+            continue;
+        }
+        let Some(pos) = remainder.find(middle) else {
+            return false;
+        };
+        remainder = &remainder[pos + middle.len()..];
+    }
+    let last = parts[parts.len() - 1];
+    remainder.ends_with(last)
+}
+
 /// Returns whether a validated Worker route `pattern` covers an absolute `health_path`
-/// (starting with `/`). Wildcard-host routes return `false`.
+/// (starting with `/`). Wildcard-host routes return `false`. Supports arbitrary mid-path `*`.
 pub fn route_covers_path(pattern: &str, health_path: &str) -> bool {
     let trimmed = pattern.trim();
     let (host_part, path_part) = match trimmed.split_once('/') {
@@ -547,11 +580,7 @@ pub fn route_covers_path(pattern: &str, health_path: &str) -> bool {
     if route_path == "/*" {
         return true;
     }
-    if let Some(prefix) = route_path.split_once('*').map(|(p, _)| p) {
-        health_path.starts_with(prefix)
-    } else {
-        health_path == route_path
-    }
+    wildcard_match(&route_path, health_path)
 }
 
 /// Validates and normalizes an optional [`WorkerAttachment`], returning the base hostname needed
@@ -677,6 +706,7 @@ pub async fn preflight_room_deploy<'a>(
 
     let mut kv_namespaces = Vec::with_capacity(plan.kv_namespaces.len());
     let mut seen_kv_bindings = HashSet::new();
+    let mut seen_kv_titles = HashSet::new();
     for spec in &plan.kv_namespaces {
         let binding = validate_worker_binding_name(&spec.binding)
             .map_err(|e| DeployError::Local(e.to_string()))?
@@ -685,6 +715,11 @@ pub async fn preflight_room_deploy<'a>(
         if !seen_kv_bindings.insert(binding.clone()) {
             return Err(DeployError::Local(format!(
                 "Duplicate KV namespace binding in room plan: {binding}"
+            )));
+        }
+        if !seen_kv_titles.insert(title.clone()) {
+            return Err(DeployError::Local(format!(
+                "Duplicate KV namespace title in room plan: {title}"
             )));
         }
         kv_namespaces.push(RoomKvSpec { binding, title });
@@ -851,7 +886,8 @@ pub async fn preflight_room_deploy<'a>(
             None => {}
         }
 
-        let replaces_existing = api.script_exists(&acct, &script_name).await?;
+        let existing_secrets = api.script_secret_names(&acct, &script_name).await?;
+        let replaces_existing = existing_secrets.is_some();
         total_adding_crons = total_adding_crons.saturating_add(wplan.adding_crons);
 
         prepared_workers.push(PreparedWorker {
@@ -864,6 +900,7 @@ pub async fn preflight_room_deploy<'a>(
             resolved_zone_id,
             health_path,
             replaces_existing,
+            existing_secret_names: existing_secrets.unwrap_or_default(),
             generated_kinds,
         });
     }
@@ -882,22 +919,32 @@ pub async fn preflight_room_deploy<'a>(
         }
     }
 
-    // Preserve existing PQ secrets on code-only redeploys unless rotate_pq_secrets is true.
+    // Preserve existing PQ secrets only when every required binding is already present; mint on
+    // genuine first-time PQ setup (zero existing PQ bindings) or explicit rotate_pq_secrets.
     let mut preserving_existing_pq_secrets = false;
     let will_mint_pq_secrets = if plan.mint_pq_secrets {
-        let secret_workers: Vec<&PreparedWorker<'_>> =
-            prepared_workers.iter().filter(|w| !w.generated_kinds.is_empty()).collect();
-        let any_existing = secret_workers.iter().any(|w| w.replaces_existing);
-        let any_new = secret_workers.iter().any(|w| !w.replaces_existing);
-        if !any_existing || plan.rotate_pq_secrets {
+        let mut total_required = 0usize;
+        let mut total_present = 0usize;
+        for w in &prepared_workers {
+            if w.generated_kinds.is_empty() {
+                continue;
+            }
+            total_required = total_required.saturating_add(w.generated_kinds.len());
+            for kind in &w.generated_kinds {
+                if w.existing_secret_names.iter().any(|name| name == kind.as_str()) {
+                    total_present = total_present.saturating_add(1);
+                }
+            }
+        }
+        if total_present == 0 || plan.rotate_pq_secrets {
             true
-        } else if any_new {
-            return Err(DeployError::Local(String::from(
-                "Mixed existing and new Workers need PQ secrets; pass rotatePqSecrets: true to rotate all or mintPqSecrets: false to preserve existing secrets",
-            )));
-        } else {
+        } else if total_present == total_required {
             preserving_existing_pq_secrets = true;
             false
+        } else {
+            return Err(DeployError::Local(format!(
+                "Existing room has partial PQ secrets ({total_present}/{total_required} present); pass rotatePqSecrets: true to rotate all or mintPqSecrets: false to preserve existing secrets"
+            )));
         }
     } else {
         false
@@ -975,7 +1022,7 @@ pub async fn preflight_room_deploy<'a>(
                 "artifactsBindings": w.artifacts_bindings,
                 "attachment": w.attachment,
                 "enableWorkersDev": w.plan.enable_workers_dev,
-                "migrationCount": w.plan.bundle.migrations.len(),
+                "migrationCount": if w.plan.bind_d1 && d1_name.is_some() { w.plan.bundle.migrations.len() } else { 0 },
                 "healthPath": w.health_path,
                 "secretNames": secret_names,
             })
@@ -1499,6 +1546,8 @@ mod tests {
         assert!(!route_covers_path("mcp.example.org/api/*", "/other"));
         assert!(route_covers_path("mcp.example.org/*", "/anything"));
         assert!(!route_covers_path("*.example.org/*", "/health"));
+        assert!(route_covers_path("mcp.example.org/api/*/health", "/api/v1/health"));
+        assert!(!route_covers_path("mcp.example.org/api/*/health", "/api/other"));
     }
 
     #[test]
@@ -1669,7 +1718,7 @@ mod tests {
             ));
             h_d1.await.unwrap();
 
-            // 5. Existing room redeploy preserves PQ secrets when rotate_pq_secrets == false.
+            // 5. Existing room with complete PQ bindings preserves secrets when rotate_pq_secrets == false.
             let redeploy_plan = RoomDeployPlan {
                 account_id: ACCOUNT.to_owned(),
                 d1_name: None,
@@ -1685,9 +1734,26 @@ mod tests {
                 health_tries: 1,
                 health_gap: Duration::from_millis(1),
             };
+            let web_all_secrets = json!({
+                "success": true,
+                "result": {
+                    "bindings": [
+                        { "type": "secret_text", "name": "PQ_SIGNING_SEED_V2" },
+                        { "type": "secret_text", "name": "PQ_KEM_PRIVATE_SEED_V1" },
+                        { "type": "secret_text", "name": "PASSWORD_PEPPER" },
+                        { "type": "secret_text", "name": "PQ_VERIFY_KEYS_V2" }
+                    ]
+                }
+            });
+            let mcp_verify_secret = json!({
+                "success": true,
+                "result": {
+                    "bindings": [{ "type": "secret_text", "name": "PQ_VERIFY_KEYS_V2" }]
+                }
+            });
             let (base_re, _, h_re) = mock_server(vec![
-                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
-                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json("200 OK", web_all_secrets.to_string()),
+                MockReply::json("200 OK", mcp_verify_secret.to_string()),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
             ])
@@ -1698,21 +1764,59 @@ mod tests {
             assert_eq!(prep_re.summary["preservingExistingPqSecrets"], json!(true));
             h_re.await.unwrap();
 
-            // 6. Mixed existing + new fails closed without rotate_pq_secrets.
-            let (base_mix, _, h_mix) = mock_server(vec![
+            // 5b. Existing room with NO PQ bindings performs genuine first-time minting.
+            let (base_first, _, h_first) = mock_server(vec![
                 MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+            ])
+            .await;
+            let first_api = fast_api(&http, &base_first);
+            let prep_first = preflight_room_deploy(&first_api, &redeploy_plan).await.unwrap();
+            assert!(prep_first.will_mint_pq_secrets());
+            assert!(prep_first.web_generates_signing_seed());
+            h_first.await.unwrap();
+
+            // 6. Partial PQ bindings fail closed without rotate_pq_secrets.
+            let (base_mix, _, h_mix) = mock_server(vec![
                 MockReply::json(
-                    "404 Not Found",
-                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                    "200 OK",
+                    r#"{"success":true,"result":{"bindings":[{"type":"secret_text","name":"PQ_SIGNING_SEED_V2"}]}}"#,
                 ),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
             ])
             .await;
             let mix_api = fast_api(&http, &base_mix);
             assert!(matches!(
                 preflight_room_deploy(&mix_api, &redeploy_plan).await,
-                Err(DeployError::Local(ref m)) if m.contains("Mixed existing and new")
+                Err(DeployError::Local(ref m)) if m.contains("partial PQ secrets")
             ));
             h_mix.await.unwrap();
+
+            // 6b. Duplicate KV titles across distinct bindings rejected before any network call.
+            let dup_kv_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: vec![
+                    RoomKvSpec { binding: String::from("KV_A"), title: String::from("same-title") },
+                    RoomKvSpec { binding: String::from("KV_B"), title: String::from("same-title") },
+                ],
+                r2_buckets: Vec::new(),
+                web: base_worker(RoomWorkerRole::Web, "room-web", &empty_b),
+                mcp: base_worker(RoomWorkerRole::Mcp, "room-mcp", &empty_b),
+                backup: None,
+                mint_pq_secrets: false,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            assert!(matches!(
+                preflight_room_deploy(&dead_api, &dup_kv_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("Duplicate KV namespace title")
+            ));
 
             // 7. extra_secrets overlapping minted PQ key rejected on fresh room deploy.
             let mut web_ov = base_worker(RoomWorkerRole::Web, "room-web", &empty_b);
