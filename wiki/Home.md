@@ -101,7 +101,7 @@ All product repositories (`character-kit`, all public OSS engines & Linux shells
 | Page | Covers |
 |---|---|
 | [[Architecture]] | Target layout, 3-layer boundary, `registry/oss-stack.json`, `registry/workers-ai.json`, `conformance/game.mjs`, `v1.7.0` native Store backends, and the Seven-Sites platform seam |
-| [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, `30` native commands (`iap_*` + `character_desk_chat`), Workers AI `$0` budget, & 8-Domain OSS Stack |
+| [[Standard]] | 5-step first-run skeleton, token custody, digest approval gate, `37` native commands (`iap_*`, `character_desk_chat`, `pq_auth_*`, `pq_passkey_*`), Workers AI `$0` budget, & 8-Domain OSS Stack |
 | [[Roadmap]] | Priority queue (`#0`-`#22`), Phase 1 to `v1.7.0` slices, spikes (`#3`-`#5`), and locked decisions (`Q1`-`Q5`) |
 
 ## Measured Family Progress (`tools/family-report.mjs`)
@@ -134,6 +134,7 @@ Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Tra
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
+- **`CK-4` In PR (Tauri 2 iOS Mobile Target & `pq-auth-native` / `pq-auth-tauri` `v0.2.0`)**: Board `#43` `CK-4` (`PVTI_lADOE8y6T84BvpRVzhU54JA`) integrates `pq-auth-native` and `pq-auth-tauri` `v0.2.0` (`37` commands: `pq_auth_*`, `pq_passkey_*`), iOS `ASWebAuthenticationSession` & `ASAuthorizationController`, `apple-native-keyring-store` Protected Data Store, macOS+iOS StoreKit 2 Swift bridge, `store/policy-check.mjs --require-ios`, iOS templates, and reusable unsigned `.github/workflows/ios-build.yml` while keeping desktop `127.0.0.1` loopback PKCE intact (`154/154` Node tests, `107` Rust tests: `89` core + `18` plugin).
 - **`CK-3` Done (Cross-Character PQ-6 Federation & A2A/SEP-2127 Discovery Facades)**: Board `#43` `CK-3` (`PVTI_lADOE8y6T84BvpRVzhU54Gs`) wires `@colorado-startups/post-quantum-encrypted-logins@v0.1.0` PQ-6 verifier into `./worker/federation`, keeps `agent-card.mjs` and `server-card.mjs` as thin facades over `@colorado-startups/cloudflare-free-tier-guard/edge` with standardized `embed`, `questHooks`, and `federation` metadata, and adds `conformance/federation.mjs` verifying HTTPS-only, PRC-blocked, non-duplicating Worker boundaries, and `ML-DSA-65` token verification (`151/151` Node tests green).
 - **`CK-6` Complete (Shared `prepare-bundle.mjs` & `stdio-server.mjs`)**: Board `#43` `CK-6` (`PVTI_lADOE8y6T84BvpRVzhU6LyA`) adds `./pack/prepare-bundle` (deterministic bundle staging, `product.lock` & migration verification, `kitAppStage`, TS stripping, CSP/dash guards) and pure Web Standards `./worker/stdio` (line-delimited JSON-RPC 2.0 wrapper re-exporting `@colorado-startups/cloudflare-free-tier-guard/edge`), with zero hardcoded repo or client IDs; `142/142` Node tests green.
 - **Issue `#115` Complete (Free-Tier `5/5` Cron Guard & DO `alarm()` Tracking)**: [PR #120](https://github.com/Colorado-Startups/character-kit/pull/120) (`beeb77e`), `Issue #115` closed; `cloudflare.rs` warns at `5/5` and returns `PlanLimit` above `5` recommending SQLite DO `alarm()` migration, `tools/family-report.mjs` tracks SQLite DO `alarm()` adoption alongside declared crons (`0` target; `0 of 16` at `2026-12-27`); `127/127` Node tests and `103` Rust tests (`87` core + `16` plugin) green.

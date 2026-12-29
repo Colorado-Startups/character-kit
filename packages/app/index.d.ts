@@ -84,6 +84,83 @@ export interface HttpBridgeRequest {
   body?: string | null;
 }
 
+export interface PqSessionSummary {
+  authenticated: boolean;
+  member_id: string | null;
+  display_name: string | null;
+  email_verified: boolean;
+  expires_at: number | null;
+}
+
+export interface PqLogoutResponse {
+  logged_out: boolean;
+}
+
+export interface PqAuthenticatedFetchRequest {
+  url: string;
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
+  headers?: Record<string, string>;
+  body?: string | null;
+}
+
+export interface PqAuthenticatedFetchResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface PasskeyCredentialDescriptor {
+  type: 'public-key';
+  id: string;
+  transports?: string[];
+}
+
+export interface PasskeyCreationOptions {
+  challenge: string;
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: Array<{ type: 'public-key'; alg: number }>;
+  timeout: number;
+  attestation: 'none';
+  authenticatorSelection: {
+    residentKey: 'preferred' | 'required' | 'discouraged';
+    requireResidentKey: boolean;
+    userVerification: 'required' | 'preferred' | 'discouraged';
+  };
+  excludeCredentials?: PasskeyCredentialDescriptor[];
+}
+
+export interface PasskeyRequestOptions {
+  challenge: string;
+  rpId: string;
+  timeout: number;
+  userVerification: 'required' | 'preferred' | 'discouraged';
+  allowCredentials?: PasskeyCredentialDescriptor[];
+}
+
+export interface PasskeyRegistrationResponse {
+  id: string;
+  rawId?: string;
+  type: 'public-key';
+  response: {
+    clientDataJSON: string;
+    attestationObject: string;
+    transports?: string[];
+  };
+}
+
+export interface PasskeyAuthenticationResponse {
+  id: string;
+  rawId?: string;
+  type: 'public-key';
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+    userHandle?: string;
+  };
+}
+
 export interface CharacterKitIpc {
   call<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T>;
   secretHas(key: string): Promise<boolean>;
@@ -116,6 +193,13 @@ export interface CharacterKitIpc {
   iapPurchase(skuId: string): Promise<EntitlementSnapshot>;
   iapRestore(): Promise<EntitlementSnapshot>;
   characterDeskChat(req: DeskChatRequest): Promise<DeskChatResponse>;
+  pqAuthStartLogin(): Promise<PqSessionSummary>;
+  pqAuthSessionStatus(): Promise<PqSessionSummary>;
+  pqAuthLogout(): Promise<PqLogoutResponse>;
+  pqAuthFetchAuthenticated(request: PqAuthenticatedFetchRequest): Promise<PqAuthenticatedFetchResponse>;
+  pqPasskeyAvailable(): Promise<boolean>;
+  pqPasskeyRegister(options: PasskeyCreationOptions): Promise<PasskeyRegistrationResponse>;
+  pqPasskeyAuthenticate(options: PasskeyRequestOptions): Promise<PasskeyAuthenticationResponse>;
 }
 
 export function createCharacterKitIpc(opts?: CharacterKitIpcOptions): CharacterKitIpc;

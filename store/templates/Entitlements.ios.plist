@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Universal Links (ASWebAuthenticationSession) and Passkey Relying Party binding. -->
+  <key>com.apple.developer.associated-domains</key>
+  <array>
+    <string>applinks:auth.example.org</string>
+    <string>webcredentials:auth.example.org</string>
+  </array>
+  <!-- iOS Protected Data Store keychain group for native PQ session storage. -->
+  <key>keychain-access-groups</key>
+  <array>
+    <string>$(AppIdentifierPrefix)org.example.app.auth</string>
+  </array>
+</dict>
+</plist>

@@ -12,6 +12,7 @@ pub mod files;
 pub mod github;
 pub mod net;
 pub mod oauth;
+pub mod pq_auth;
 pub mod registry;
 mod registry_data;
 pub mod secrets;

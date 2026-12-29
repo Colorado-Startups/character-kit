@@ -17,7 +17,7 @@ pub enum EntitlementsMode {
     /// Linux OSS or dev builds where every character is unlocked at `$0`.
     #[default]
     AlwaysUnlocked,
-    /// Apple Mac App Store (`Transaction.currentEntitlements` / StoreKit 2).
+    /// Apple App Store (macOS/iOS) (`Transaction.currentEntitlements` / StoreKit 2).
     StoreKit2,
     /// Microsoft Store (`StoreContext` Durable Add-ons).
     WinRtStore,
@@ -295,7 +295,7 @@ impl EntitlementBackend for DefaultEntitlementBackend {
                 "Purchases are disabled in Sample Only mode",
             ))),
             EntitlementsMode::StoreKit2 => Err(EntitlementError::StoreUnavailable(String::from(
-                "Mac App Store StoreKit 2 checkout requires the signed Store app container",
+                "Apple App Store (macOS/iOS) StoreKit 2 checkout requires the signed Store app container",
             ))),
             EntitlementsMode::WinRtStore => Err(EntitlementError::StoreUnavailable(String::from(
                 "Microsoft Store Durable Add-on checkout requires the signed MSIX Store container",

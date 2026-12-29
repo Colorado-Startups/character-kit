@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Native macOS StoreKit 2 bridge for tauri-plugin-character-kit.
+// Native Apple (macOS/iOS) StoreKit 2 bridge for tauri-plugin-character-kit.
 // Called exclusively from blocking worker threads via Rust spawn_blocking.
 
 import Foundation
@@ -35,7 +35,7 @@ private func runBlocking(_ operation: @escaping @Sendable () async -> (Int32, St
   return resultCode
 }
 
-@available(macOS 12.0, *)
+@available(macOS 12.0, iOS 15.0, *)
 private enum TransactionUpdatesObserver {
   private static let observerTask: Task<Void, Never> = Task.detached(priority: .utility) {
     for await verification in Transaction.updates {
@@ -50,7 +50,7 @@ private enum TransactionUpdatesObserver {
   }
 }
 
-@available(macOS 12.0, *)
+@available(macOS 12.0, iOS 15.0, *)
 private func collectCurrentEntitlementsJson() async -> (Int32, String?, String?) {
   var productIds = Set<String>()
   for await verification in Transaction.currentEntitlements {
@@ -68,7 +68,7 @@ private func collectCurrentEntitlementsJson() async -> (Int32, String?, String?)
 
 @_cdecl("ck_storekit2_start_observer")
 public func ck_storekit2_start_observer() {
-  if #available(macOS 12.0, *) {
+  if #available(macOS 12.0, iOS 15.0, *) {
     TransactionUpdatesObserver.ensureStarted()
   }
 }
@@ -79,8 +79,8 @@ public func ck_storekit2_product_prices(
   _ outJson: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
   _ outErr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
 ) -> Int32 {
-  guard #available(macOS 12.0, *) else {
-    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or newer")
+  guard #available(macOS 12.0, iOS 15.0, *) else {
+    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or iOS 15.0 or newer")
     return 3
   }
   TransactionUpdatesObserver.ensureStarted()
@@ -133,8 +133,8 @@ public func ck_storekit2_current_entitlements(
   _ outJson: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
   _ outErr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
 ) -> Int32 {
-  guard #available(macOS 12.0, *) else {
-    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or newer")
+  guard #available(macOS 12.0, iOS 15.0, *) else {
+    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or iOS 15.0 or newer")
     return 3
   }
   TransactionUpdatesObserver.ensureStarted()
@@ -147,8 +147,8 @@ public func ck_storekit2_purchase(
   _ outJson: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
   _ outErr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
 ) -> Int32 {
-  guard #available(macOS 12.0, *) else {
-    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or newer")
+  guard #available(macOS 12.0, iOS 15.0, *) else {
+    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or iOS 15.0 or newer")
     return 3
   }
   TransactionUpdatesObserver.ensureStarted()
@@ -196,8 +196,8 @@ public func ck_storekit2_restore(
   _ outJson: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?,
   _ outErr: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?
 ) -> Int32 {
-  guard #available(macOS 12.0, *) else {
-    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or newer")
+  guard #available(macOS 12.0, iOS 15.0, *) else {
+    outErr?.pointee = allocCString("StoreKit 2 requires macOS 12.0 or iOS 15.0 or newer")
     return 3
   }
   TransactionUpdatesObserver.ensureStarted()

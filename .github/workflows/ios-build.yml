@@ -1,0 +1,147 @@
+name: ios-build
+
+# Reusable unsigned iOS build check workflow for Tauri 2 apps using character-kit.
+# Verifies Rust compilation for iOS device/simulator targets, Swift plugin linking
+# (pq-auth-tauri ASWebAuthenticationSession / ASAuthorizationController and optional
+# StoreKit 2 bridge), and iOS Store policy checks. Never uses signing certificates
+# or triggers App Store Connect submissions.
+on:
+  workflow_call:
+    inputs:
+      app-dir:
+        description: Folder holding src-tauri/
+        type: string
+        default: app
+      targets:
+        description: Comma-separated Rust iOS targets (aarch64-apple-ios-sim, aarch64-apple-ios, x86_64-apple-ios)
+        type: string
+        default: aarch64-apple-ios-sim,aarch64-apple-ios
+      require-ios-entitlements:
+        description: When true, enforce Entitlements.ios.plist and Info.ios.plist checks via store/policy-check.mjs
+        type: boolean
+        default: false
+      bundle-script:
+        description: Optional repo-relative Node script run before build to stage Worker bundle assets
+        type: string
+        default: scripts/prepare-bundle.mjs
+      cargo-features:
+        description: Optional comma-separated Cargo features passed to cargo check --features
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    env:
+      APP: ${{ inputs.app-dir }}
+      TARGETS: ${{ inputs.targets }}
+      CARGO_FEATURES: ${{ inputs.cargo-features }}
+    steps:
+      - name: Validate iOS build check inputs
+        run: |
+          set -euo pipefail
+          if [ -z "$APP" ] || [[ "$APP" == /* ]] || [[ "$APP" == *".."* ]] || [[ ! "$APP" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Invalid app-dir '$APP'"
+            exit 1
+          fi
+          if [ -z "$TARGETS" ]; then
+            echo "::error::targets must not be empty"
+            exit 1
+          fi
+          IFS=',' read -r -a target_list <<< "$TARGETS"
+          for t in "${target_list[@]}"; do
+            case "$t" in
+              aarch64-apple-ios|aarch64-apple-ios-sim|x86_64-apple-ios) ;;
+              *)
+                echo "::error::Unsupported iOS target '$t' (allowed: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios)"
+                exit 1
+                ;;
+            esac
+          done
+          if [ -n "$CARGO_FEATURES" ] && [[ ! "$CARGO_FEATURES" =~ ^[A-Za-z0-9_.,-]+$ ]]; then
+            echo "::error::Invalid cargo-features '$CARGO_FEATURES'"
+            exit 1
+          fi
+
+  ios-check:
+    needs: validate
+    runs-on: macos-latest
+    timeout-minutes: 35
+    env:
+      APP: ${{ inputs.app-dir }}
+      TARGETS: ${{ inputs.targets }}
+      REQUIRE_IOS_ENTITLEMENTS: ${{ inputs.require-ios-entitlements }}
+      BUNDLE_SCRIPT: ${{ inputs.bundle-script }}
+      CARGO_FEATURES: ${{ inputs.cargo-features }}
+      # Required so tauri-utils swift_rs::SwiftLinker builds pq-auth-tauri's .iOS(.v16) SwiftPM target.
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: hashFiles('package-lock.json') != ''
+        with:
+          node-version: "26"
+          cache: npm
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: hashFiles('package-lock.json') == ''
+        with:
+          node-version: "26"
+
+      - name: Inspect Xcode, iOS SDKs, and Rust toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          rustup show active-toolchain
+
+      - name: Install requested Rust iOS targets
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a target_list <<< "$TARGETS"
+          rustup target add "${target_list[@]}"
+
+      - name: Prepare Worker bundle if configured
+        run: |
+          set -euo pipefail
+          if [ -n "$BUNDLE_SCRIPT" ] && [ -f "$BUNDLE_SCRIPT" ]; then
+            if [ -f package-lock.json ]; then
+              npm ci --ignore-scripts
+            fi
+            node "$BUNDLE_SCRIPT"
+          fi
+
+      - name: Cargo check iOS library targets (unsigned)
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a target_list <<< "$TARGETS"
+          feature_args=()
+          if [ -n "$CARGO_FEATURES" ]; then
+            feature_args=(--features "$CARGO_FEATURES")
+          fi
+          for target in "${target_list[@]}"; do
+            echo "Checking $APP/src-tauri for target $target"
+            cargo check --locked --lib --manifest-path "$APP/src-tauri/Cargo.toml" --target "$target" "${feature_args[@]}"
+          done
+
+      - name: Run iOS Store policy checks
+        run: |
+          set -euo pipefail
+          if [ -f store/policy-check.mjs ]; then
+            args=(--app-dir "$APP" --require-ios --no-msix)
+            if [ "$REQUIRE_IOS_ENTITLEMENTS" != "true" ]; then
+              args+=(--no-entitlements --no-store-targets)
+            fi
+            node store/policy-check.mjs "${args[@]}"
+          else
+            echo "store/policy-check.mjs not present; skipping policy check"
+          fi

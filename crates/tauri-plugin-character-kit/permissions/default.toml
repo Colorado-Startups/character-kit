@@ -31,4 +31,11 @@ permissions = [
   "allow-iap-purchase",
   "allow-iap-restore",
   "allow-character-desk-chat",
+  "allow-pq-auth-start-login",
+  "allow-pq-auth-session-status",
+  "allow-pq-auth-logout",
+  "allow-pq-auth-fetch-authenticated",
+  "allow-pq-passkey-available",
+  "allow-pq-passkey-register",
+  "allow-pq-passkey-authenticate",
 ]

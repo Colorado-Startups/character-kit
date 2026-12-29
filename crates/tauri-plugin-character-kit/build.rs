@@ -33,28 +33,70 @@ const COMMANDS: &[&str] = &[
     "iap_purchase",
     "iap_restore",
     "character_desk_chat",
+    "pq_auth_start_login",
+    "pq_auth_session_status",
+    "pq_auth_logout",
+    "pq_auth_fetch_authenticated",
+    "pq_passkey_available",
+    "pq_passkey_register",
+    "pq_passkey_authenticate",
 ];
 
 fn compile_storekit2_bridge() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if env::var_os("CARGO_FEATURE_STOREKIT2").is_none() || target_os != "macos" {
+    if env::var_os("CARGO_FEATURE_STOREKIT2").is_none()
+        || (target_os != "macos" && target_os != "ios")
+    {
         return;
     }
 
     println!("cargo:rerun-if-changed=swift/StoreKitBridge.swift");
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let triple = match target_arch.as_str() {
-        "aarch64" => "arm64-apple-macos12.0",
-        "x86_64" => "x86_64-apple-macos12.0",
-        other => panic!("Unsupported macOS architecture for storekit2 bridge: {other}"),
+    let target_abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
+    let (sdk, triple, swift_lib_suffix) = match (
+        target_os.as_str(),
+        target_arch.as_str(),
+        target_abi.as_str(),
+    ) {
+        ("macos", "aarch64", _) => ("macosx", "arm64-apple-macos12.0", "/swift/macosx"),
+        ("macos", "x86_64", _) => ("macosx", "x86_64-apple-macos12.0", "/swift/macosx"),
+        ("ios", "aarch64", "sim") => {
+            ("iphonesimulator", "arm64-apple-ios16.0-simulator", "/swift/iphonesimulator")
+        }
+        ("ios", "x86_64", _) => {
+            ("iphonesimulator", "x86_64-apple-ios16.0-simulator", "/swift/iphonesimulator")
+        }
+        ("ios", "aarch64", _) => ("iphoneos", "arm64-apple-ios16.0", "/swift/iphoneos"),
+        _ => panic!(
+            "Unsupported Apple target for storekit2 bridge: os={target_os}, arch={target_arch}, abi={target_abi}"
+        ),
     };
+
+    let sdk_output = Command::new("xcrun")
+        .args(["--sdk", sdk, "--show-sdk-path"])
+        .output()
+        .expect("failed to invoke xcrun --show-sdk-path for storekit2 bridge");
+    assert!(sdk_output.status.success(), "xcrun --sdk {sdk} --show-sdk-path failed");
+    let sdk_path = String::from_utf8_lossy(&sdk_output.stdout).trim().to_owned();
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR must be set"));
     let obj_path = out_dir.join("storekit_bridge.o");
     let lib_path = out_dir.join("libstorekit_bridge.a");
 
     let swift_status = Command::new("xcrun")
-        .args(["swiftc", "-parse-as-library", "-emit-object", "-O", "-target", triple, "-o"])
+        .args([
+            "--sdk",
+            sdk,
+            "swiftc",
+            "-sdk",
+            &sdk_path,
+            "-parse-as-library",
+            "-emit-object",
+            "-O",
+            "-target",
+            triple,
+            "-o",
+        ])
         .arg(&obj_path)
         .arg("swift/StoreKitBridge.swift")
         .status()
@@ -71,7 +113,7 @@ fn compile_storekit2_bridge() {
 
     // Emit Swift runtime and compatibility library search paths matching swift-rs.
     let target_json = Command::new("xcrun")
-        .args(["swiftc", "-print-target-info", "-target", triple])
+        .args(["--sdk", sdk, "swiftc", "-sdk", &sdk_path, "-print-target-info", "-target", triple])
         .output()
         .expect("failed to invoke xcrun swiftc -print-target-info");
     assert!(target_json.status.success(), "swiftc -print-target-info failed for {triple}");
@@ -80,17 +122,19 @@ fn compile_storekit2_bridge() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix('"')
             && let Some(path) = rest.strip_suffix("\",")
-            && path.ends_with("/swift/macosx")
+            && path.ends_with(swift_lib_suffix)
         {
             println!("cargo:rustc-link-search=native={path}");
         }
     }
-    println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    if target_os == "macos" {
+        println!("cargo:rustc-link-search=native=/usr/lib/swift");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    }
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=storekit_bridge");
     println!("cargo:rustc-link-lib=framework=StoreKit");
     println!("cargo:rustc-link-lib=framework=Foundation");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 }
 
 fn main() {

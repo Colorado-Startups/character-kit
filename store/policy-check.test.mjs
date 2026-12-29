@@ -655,3 +655,69 @@ test('validateStoreApp treats com.apple.security.network.server as opt-in unless
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('validateStoreApp enforces iOS deployment target, staticlib, storekit2, mobile entry point, and iOS entitlements', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-ios-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    copyFileSync(join(TEMPLATES_DIR, 'Entitlements.ios.plist'), join(srcTauri, 'Entitlements.ios.plist'));
+    copyFileSync(join(TEMPLATES_DIR, 'Info.ios.plist'), join(srcTauri, 'Info.ios.plist'));
+
+    const okRes = validateStoreApp(dir, { requireIos: true });
+    assert.equal(okRes.ok, true, okRes.errors.join('; '));
+
+    const cliOk = execFileSync(
+      process.execPath,
+      [join(__dirname, 'policy-check.mjs'), '--app-dir', dir, '--require-ios', '--no-msix'],
+      { encoding: 'utf8' }
+    );
+    assert.match(cliOk, /store policy check passed/);
+
+    // Sample app passes unsigned iOS check without entitlements or store target version.
+    const sampleIos = validateStoreApp(SAMPLE_APP, {
+      requireIos: true,
+      requireEntitlements: false,
+      requireStoreTargets: false,
+      requireMsix: false,
+    });
+    assert.equal(sampleIos.ok, true, sampleIos.errors.join('; '));
+
+    // Break minimumSystemVersion, remove staticlib & storekit2, drop mobile_entry_point,
+    // and pollute Entitlements.ios.plist with desktop-only sandbox key.
+    const confPath = join(srcTauri, 'tauri.conf.json');
+    const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+    conf.bundle.iOS.minimumSystemVersion = '14.0';
+    writeFileSync(confPath, JSON.stringify(conf, null, 2));
+
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    writeFileSync(
+      cargoPath,
+      readFileSync(cargoPath, 'utf8')
+        .replace('"staticlib", ', '')
+        .replace('[target.\'cfg(target_os = "ios")\'.dependencies]', '[target.\'cfg(target_os = "android")\'.dependencies]')
+    );
+
+    const libRsPath = join(srcTauri, 'src', 'lib.rs');
+    writeFileSync(libRsPath, readFileSync(libRsPath, 'utf8').replace('tauri::mobile_entry_point', 'desktop_only'));
+
+    const iosEntPath = join(srcTauri, 'Entitlements.ios.plist');
+    writeFileSync(
+      iosEntPath,
+      readFileSync(iosEntPath, 'utf8')
+        .replace('applinks:auth.example.org', 'applinks:')
+        .replace('</dict>', '  <key>com.apple.security.app-sandbox</key>\n  <true/>\n</dict>')
+    );
+
+    const bad = validateStoreApp(dir, { requireIos: true });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.includes('minimumSystemVersion')));
+    assert.ok(bad.errors.some((e) => e.includes('staticlib')));
+    assert.ok(bad.errors.some((e) => e.includes('storekit2')));
+    assert.ok(bad.errors.some((e) => e.includes('mobile_entry_point')));
+    assert.ok(bad.errors.some((e) => e.includes('desktop-only key')));
+    assert.ok(bad.errors.some((e) => e.includes('applinks:<host>')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

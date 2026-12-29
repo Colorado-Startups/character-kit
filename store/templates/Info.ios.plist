@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Uses only OS-provided TLS stacks (iOS Network/Security framework). -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+  <!-- Optional RFC 8252 reverse-DNS private-use scheme fallback for external OAuth servers on iOS < 17.4. -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>org.example.app.oauth</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>org.example.app</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>

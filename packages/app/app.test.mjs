@@ -24,7 +24,7 @@ import {
   WIZARD_STEPS,
 } from './index.mjs';
 
-test('createCharacterKitIpc maps all 30 plugin commands with exact camelCase arguments', async () => {
+test('createCharacterKitIpc maps all 37 plugin commands with exact camelCase arguments', async () => {
   const calls = [];
   const ipc = createCharacterKitIpc({
     invoke: async (cmd, args) => {
@@ -33,7 +33,7 @@ test('createCharacterKitIpc maps all 30 plugin commands with exact camelCase arg
     },
   });
 
-  assert.equal(COMMAND_NAMES.length, 30);
+  assert.equal(COMMAND_NAMES.length, 37);
   assert.equal(PLUGIN_PREFIX, 'plugin:character-kit|');
 
   await ipc.secretHas('cf_token');
@@ -71,8 +71,28 @@ test('createCharacterKitIpc maps all 30 plugin commands with exact camelCase arg
     model: 'llama3.2',
     messages: [{ role: 'user', content: 'Hello' }],
   });
+  await ipc.pqAuthStartLogin();
+  await ipc.pqAuthSessionStatus();
+  await ipc.pqAuthLogout();
+  await ipc.pqAuthFetchAuthenticated({ url: 'https://api.example.org/me', method: 'GET' });
+  await ipc.pqPasskeyAvailable();
+  await ipc.pqPasskeyRegister({
+    challenge: 'Y2hhbGxlbmdl',
+    rp: { id: 'auth.example.org', name: 'Example App' },
+    user: { id: 'dXNlcg', name: 'member@example.org', displayName: 'Member' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -49 }, { type: 'public-key', alg: -7 }],
+    timeout: 60000,
+    attestation: 'none',
+    authenticatorSelection: { residentKey: 'preferred', requireResidentKey: false, userVerification: 'preferred' },
+  });
+  await ipc.pqPasskeyAuthenticate({
+    challenge: 'Y2hhbGxlbmdl',
+    rpId: 'auth.example.org',
+    timeout: 60000,
+    userVerification: 'preferred',
+  });
 
-  assert.equal(calls.length, 31);
+  assert.equal(calls.length, 38);
   assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
   assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
   assert.deepEqual(calls[11].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
@@ -80,6 +100,13 @@ test('createCharacterKitIpc maps all 30 plugin commands with exact camelCase arg
   assert.deepEqual(calls[21].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
   assert.deepEqual(calls[23].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
   assert.equal(calls[30].cmd, 'plugin:character-kit|character_desk_chat');
+  assert.equal(calls[31].cmd, 'plugin:character-kit|pq_auth_start_login');
+  assert.equal(calls[32].cmd, 'plugin:character-kit|pq_auth_session_status');
+  assert.equal(calls[33].cmd, 'plugin:character-kit|pq_auth_logout');
+  assert.deepEqual(calls[34].args, { request: { url: 'https://api.example.org/me', method: 'GET' } });
+  assert.equal(calls[35].cmd, 'plugin:character-kit|pq_passkey_available');
+  assert.equal(calls[36].cmd, 'plugin:character-kit|pq_passkey_register');
+  assert.equal(calls[37].cmd, 'plugin:character-kit|pq_passkey_authenticate');
   await assert.rejects(() => ipc.call('not_a_command'), TypeError);
 });
 

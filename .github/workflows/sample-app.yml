@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/sample-app.yml"
+      - ".github/workflows/ios-build.yml"
       - "Cargo.toml"
       - "rust-toolchain.toml"
       - "crates/**"
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/sample-app.yml"
+      - ".github/workflows/ios-build.yml"
       - "Cargo.toml"
       - "rust-toolchain.toml"
       - "crates/**"
@@ -50,3 +52,10 @@ jobs:
 
       - name: Cargo check sample-app host
         run: cargo check --locked --manifest-path sample-app/src-tauri/Cargo.toml
+
+  ios:
+    uses: ./.github/workflows/ios-build.yml
+    with:
+      app-dir: sample-app
+      targets: aarch64-apple-ios-sim,aarch64-apple-ios
+      require-ios-entitlements: false

@@ -5,7 +5,7 @@ use std::{collections::HashMap, fmt};
 use character_kit_core::{
     bundle::Bundle,
     entitlements::{self, EntitlementsMode, SkuEntry},
-    files, oauth,
+    files, oauth, pq_auth,
 };
 
 /// Key prefix reserved for internal native provider session persistence in OS keychain storage.
@@ -21,6 +21,7 @@ pub struct PluginConfig {
     pub cf_provider: Option<oauth::Provider>,
     pub gh_client_id: Option<String>,
     pub oauth_providers: HashMap<String, oauth::Provider>,
+    pub pq_auth: Option<pq_auth::PqAuthConfig>,
     pub allowed_http_hosts: Vec<String>,
     pub allowed_save_extensions: Vec<String>,
     pub bundle_json: Option<String>,
@@ -42,6 +43,7 @@ impl fmt::Debug for PluginConfig {
             .field("has_cf_provider", &self.cf_provider.is_some())
             .field("has_gh_client_id", &self.gh_client_id.is_some())
             .field("oauth_provider_count", &self.oauth_providers.len())
+            .field("has_pq_auth", &self.pq_auth.is_some())
             .field("allowed_http_hosts", &self.allowed_http_hosts)
             .field("allowed_save_extensions", &self.allowed_save_extensions)
             .field("bundle_bytes", &self.bundle_json.as_ref().map(String::len))
@@ -66,6 +68,7 @@ impl PluginConfig {
             cf_provider: None,
             gh_client_id: None,
             oauth_providers: HashMap::new(),
+            pq_auth: None,
             allowed_http_hosts: Vec::new(),
             allowed_save_extensions: vec![String::from("zip"), String::from("json")],
             bundle_json: None,
@@ -120,6 +123,9 @@ impl PluginConfig {
                 .map_err(|e| format!("Invalid bundled Worker artifact for {key}: {e}"))?;
         }
         entitlements::validate_catalog(&self.iap_catalog).map_err(|e| e.to_string())?;
+        if let Some(ref pq_cfg) = self.pq_auth {
+            pq_cfg.validate()?;
+        }
         Ok(())
     }
 }

@@ -241,13 +241,15 @@ function validateCapabilities(srcTauriDir, errors) {
 /**
  * Validates one Tauri 2 app folder (`src-tauri/`) against Store packaging and isolation rules.
  * @param {string} appDir
- * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, requireNetworkServer?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
+ * @param {{ requireStoreTargets?: boolean, requireEntitlements?: boolean, requireMsix?: boolean, requireNetworkServer?: boolean, requireIos?: boolean, requireIosStoreKit2?: boolean, windowsArch?: 'x64' | 'arm64' }} [opts]
  * @returns {{ ok: boolean, errors: string[] }}
  */
 export function validateStoreApp(appDir, opts = {}) {
   const requireStoreTargets = opts.requireStoreTargets ?? true;
   const requireEntitlements = opts.requireEntitlements ?? true;
   const requireMsix = opts.requireMsix ?? true;
+  const requireIos = opts.requireIos ?? false;
+  const requireIosStoreKit2 = opts.requireIosStoreKit2 ?? true;
   const windowsArch = opts.windowsArch ?? 'x64';
   if (windowsArch !== 'x64' && windowsArch !== 'arm64') {
     return { ok: false, errors: [`Invalid windowsArch "${windowsArch}": expected "x64" or "arm64"`] };
@@ -394,7 +396,84 @@ export function validateStoreApp(appDir, opts = {}) {
     }
   }
 
+  if (requireIos) {
+    validateIosApp(srcTauri, conf, { requireEntitlements, requireIosStoreKit2 }, errors);
+  }
+
   return { ok: errors.length === 0, errors };
+}
+
+function validateIosApp(srcTauri, conf, { requireEntitlements, requireIosStoreKit2 }, errors) {
+  const minIosRaw = String(conf?.bundle?.iOS?.minimumSystemVersion ?? '').trim();
+  const minParts = minIosRaw.split('.');
+  const major = Number(minParts[0]);
+  if (!minIosRaw || Number.isNaN(major) || major < 16) {
+    errors.push(`tauri.conf.json bundle.iOS.minimumSystemVersion must be >= 16.0 (got "${minIosRaw || 'missing'}")`);
+  }
+
+  const cargoPath = join(srcTauri, 'Cargo.toml');
+  if (!existsSync(cargoPath)) {
+    errors.push('Missing src-tauri/Cargo.toml for iOS target validation');
+  } else {
+    const cargo = readFileSync(cargoPath, 'utf8');
+    const hasLibStaticlib = /\[lib\][\s\S]*?crate-type\s*=\s*\[[^\]]*"staticlib"[^\]]*\]/.test(cargo);
+    if (!hasLibStaticlib) {
+      errors.push('Cargo.toml [lib] must include "staticlib" in crate-type for iOS builds');
+    }
+    if (requireIosStoreKit2) {
+      const iosTargetMatch = /\[target\.'cfg\(target_os\s*=\s*"ios"\)'\.dependencies\]([\s\S]*?)(?:\n\[|$)/.exec(cargo);
+      if (!iosTargetMatch || !/tauri-plugin-character-kit[\s\S]*?storekit2/.test(iosTargetMatch[1])) {
+        errors.push('Cargo.toml [target.\'cfg(target_os = "ios")\'.dependencies] must enable storekit2 on tauri-plugin-character-kit');
+      }
+    }
+  }
+
+  const libRsPath = join(srcTauri, 'src', 'lib.rs');
+  if (!existsSync(libRsPath)) {
+    errors.push('Missing src-tauri/src/lib.rs for iOS mobile entry point validation');
+  } else {
+    const libRs = readFileSync(libRsPath, 'utf8');
+    if (!/tauri::mobile_entry_point/.test(libRs)) {
+      errors.push('src-tauri/src/lib.rs must declare #[cfg_attr(mobile, tauri::mobile_entry_point)] for iOS builds');
+    }
+  }
+
+  if (requireEntitlements) {
+    const relIosEnt = conf?.bundle?.iOS?.entitlements;
+    const iosEntPath = relIosEnt ? resolve(srcTauri, relIosEnt) : join(srcTauri, 'Entitlements.ios.plist');
+    if (!existsSync(iosEntPath)) {
+      errors.push('Missing iOS Entitlements.ios.plist');
+    } else {
+      const plist = readFileSync(iosEntPath, 'utf8');
+      for (const desktopOnly of ['com.apple.security.app-sandbox', 'com.apple.security.network.server']) {
+        if (plist.includes(desktopOnly)) {
+          errors.push(`Entitlements.ios.plist must not include desktop-only key ${desktopOnly}`);
+        }
+      }
+      if (!/<key>com\.apple\.developer\.associated-domains<\/key>/.test(plist)) {
+        errors.push('Entitlements.ios.plist missing com.apple.developer.associated-domains');
+      } else {
+        if (!/<string>applinks:[A-Za-z0-9.-]+<\/string>/.test(plist)) {
+          errors.push('Entitlements.ios.plist associated-domains missing valid applinks:<host> entry');
+        }
+        if (!/<string>webcredentials:[A-Za-z0-9.-]+<\/string>/.test(plist)) {
+          errors.push('Entitlements.ios.plist associated-domains missing valid webcredentials:<host> entry');
+        }
+      }
+    }
+
+    const iosInfoPath = join(srcTauri, 'Info.ios.plist');
+    const fallbackInfoPath = join(srcTauri, 'Info.plist');
+    const infoPath = existsSync(iosInfoPath) ? iosInfoPath : fallbackInfoPath;
+    if (!existsSync(infoPath)) {
+      errors.push('Missing iOS Info.ios.plist (or Info.plist)');
+    } else {
+      const info = readFileSync(infoPath, 'utf8');
+      if (!/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/.test(info)) {
+        errors.push('iOS Info.plist must declare ITSAppUsesNonExemptEncryption = <false/>');
+      }
+    }
+  }
 }
 
 function stripTomlComment(line) {
@@ -823,6 +902,8 @@ function main() {
   let requireStoreTargets = true;
   let requireEntitlements = true;
   let requireMsix = true;
+  let requireIos = false;
+  let requireIosStoreKit2 = true;
   let requireNetworkServer;
   let windowsArch = 'x64';
   for (let i = 0; i < args.length; i += 1) {
@@ -834,6 +915,14 @@ function main() {
       i += 1;
     } else if (args[i] === '--require-network-server') {
       requireNetworkServer = true;
+    } else if (args[i] === '--require-ios') {
+      requireIos = true;
+    } else if (args[i] === '--no-ios-storekit2') {
+      requireIosStoreKit2 = false;
+    } else if (args[i] === '--no-msix') {
+      requireMsix = false;
+    } else if (args[i] === '--no-entitlements') {
+      requireEntitlements = false;
     } else if (args[i] === '--no-store-targets') {
       requireStoreTargets = false;
       requireEntitlements = false;
@@ -844,7 +933,7 @@ function main() {
     }
   }
   if (!appDir) {
-    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--require-network-server] [--no-store-targets]');
+    console.error('Usage: node store/policy-check.mjs --app-dir <path> [--windows-arch x64|arm64] [--require-network-server] [--require-ios] [--no-ios-storekit2] [--no-msix] [--no-entitlements] [--no-store-targets]');
     process.exit(2);
   }
   if (!requireEntitlements && requireNetworkServer === true) {
@@ -855,6 +944,8 @@ function main() {
     requireStoreTargets,
     requireEntitlements,
     requireMsix,
+    requireIos,
+    requireIosStoreKit2,
     requireNetworkServer,
     windowsArch,
   });

@@ -1,16 +1,21 @@
-//! Shared Tauri 2 plugin providing the 30 standard native commands across all Hero Agent apps.
+//! Shared Tauri 2 plugin providing the 37 standard native commands across all Hero Agent apps.
 //!
 //! Host apps must also register companion plugins `tauri_plugin_opener::init()` (used by
-//! `cf_connect` and `oauth_loopback_start`) and `tauri_plugin_dialog::init()` (used by
-//! `save_download`) before or alongside [`init`].
+//! `cf_connect`, `oauth_loopback_start`, and desktop `pq_auth_start_login`) and
+//! `tauri_plugin_dialog::init()` (used by desktop `save_download`) before or alongside [`init`].
 //!
 //! Native provider tokens remain isolated outside IPC and are persisted only in OS keychain
 //! entries prefixed with `__character_kit_` (`cf_token` reaches `api.cloudflare.com`, `gh_token`
 //! reaches `api.github.com`, and `oauth_tokens` reach only their configured provider URL).
+//! Post-quantum session tokens (`pq_auth_*`, backed by `pq-auth-native` / `pq-auth-tauri` `v0.2.0`)
+//! stay strictly in OS keychain storage (`iOS` Protected Data Store on iOS; Keychain / Credential
+//! Manager / Secret Service on desktop), are verified with `ML-DSA-65`, and only reach HTTPS
+//! origins listed in `PluginConfig.pq_auth.allowed_origins`.
 
 pub mod commands;
 pub mod config;
 pub mod keyring_store;
+pub mod pq_auth;
 pub mod state;
 pub mod store_backend;
 
@@ -42,15 +47,68 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
     build_plugin(plugin_state)
 }
 
+pub fn init_with_pq_auth_runtime<R: Runtime>(
+    config: PluginConfig,
+    runtime: Arc<dyn pq_auth::CharacterKitPqAuthApi>,
+) -> Result<TauriPlugin<R>, String> {
+    let plugin_state = PluginState::new(config)?;
+    plugin_state.set_pq_auth_runtime(runtime);
+    build_plugin(plugin_state)
+}
+
 fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>, String> {
     Ok(Builder::new("character-kit")
-        .setup(move |app, _api| {
-            #[cfg(all(target_os = "macos", feature = "storekit2"))]
+        .setup(move |app, api| {
+            #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "storekit2"))]
             if plugin_state.config.entitlements_mode
                 == character_kit_core::entitlements::EntitlementsMode::StoreKit2
             {
                 crate::store_backend::start_storekit2_observer();
             }
+
+            #[cfg(target_os = "ios")]
+            {
+                let ios_channel = api
+                    .register_ios_plugin(pq_auth_tauri::plugin::ios_plugin_init())
+                    .map(|handle| {
+                        crate::pq_auth::SharedIosChannel(Arc::new(
+                            pq_auth_tauri::TauriIosMobileChannel::new(handle),
+                        ))
+                    })
+                    .ok();
+                if let Some(ref channel) = ios_channel {
+                    let passkey: Arc<dyn character_kit_core::pq_auth::NativePasskeyProvider> =
+                        Arc::new(pq_auth_tauri::IosPasskeyProvider::new(channel.clone()));
+                    plugin_state.set_ios_passkey_provider(passkey);
+                }
+                if plugin_state.pq_auth_runtime().is_none()
+                    && let Some(ref pq_cfg) = plugin_state.config.pq_auth
+                {
+                    let runtime = crate::pq_auth::build_runtime_for_app(
+                        app,
+                        &plugin_state.config.service_id,
+                        pq_cfg,
+                        ios_channel,
+                    )?;
+                    plugin_state.set_pq_auth_runtime(runtime);
+                }
+            }
+
+            #[cfg(not(target_os = "ios"))]
+            {
+                let _ = api;
+                if plugin_state.pq_auth_runtime().is_none()
+                    && let Some(ref pq_cfg) = plugin_state.config.pq_auth
+                {
+                    let runtime = crate::pq_auth::build_runtime_for_app(
+                        app,
+                        &plugin_state.config.service_id,
+                        pq_cfg,
+                    )?;
+                    plugin_state.set_pq_auth_runtime(runtime);
+                }
+            }
+
             app.manage(plugin_state);
             Ok(())
         })
@@ -93,6 +151,13 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
             commands::iap_purchase,
             commands::iap_restore,
             commands::character_desk_chat,
+            commands::pq_auth_start_login,
+            commands::pq_auth_session_status,
+            commands::pq_auth_logout,
+            commands::pq_auth_fetch_authenticated,
+            commands::pq_passkey_available,
+            commands::pq_passkey_register,
+            commands::pq_passkey_authenticate,
         ])
         .build())
 }

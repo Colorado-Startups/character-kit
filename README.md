@@ -215,6 +215,7 @@ Every app calls the same native commands.
 | Progress | `state_load` · `state_save` |
 | Entitlements | `iap_catalog` · `iap_entitlements` · `iap_purchase` · `iap_restore` |
 | Direct Desk | `character_desk_chat` (requires explicit `5.1.2(i)` consent for cloud BYOK; loopback Ollama at `127.0.0.1`) |
+| Post-Quantum Auth & Passkeys | `pq_auth_start_login` · `pq_auth_session_status` · `pq_auth_logout` · `pq_auth_fetch_authenticated` · `pq_passkey_available` · `pq_passkey_register` · `pq_passkey_authenticate` (`pq-auth-native` / `pq-auth-tauri` `v0.2.0`; desktop loopback PKCE; iOS `ASWebAuthenticationSession` & `ASAuthorizationController` + Protected Data Store) |
 
 ### One AI-client list
 
