@@ -98,12 +98,18 @@ test('renderSpaceTemplate defaults to private Gradio 5 ZeroGPU and bundles canon
     /token/i,
   );
 
-  // validateSpaceBundle rejects missing sdk: gradio.
+  // validateSpaceBundle rejects missing sdk: gradio and unsafe path segments.
   const badReadme = buildSpaceReadme().replace('sdk: gradio', 'sdk: docker');
   assert.throws(
     () => validateSpaceBundle(base.files.map((f) => (f.path === 'README.md' ? { ...f, content: badReadme } : f))),
     /sdk: gradio/,
   );
+  for (const badPath of ['./licence_gate.py', '.git/config', 'sub\\file.py', 'dir/', 'a//b.py']) {
+    assert.throws(
+      () => validateSpaceBundle([...base.files, { path: badPath, content: 'x' }]),
+      /Invalid Space bundle path/,
+    );
+  }
 });
 
 test('template app.py compiles and --dry-run passes licence gate with zero leaked tokens', () => {

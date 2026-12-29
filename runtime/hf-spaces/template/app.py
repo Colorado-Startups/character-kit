@@ -206,7 +206,13 @@ def enforce_licence_gate(
 
         cmd = [sys.executable, "-I", str(gate_path), str(pkg_dir), pkg_id, str(state_path), mode, "--"]
         cmd.extend(model_rows)
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
     combined = redact_secrets((proc.stdout or "") + (proc.stderr or ""))
     if proc.returncode != 0:

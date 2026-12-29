@@ -166,7 +166,15 @@ export function validateSpaceBundle(files) {
       throw new TypeError('Each Space bundle entry must have string path and content');
     }
     const cleanPath = file.path.trim();
-    if (!cleanPath || cleanPath.startsWith('/') || cleanPath.includes('..')) {
+    if (
+      !cleanPath
+      || cleanPath.length > 256
+      || cleanPath.startsWith('/')
+      || cleanPath.endsWith('/')
+      || cleanPath.includes('\\')
+      || /[\x00-\x1f\x7f]/.test(cleanPath)
+      || cleanPath.split('/').some((seg) => !seg || seg === '.' || seg === '..' || seg === '.git')
+    ) {
       throw new Error(`Invalid Space bundle path: ${cleanPath}`);
     }
     if (isModelWeightFile(cleanPath)) {
@@ -253,17 +261,6 @@ export function renderSpaceTemplate(opts = {}) {
     const baseManifest = JSON.parse(readFileSync(join(TEMPLATE_DIR, 'licences.json'), 'utf8'));
     baseManifest.package = packageId;
     licencesJson = `${JSON.stringify(baseManifest, null, 2)}\n`;
-  }
-
-  if (opts.extraFiles && Array.isArray(opts.extraFiles)) {
-    for (const extra of opts.extraFiles) {
-      if (isModelWeightFile(extra.path)) {
-        throw new Error(`Blocked model-weight file in Space bundle: ${extra.path}`);
-      }
-      if (HF_TOKEN_RE.test(extra.content)) {
-        throw new Error(`Potential Hugging Face token detected in ${extra.path}`);
-      }
-    }
   }
 
   const readme = buildSpaceReadme({
