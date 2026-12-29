@@ -60,6 +60,7 @@ flowchart LR
 | `1a.4` | `secrets` (`AllowlistStore`), `approval` (`ApprovalGate`), `net` (SSRF + DNS pin), `files` (atomic write), `state` | ✅ Merged ([PR #18](https://github.com/Colorado-Startups/character-kit/pull/18), `e4bc2a9`) |
 | `1b` | `tauri-plugin-character-kit` (`25` Tauri commands, OS `keyring`, `build.rs` ACLs, approval capability) + 3-OS `sample-app` | ✅ Merged ([PR #20](https://github.com/Colorado-Startups/character-kit/pull/20) `a715770`, [PR #21](https://github.com/Colorado-Startups/character-kit/pull/21) `502ff24`) |
 | `1c` | `store-build.yml`, `linux-build.yml`, `release.yml`, `store/templates/*`, `store/policy-check.mjs`, `bump-plan.mjs`/`bump.yml`, Linken canary | ✅ Merged ([PR #23](https://github.com/Colorado-Startups/character-kit/pull/23), [PR #24](https://github.com/Colorado-Startups/character-kit/pull/24), [PR #25](https://github.com/Colorado-Startups/character-kit/pull/25), Linken canary) |
+| `CK-8` | Multi-worker deploy primitives (`ensure_kv_namespace`, custom domain/route, `MultiWorkerBundle`, native `mint_pq_secrets`, `cf_deploy_multi`, optional `pq-auth` feature seam) | ✅ Merged |
 
 ## Locked Product & Release Decisions (`Q1` to `Q5`)
 

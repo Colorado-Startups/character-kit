@@ -387,6 +387,118 @@ impl AuthHttpTransport for ReqwestAuthHttpTransport {
     }
 }
 
+/// Non-serializable bundle of freshly minted post-quantum room auth secrets.
+///
+/// Raw values are zeroized on drop and redacted from `Debug`. Never serialize or return them
+/// to a WebView; pass only to native `cloudflare::Api::set_secrets`.
+pub struct MintedPqSecrets {
+    kid: String,
+    signing_seed_v2: Zeroizing<String>,
+    kem_private_seed_v1: Zeroizing<String>,
+    password_pepper: Zeroizing<String>,
+    verify_keys_v2_jwks: Zeroizing<String>,
+}
+
+impl fmt::Debug for MintedPqSecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MintedPqSecrets")
+            .field("kid", &self.kid)
+            .field("signing_seed_v2", &"[REDACTED]")
+            .field("kem_private_seed_v1", &"[REDACTED]")
+            .field("password_pepper", &"[REDACTED]")
+            .field("verify_keys_v2_jwks", &"[PUBLIC_JWKS]")
+            .finish()
+    }
+}
+
+/// Safe non-secret metadata describing minted PQ secrets (safe for approval UI and IPC results).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MintedPqSummary {
+    pub kid: String,
+    pub primary_secret_names: Vec<String>,
+    pub verifier_secret_names: Vec<String>,
+}
+
+impl MintedPqSecrets {
+    /// Returns the secret key/value pairs for the primary signing/auth Worker.
+    pub fn primary_secrets(&self) -> Vec<(&str, &str)> {
+        vec![
+            ("PQ_SIGNING_SEED_V2", self.signing_seed_v2.as_str()),
+            ("PQ_KEM_PRIVATE_SEED_V1", self.kem_private_seed_v1.as_str()),
+            ("PASSWORD_PEPPER", self.password_pepper.as_str()),
+        ]
+    }
+
+    /// Returns only the public JWKS verification key secret for verifier (e.g. MCP) Workers.
+    pub fn verifier_secrets(&self) -> Vec<(&str, &str)> {
+        vec![("PQ_VERIFY_KEYS_V2", self.verify_keys_v2_jwks.as_str())]
+    }
+
+    /// Returns the public JWKS JSON string (`PQ_VERIFY_KEYS_V2`).
+    pub fn verify_keys_jwks(&self) -> &str {
+        self.verify_keys_v2_jwks.as_str()
+    }
+
+    /// Returns metadata-only summary containing key id and secret names (never values).
+    pub fn public_summary(&self) -> MintedPqSummary {
+        MintedPqSummary {
+            kid: self.kid.clone(),
+            primary_secret_names: vec![
+                String::from("PQ_SIGNING_SEED_V2"),
+                String::from("PQ_KEM_PRIVATE_SEED_V1"),
+                String::from("PASSWORD_PEPPER"),
+            ],
+            verifier_secret_names: vec![String::from("PQ_VERIFY_KEYS_V2")],
+        }
+    }
+}
+
+/// Mints a fresh FIPS 204 `ML-DSA-65` signing seed, derived public JWKS (`PQ_VERIFY_KEYS_V2`),
+/// 64-byte `ML-KEM-768` private seed, and 32-byte `PASSWORD_PEPPER` using OS CSPRNG.
+pub fn mint_pq_secrets(kid: &str) -> Result<MintedPqSecrets, String> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use ml_dsa::{Keypair, MlDsa65, Seed, SigningKey};
+
+    let clean_kid = kid.trim();
+    if clean_kid.is_empty()
+        || clean_kid.len() > 64
+        || !clean_kid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(String::from("Invalid PQ signing key id (1..=64 [A-Za-z0-9_-])"));
+    }
+
+    let mut dsa_seed_bytes = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *dsa_seed_bytes).map_err(|e| format!("CSPRNG failed: {e}"))?;
+    let mut kem_seed_bytes = Zeroizing::new([0u8; 64]);
+    getrandom::fill(&mut *kem_seed_bytes).map_err(|e| format!("CSPRNG failed: {e}"))?;
+    let mut pepper_bytes = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *pepper_bytes).map_err(|e| format!("CSPRNG failed: {e}"))?;
+
+    let seed = Seed::from(*dsa_seed_bytes);
+    let sk = SigningKey::<MlDsa65>::from_seed(&seed);
+    let pub_bytes = sk.verifying_key().encode();
+    let pub_b64 = URL_SAFE_NO_PAD.encode(pub_bytes.as_slice());
+
+    let jwks = serde_json::json!({
+        "keys": [{
+            "kty": "AKP",
+            "alg": "ML-DSA-65",
+            "use": "sig",
+            "kid": clean_kid,
+            "pub": pub_b64,
+        }]
+    });
+
+    Ok(MintedPqSecrets {
+        kid: clean_kid.to_owned(),
+        signing_seed_v2: Zeroizing::new(URL_SAFE_NO_PAD.encode(*dsa_seed_bytes)),
+        kem_private_seed_v1: Zeroizing::new(URL_SAFE_NO_PAD.encode(*kem_seed_bytes)),
+        password_pepper: Zeroizing::new(URL_SAFE_NO_PAD.encode(*pepper_bytes)),
+        verify_keys_v2_jwks: Zeroizing::new(jwks.to_string()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -850,5 +962,42 @@ mod tests {
         assert!(!format!("{summary:?}").contains("rt-ios-1"));
         manager.logout().unwrap();
         assert!(!manager.session_status().unwrap().authenticated);
+    }
+
+    #[test]
+    fn mint_pq_secrets_round_trips_ml_dsa_65_jwks_and_redacts_debug() {
+        let minted = mint_pq_secrets("dsa-v2-primary").unwrap();
+        let primary = minted.primary_secrets();
+        assert_eq!(primary.len(), 3);
+        let dsa_seed_b64 = primary[0].1;
+        let kem_seed_b64 = primary[1].1;
+        let pepper_b64 = primary[2].1;
+        assert_eq!(URL_SAFE_NO_PAD.decode(dsa_seed_b64).unwrap().len(), 32);
+        assert_eq!(URL_SAFE_NO_PAD.decode(kem_seed_b64).unwrap().len(), 64);
+        assert_eq!(URL_SAFE_NO_PAD.decode(pepper_b64).unwrap().len(), 32);
+
+        let dbg = format!("{minted:?}");
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(!dbg.contains(dsa_seed_b64));
+        assert!(!dbg.contains(kem_seed_b64));
+        assert!(!dbg.contains(pepper_b64));
+
+        let verifier = minted.verifier_secrets();
+        assert_eq!(verifier.len(), 1);
+        assert_eq!(verifier[0].0, "PQ_VERIFY_KEYS_V2");
+        let jwks: serde_json::Value = serde_json::from_str(verifier[0].1).unwrap();
+        let key = &jwks["keys"][0];
+        assert_eq!(key["kty"], "AKP");
+        assert_eq!(key["alg"], "ML-DSA-65");
+        assert_eq!(key["kid"], "dsa-v2-primary");
+        let pub_raw = URL_SAFE_NO_PAD.decode(key["pub"].as_str().unwrap()).unwrap();
+        let seed_arr: [u8; 32] = URL_SAFE_NO_PAD.decode(dsa_seed_b64).unwrap().try_into().unwrap();
+        let sk = SigningKey::<MlDsa65>::from_seed(&Seed::from(seed_arr));
+        assert_eq!(pub_raw.as_slice(), sk.verifying_key().encode().as_slice());
+
+        let summary = minted.public_summary();
+        assert_eq!(summary.kid, "dsa-v2-primary");
+        assert_eq!(summary.verifier_secret_names, vec!["PQ_VERIFY_KEYS_V2"]);
+        assert!(mint_pq_secrets("bad kid!").is_err());
     }
 }

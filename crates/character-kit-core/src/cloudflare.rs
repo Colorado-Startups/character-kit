@@ -49,6 +49,39 @@ pub struct D1Database {
     pub name: String,
 }
 
+/// One Workers KV namespace record returned by Cloudflare.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvNamespace {
+    pub id: String,
+    pub title: String,
+}
+
+/// One Cloudflare DNS zone summary returned by `/zones`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Zone {
+    pub id: String,
+    pub name: String,
+}
+
+/// One Worker custom-domain attachment returned by `/workers/domains`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomDomainRecord {
+    pub id: String,
+    pub hostname: String,
+    pub service: String,
+    pub environment: String,
+    pub zone_id: String,
+}
+
+/// One Worker route returned by `/zones/{zone_id}/workers/routes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerRoute {
+    pub id: String,
+    pub pattern: String,
+    #[serde(default)]
+    pub script: Option<String>,
+}
+
 /// One ordered SQL migration applied through Cloudflare's D1 ledger (`d1_migrations`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct D1Migration {
@@ -199,7 +232,7 @@ pub fn validate_subdomain(subdomain: &str) -> Result<String, DeployError> {
     )
 }
 
-/// Validates a 36-character Cloudflare D1 database UUID.
+/// Validates a Cloudflare D1 database UUID.
 pub fn validate_d1_database_id(id: &str) -> Result<&str, DeployError> {
     let trimmed = id.trim();
     let ok = trimmed.len() == 36
@@ -227,6 +260,70 @@ pub fn validate_d1_name(name: &str) -> Result<String, DeployError> {
             "D1 database name must start with a letter or digit (max 63 chars)",
         )));
     }
+    Ok(clean.to_owned())
+}
+
+/// Validates a Cloudflare Workers KV namespace title (`1..=512`, no control characters).
+pub fn validate_kv_title(title: &str) -> Result<String, DeployError> {
+    let clean = title.trim();
+    if clean.is_empty() || clean.len() > 512 || clean.chars().any(char::is_control) {
+        return Err(DeployError::Local(String::from(
+            "KV namespace title must be 1 to 512 printable characters",
+        )));
+    }
+    Ok(clean.to_owned())
+}
+
+/// Validates a 32-hex-digit Cloudflare zone ID.
+pub fn validate_zone_id(id: &str) -> Result<&str, DeployError> {
+    let trimmed = id.trim();
+    if trimmed.len() == 32 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(trimmed)
+    } else {
+        Err(DeployError::Local(String::from("Invalid Cloudflare zone ID format")))
+    }
+}
+
+/// Validates and lowercases a DNS hostname (`a.example.com`), rejecting schemes, paths, and ports.
+pub fn validate_hostname(host: &str) -> Result<String, DeployError> {
+    let clean = host.trim().to_ascii_lowercase();
+    if clean.len() > 253
+        || !clean.contains('.')
+        || clean.starts_with('.')
+        || clean.ends_with('.')
+        || clean.contains("://")
+        || clean.contains('/')
+        || clean.contains(':')
+        || clean.chars().any(char::is_whitespace)
+    {
+        return Err(DeployError::Local(String::from("Invalid Cloudflare hostname")));
+    }
+    for label in clean.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(DeployError::Local(String::from("Invalid Cloudflare hostname")));
+        }
+    }
+    Ok(clean)
+}
+
+/// Validates a Worker route pattern (`host/path*`), rejecting schemes and whitespace.
+pub fn validate_route_pattern(pattern: &str) -> Result<String, DeployError> {
+    let clean = pattern.trim();
+    if clean.is_empty()
+        || clean.len() > 512
+        || clean.contains("://")
+        || clean.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(DeployError::Local(String::from("Invalid Cloudflare Worker route pattern")));
+    }
+    let host_part = clean.split('/').next().unwrap_or("");
+    let host_check = host_part.trim_start_matches("*.");
+    validate_hostname(host_check)?;
     Ok(clean.to_owned())
 }
 
@@ -1021,6 +1118,198 @@ impl<'a> Api<'a> {
                 .await?;
         }
         Ok(bucket)
+    }
+
+    /// Lists Workers KV namespaces on `account_id`, paging across all result pages.
+    pub async fn list_kv_namespaces(
+        &self,
+        account_id: &str,
+    ) -> Result<Vec<KvNamespace>, DeployError> {
+        let acct = validate_account_id(account_id)?;
+        let mut items = Vec::new();
+        for page in 1..=MAX_ACCOUNT_PAGES {
+            let (status, answer) = self
+                .send(
+                    Method::GET,
+                    &format!("/accounts/{acct}/storage/kv/namespaces?per_page=100&page={page}"),
+                    None,
+                    None,
+                )
+                .await?;
+            let total_pages =
+                answer.as_ref().and_then(|a| a["result_info"]["total_pages"].as_u64());
+            let page_value = self.decode_result(status, answer, None)?;
+            let batch: Vec<KvNamespace> = serde_json::from_value(page_value)
+                .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))?;
+            let is_last = total_pages.map_or(batch.len() < 100, |total| page >= total);
+            items.extend(batch);
+            if is_last {
+                break;
+            }
+        }
+        Ok(items)
+    }
+
+    /// Looks up a Workers KV namespace by exact title without creating one.
+    pub async fn find_kv_namespace(
+        &self,
+        account_id: &str,
+        title: &str,
+    ) -> Result<Option<KvNamespace>, DeployError> {
+        let clean = validate_kv_title(title)?;
+        let all = self.list_kv_namespaces(account_id).await?;
+        Ok(all.into_iter().find(|ns| ns.title == clean))
+    }
+
+    /// Returns the Workers KV namespace titled `title`, creating it if missing.
+    pub async fn ensure_kv_namespace(
+        &self,
+        account_id: &str,
+        title: &str,
+    ) -> Result<KvNamespace, DeployError> {
+        let acct = validate_account_id(account_id)?;
+        let clean = validate_kv_title(title)?;
+        if let Some(found) = self.find_kv_namespace(acct, &clean).await? {
+            return Ok(found);
+        }
+        let body = json_body(&json!({ "title": clean }))?;
+        match self
+            .call(
+                Method::POST,
+                &format!("/accounts/{acct}/storage/kv/namespaces"),
+                Some(body),
+                None,
+            )
+            .await
+        {
+            Ok(val) => serde_json::from_value(val)
+                .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None))),
+            Err(DeployError::Refused(msg))
+                if msg.to_ascii_lowercase().contains("already exists") =>
+            {
+                self.find_kv_namespace(acct, &clean).await?.ok_or(DeployError::Refused(msg))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Finds the longest-suffix matching DNS zone serving `hostname` within `account_id`.
+    pub async fn find_zone_for_hostname(
+        &self,
+        account_id: &str,
+        hostname: &str,
+    ) -> Result<Zone, DeployError> {
+        let acct = validate_account_id(account_id)?;
+        let host = validate_hostname(hostname)?;
+        let mut zones: Vec<(Zone, String)> = Vec::new();
+        for page in 1..=MAX_ACCOUNT_PAGES {
+            let (status, answer) = self
+                .send(
+                    Method::GET,
+                    &format!("/zones?account.id={acct}&per_page=50&page={page}"),
+                    None,
+                    None,
+                )
+                .await?;
+            let total_pages =
+                answer.as_ref().and_then(|a| a["result_info"]["total_pages"].as_u64());
+            let page_value = self.decode_result(status, answer, None)?;
+            let batch = page_value.as_array().ok_or_else(|| {
+                DeployError::Network(String::from("Cloudflare /zones returned non-array result"))
+            })?;
+            for entry in batch {
+                let id = entry["id"].as_str().unwrap_or("").to_owned();
+                let name = entry["name"].as_str().unwrap_or("").to_ascii_lowercase();
+                let owner_id = entry["account"]["id"].as_str().unwrap_or("").to_owned();
+                if !id.is_empty() && !name.is_empty() {
+                    zones.push((Zone { id, name }, owner_id));
+                }
+            }
+            let is_last = total_pages.map_or(batch.len() < 50, |total| page >= total);
+            if is_last {
+                break;
+            }
+        }
+        let matched = zones
+            .into_iter()
+            .filter(|(z, _)| host == z.name || host.ends_with(&format!(".{}", z.name)))
+            .max_by_key(|(z, _)| z.name.len())
+            .ok_or_else(|| {
+                DeployError::Refused(format!("No Cloudflare zone in account serves {host}"))
+            })?;
+        if matched.1 != acct {
+            return Err(DeployError::Refused(String::from(
+                "Matched Cloudflare zone does not belong to target account",
+            )));
+        }
+        Ok(matched.0)
+    }
+
+    /// Attaches a Worker custom domain via `PUT /accounts/{account_id}/workers/domains`.
+    pub async fn attach_custom_domain(
+        &self,
+        account_id: &str,
+        zone_id: &str,
+        hostname: &str,
+        service: &str,
+        environment: &str,
+    ) -> Result<CustomDomainRecord, DeployError> {
+        let acct = validate_account_id(account_id)?;
+        let zone = validate_zone_id(zone_id)?;
+        let host = validate_hostname(hostname)?;
+        let svc = validate_script_name(service)?;
+        let env_clean = environment.trim();
+        if env_clean.is_empty()
+            || env_clean.len() > 64
+            || !env_clean.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(DeployError::Local(String::from("Invalid Worker environment name")));
+        }
+        let body = json_body(&json!({
+            "hostname": host,
+            "service": svc,
+            "environment": env_clean,
+            "zone_id": zone,
+        }))?;
+        let val = self
+            .call(Method::PUT, &format!("/accounts/{acct}/workers/domains"), Some(body), None)
+            .await?;
+        serde_json::from_value(val)
+            .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
+    }
+
+    /// Attaches or updates a Worker route on `zone_id` matching `pattern`.
+    pub async fn attach_route(
+        &self,
+        zone_id: &str,
+        pattern: &str,
+        script: &str,
+    ) -> Result<WorkerRoute, DeployError> {
+        let zone = validate_zone_id(zone_id)?;
+        let pat = validate_route_pattern(pattern)?;
+        let clean_script = validate_script_name(script)?;
+        let existing_val =
+            self.call(Method::GET, &format!("/zones/{zone}/workers/routes"), None, None).await?;
+        let existing: Vec<WorkerRoute> = serde_json::from_value(existing_val)
+            .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))?;
+        let body = json_body(&json!({
+            "pattern": pat,
+            "script": clean_script,
+        }))?;
+        let val = if let Some(found) = existing.into_iter().find(|r| r.pattern == pat) {
+            self.call(
+                Method::PUT,
+                &format!("/zones/{zone}/workers/routes/{}", found.id),
+                Some(body),
+                None,
+            )
+            .await?
+        } else {
+            self.call(Method::POST, &format!("/zones/{zone}/workers/routes"), Some(body), None)
+                .await?
+        };
+        serde_json::from_value(val)
+            .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))
     }
 
     /// Publishes static assets using Cloudflare's direct-upload assets session API, returning the
@@ -1951,6 +2240,87 @@ mod tests {
                 api.remove_script(ACCOUNT, "demo").await,
                 Err(DeployError::Refused(_))
             ));
+            handle.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn ensure_kv_namespace_reuses_or_creates_and_validates() {
+        run(async {
+            let replies = vec![
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"id":"kv-1","title":"existing"}],"result_info":{"total_pages":1}}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"id":"kv-1","title":"existing"}],"result_info":{"total_pages":1}}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":{"id":"kv-2","title":"fresh"}}"#,
+                ),
+            ];
+            let (base, _, handle) = mock_server(replies).await;
+            let http = reqwest::Client::new();
+            let api = fast_api(&http, &base);
+            let reused = api.ensure_kv_namespace(ACCOUNT, "existing").await.unwrap();
+            assert_eq!(reused.id, "kv-1");
+            let created = api.ensure_kv_namespace(ACCOUNT, "fresh").await.unwrap();
+            assert_eq!(created.id, "kv-2");
+            assert!(validate_kv_title("  ").is_err());
+            handle.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn find_zone_custom_domain_and_route_work_and_guard_account() {
+        run(async {
+            let zone_id = "c".repeat(32);
+            let replies = vec![
+                MockReply::json(
+                    "200 OK",
+                    format!(
+                        r#"{{"success":true,"result":[{{"id":"{zone_id}","name":"example.test","account":{{"id":"{ACCOUNT}"}}}}],"result_info":{{"total_pages":1}}}}"#
+                    ),
+                ),
+                MockReply::json(
+                    "200 OK",
+                    format!(
+                        r#"{{"success":true,"result":{{"id":"dom-1","hostname":"app.example.test","service":"demo","environment":"production","zone_id":"{zone_id}"}}}}"#
+                    ),
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"id":"rt-1","pattern":"api.example.test/*","script":"old"}]}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":{"id":"rt-1","pattern":"api.example.test/*","script":"demo"}}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    format!(
+                        r#"{{"success":true,"result":[{{"id":"{zone_id}","name":"example.test","account":{{"id":"{}"}}}}],"result_info":{{"total_pages":1}}}}"#,
+                        "d".repeat(32)
+                    ),
+                ),
+            ];
+            let (base, _, handle) = mock_server(replies).await;
+            let http = reqwest::Client::new();
+            let api = fast_api(&http, &base);
+            let zone = api.find_zone_for_hostname(ACCOUNT, "app.example.test").await.unwrap();
+            assert_eq!(zone.id, zone_id);
+            let dom = api
+                .attach_custom_domain(ACCOUNT, &zone_id, "app.example.test", "demo", "production")
+                .await
+                .unwrap();
+            assert_eq!(dom.service, "demo");
+            let rt = api.attach_route(&zone_id, "api.example.test/*", "demo").await.unwrap();
+            assert_eq!(rt.script.as_deref(), Some("demo"));
+            assert!(api.find_zone_for_hostname(ACCOUNT, "app.example.test").await.is_err());
+            assert!(validate_hostname("https://bad.example.test").is_err());
+            assert!(validate_route_pattern("https://bad.example.test/*").is_err());
             handle.await.unwrap();
         });
     }

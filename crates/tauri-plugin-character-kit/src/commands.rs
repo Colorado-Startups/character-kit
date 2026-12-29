@@ -18,9 +18,32 @@ use character_kit_core::{
     },
     state::StateStore,
 };
+#[cfg(feature = "pq-auth")]
 use pq_auth_tauri::{
     AuthenticatedFetchRequest, AuthenticatedFetchResponse, IpcError, LogoutResponse,
 };
+#[cfg(not(feature = "pq-auth"))]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpcError {
+    pub code: String,
+    pub message: String,
+}
+#[cfg(not(feature = "pq-auth"))]
+impl IpcError {
+    pub fn new(code: &str, message: &str) -> Self {
+        Self { code: code.to_owned(), message: message.to_owned() }
+    }
+}
+#[cfg(not(feature = "pq-auth"))]
+#[derive(Debug, Clone, Deserialize)]
+pub struct AuthenticatedFetchRequest {}
+#[cfg(not(feature = "pq-auth"))]
+#[derive(Debug, Clone, Serialize)]
+pub struct AuthenticatedFetchResponse {}
+#[cfg(not(feature = "pq-auth"))]
+#[derive(Debug, Clone, Serialize)]
+pub struct LogoutResponse {}
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
@@ -474,6 +497,370 @@ pub async fn cf_deploy<R: Runtime>(
         workers_ai_binding: effective_ai_binding,
         artifacts_bindings: effective_artifacts_bindings,
         applied_secrets,
+    })
+}
+
+/// One Worker deployment target inside [`CfDeployMultiRequest`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfDeployMultiWorkerSpec {
+    pub role: String,
+    pub script_name: String,
+    pub bundle_key: String,
+    #[serde(default)]
+    pub custom_domain: Option<String>,
+    #[serde(default)]
+    pub route_pattern: Option<String>,
+    #[serde(default)]
+    pub health_path: Option<String>,
+    #[serde(default)]
+    pub kv_bindings: Vec<bundle::KvBinding>,
+    #[serde(default)]
+    pub r2_bindings: Vec<bundle::R2Binding>,
+    #[serde(default)]
+    pub workers_ai_binding: Option<String>,
+    #[serde(default)]
+    pub artifacts_bindings: Vec<bundle::ArtifactsBinding>,
+    #[serde(default)]
+    pub secret_keys: Vec<String>,
+    #[serde(default)]
+    pub receives_pq_signing_secrets: bool,
+    #[serde(default)]
+    pub receives_pq_verify_keys: bool,
+}
+
+/// Request payload for `cf_deploy_multi`: orchestrates multiple Workers under one approval digest.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfDeployMultiRequest {
+    pub account_id: Option<String>,
+    pub subdomain: Option<String>,
+    #[serde(default)]
+    pub d1_name: Option<String>,
+    #[serde(default)]
+    pub kv_titles: Vec<String>,
+    #[serde(default)]
+    pub r2_buckets: Vec<String>,
+    #[serde(default)]
+    pub mint_pq_secrets: bool,
+    #[serde(default)]
+    pub pq_key_id: Option<String>,
+    #[serde(default)]
+    pub adding_crons: usize,
+    pub workers: Vec<CfDeployMultiWorkerSpec>,
+}
+
+/// Per-worker metadata returned by `cf_deploy_multi` (never carries secret values).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfDeployMultiWorkerResult {
+    pub role: String,
+    pub script_name: String,
+    pub url: String,
+    pub applied_secrets: Vec<String>,
+}
+
+/// Result returned by `cf_deploy_multi`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfDeployMultiResult {
+    pub account_id: String,
+    pub d1_id: Option<String>,
+    pub kv_namespaces: Vec<cloudflare::KvNamespace>,
+    pub r2_buckets: Vec<String>,
+    pub workers: Vec<CfDeployMultiWorkerResult>,
+}
+
+#[tauri::command]
+pub async fn cf_deploy_multi<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PluginState>,
+    req: CfDeployMultiRequest,
+) -> Result<CfDeployMultiResult, String> {
+    if req.workers.is_empty() {
+        return Err(String::from("Multi-worker deploy requires at least one worker"));
+    }
+    let clean_d1_name = req
+        .d1_name
+        .as_deref()
+        .map(cloudflare::validate_d1_name)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let mut clean_kv_titles = Vec::with_capacity(req.kv_titles.len());
+    for title in &req.kv_titles {
+        clean_kv_titles.push(cloudflare::validate_kv_title(title).map_err(|e| e.to_string())?);
+    }
+    let mut clean_r2_buckets = Vec::with_capacity(req.r2_buckets.len());
+    for bucket in &req.r2_buckets {
+        clean_r2_buckets
+            .push(cloudflare::validate_r2_bucket_name(bucket).map_err(|e| e.to_string())?);
+    }
+
+    let pq_kid = req.pq_key_id.as_deref().unwrap_or("dsa-v2-primary").trim().to_owned();
+    if req.mint_pq_secrets
+        && (pq_kid.is_empty()
+            || pq_kid.len() > 64
+            || !pq_kid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    {
+        return Err(String::from("Invalid PQ signing key id"));
+    }
+
+    struct PreparedWorker<'a> {
+        spec: &'a CfDeployMultiWorkerSpec,
+        script: String,
+        bundle: Bundle,
+        ai_binding: Option<String>,
+        artifacts: Vec<bundle::ArtifactsBinding>,
+        pairs: Vec<(String, String)>,
+    }
+
+    let mut prepared: Vec<PreparedWorker<'_>> = Vec::with_capacity(req.workers.len());
+    let mut worker_summaries = Vec::with_capacity(req.workers.len());
+    let mut manifest_targets = Vec::with_capacity(req.workers.len());
+    let mut has_any_ai = false;
+
+    for spec in &req.workers {
+        let clean_script =
+            cloudflare::validate_script_name(&spec.script_name).map_err(|e| e.to_string())?;
+        let bundle_raw = resolve_bundle_raw(&state.config, Some(&spec.bundle_key))?;
+        let bundle = Bundle::from_json(bundle_raw).map_err(|e| e.to_string())?;
+        let ai_binding = resolve_workers_ai_binding(&bundle, spec.workers_ai_binding.as_deref())?;
+        if ai_binding.is_some() {
+            has_any_ai = true;
+        }
+        let artifacts = resolve_artifacts_bindings(&bundle, &spec.artifacts_bindings)?;
+        if let Some(ref host) = spec.custom_domain {
+            cloudflare::validate_hostname(host).map_err(|e| e.to_string())?;
+        }
+        if let Some(ref pat) = spec.route_pattern {
+            cloudflare::validate_route_pattern(pat).map_err(|e| e.to_string())?;
+        }
+        if let Some(ref hp) = spec.health_path {
+            cloudflare::validate_health_path(Some(hp)).map_err(|e| e.to_string())?;
+        }
+        let mut pairs = Vec::with_capacity(spec.secret_keys.len());
+        for key in &spec.secret_keys {
+            cloudflare::validate_secret_name(key).map_err(|e| e.to_string())?;
+            let val = state
+                .secrets
+                .get(&state.config.service_id, key)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Secret {key} is not set yet"))?;
+            pairs.push((key.clone(), val));
+        }
+        bundle
+            .form_with_extended_bindings(
+                clean_d1_name.as_ref().map(|_| "00000000-0000-4000-8000-000000000000"),
+                ai_binding.as_deref(),
+                &artifacts,
+                &spec.kv_bindings,
+                &spec.r2_bindings,
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut planned_secret_names: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
+        if req.mint_pq_secrets && spec.receives_pq_signing_secrets {
+            for s in ["PQ_SIGNING_SEED_V2", "PQ_KEM_PRIVATE_SEED_V1", "PASSWORD_PEPPER"] {
+                planned_secret_names.push(String::from(s));
+            }
+        }
+        if req.mint_pq_secrets && spec.receives_pq_verify_keys {
+            planned_secret_names.push(String::from("PQ_VERIFY_KEYS_V2"));
+        }
+        worker_summaries.push(json!({
+            "role": spec.role,
+            "scriptName": clean_script,
+            "manifestSha256": bundle.manifest_sha256,
+            "customDomain": spec.custom_domain,
+            "routePattern": spec.route_pattern,
+            "kvBindings": spec.kv_bindings,
+            "r2Bindings": spec.r2_bindings,
+            "workersAiBinding": ai_binding,
+            "artifactsBindings": artifacts,
+            "secretNames": planned_secret_names,
+        }));
+        manifest_targets.push(bundle::MultiWorkerTarget {
+            role: spec.role.clone(),
+            script_name: clean_script.clone(),
+            bundle: bundle.clone(),
+            custom_domain: spec.custom_domain.clone(),
+            route_pattern: spec.route_pattern.clone(),
+            health_path: spec.health_path.clone(),
+            kv_bindings: spec.kv_bindings.clone(),
+            r2_bindings: spec.r2_bindings.clone(),
+            secret_keys: spec.secret_keys.clone(),
+            receives_pq_signing_secrets: spec.receives_pq_signing_secrets,
+            receives_pq_verify_keys: spec.receives_pq_verify_keys,
+        });
+        prepared.push(PreparedWorker {
+            spec,
+            script: clean_script,
+            bundle,
+            ai_binding,
+            artifacts,
+            pairs,
+        });
+    }
+
+    let manifest_sha256 = bundle::MultiWorkerBundle::compute_manifest_sha256(&manifest_targets);
+    let multi = bundle::MultiWorkerBundle { workers: manifest_targets, manifest_sha256 };
+    multi.verify().map_err(|e| e.to_string())?;
+
+    let bearer = state.cf_bearer()?;
+    let api = cloudflare::Api::new(&state.http, &bearer);
+    let acct = match req.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => cloudflare::validate_account_id(id).map_err(|e| e.to_string())?.to_owned(),
+        None => {
+            api.account_for_subdomain(req.subdomain.as_deref()).await.map_err(|e| e.to_string())?
+        }
+    };
+    let mut existing_count = 0usize;
+    for item in &prepared {
+        if api.script_exists(&acct, &item.script).await.map_err(|e| e.to_string())? {
+            existing_count += 1;
+        }
+    }
+    let existing_d1 = match clean_d1_name.as_deref() {
+        Some(name) => api.find_d1(&acct, name).await.map_err(|e| e.to_string())?,
+        None => None,
+    };
+    let mut limits = api
+        .check_free_plan_limits(
+            &acct,
+            existing_count < prepared.len(),
+            clean_d1_name.is_some() && existing_d1.is_none(),
+            req.adding_crons,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    if has_any_ai {
+        limits.warnings.push(String::from(WORKERS_AI_BILLING_WARNING));
+    }
+    let summary = json!({
+        "action": "cf_deploy_multi",
+        "accountId": acct,
+        "manifestSha256": multi.manifest_sha256,
+        "d1DatabaseName": clean_d1_name,
+        "kvTitles": clean_kv_titles,
+        "r2Buckets": clean_r2_buckets,
+        "mintPqSecrets": req.mint_pq_secrets,
+        "workers": worker_summaries,
+        "warnings": limits.warnings,
+    });
+    state.request_approval(&app, "Approve Multi-Worker Cloudflare Deploy", &summary).await?;
+
+    let fresh_bearer = state.cf_bearer()?;
+    let api = cloudflare::Api::new(&state.http, &fresh_bearer);
+
+    let d1_id = match clean_d1_name.as_deref() {
+        Some(name) => {
+            Some(api.ensure_d1_database(&acct, name).await.map_err(|e| e.to_string())?.uuid)
+        }
+        None => None,
+    };
+    let mut provisioned_kv = Vec::with_capacity(clean_kv_titles.len());
+    for title in &clean_kv_titles {
+        provisioned_kv
+            .push(api.ensure_kv_namespace(&acct, title).await.map_err(|e| e.to_string())?);
+    }
+    let mut provisioned_r2 = Vec::with_capacity(clean_r2_buckets.len());
+    for bucket in &clean_r2_buckets {
+        provisioned_r2.push(api.ensure_r2_bucket(&acct, bucket).await.map_err(|e| e.to_string())?);
+    }
+
+    let minted_pq = if req.mint_pq_secrets {
+        Some(character_kit_core::pq_auth::mint_pq_secrets(&pq_kid)?)
+    } else {
+        None
+    };
+
+    let mut results = Vec::with_capacity(prepared.len());
+    for PreparedWorker { spec, script: clean_script, bundle, ai_binding, artifacts, pairs } in
+        prepared
+    {
+        if let Some(ref uuid) = d1_id
+            && !bundle.migrations.is_empty()
+        {
+            api.apply_d1_migrations(&acct, uuid, &bundle.migration_plan())
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let (content_type, body) = bundle
+            .form_with_extended_bindings(
+                d1_id.as_deref(),
+                ai_binding.as_deref(),
+                &artifacts,
+                &spec.kv_bindings,
+                &spec.r2_bindings,
+            )
+            .map_err(|e| e.to_string())?;
+        api.upload_script(&acct, &clean_script, &content_type, body)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut secret_refs: Vec<(&str, &str)> =
+            pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        if let Some(ref pq) = minted_pq {
+            if spec.receives_pq_signing_secrets {
+                secret_refs.extend(pq.primary_secrets());
+            }
+            if spec.receives_pq_verify_keys {
+                secret_refs.extend(pq.verifier_secrets());
+            }
+        }
+        let applied_secrets = if secret_refs.is_empty() {
+            Vec::new()
+        } else {
+            api.set_secrets(&acct, &clean_script, &secret_refs)
+                .await
+                .map_err(|e| cloudflare::half_done("app-secret")(e).to_string())?
+        };
+
+        let url = if let Some(ref host) = spec.custom_domain {
+            let zone = api.find_zone_for_hostname(&acct, host).await.map_err(|e| e.to_string())?;
+            api.attach_custom_domain(&acct, &zone.id, host, &clean_script, "production")
+                .await
+                .map_err(|e| cloudflare::half_done("address")(e).to_string())?;
+            format!("https://{}", host.trim().to_ascii_lowercase())
+        } else if let Some(ref pat) = spec.route_pattern {
+            let host = pat.split('/').next().unwrap_or(pat).trim_start_matches("*.");
+            let zone = api.find_zone_for_hostname(&acct, host).await.map_err(|e| e.to_string())?;
+            api.attach_route(&zone.id, pat, &clean_script)
+                .await
+                .map_err(|e| cloudflare::half_done("address")(e).to_string())?;
+            format!("https://{host}")
+        } else {
+            api.enable_subdomain(&acct, &clean_script)
+                .await
+                .map_err(|e| cloudflare::half_done("address")(e).to_string())?
+        };
+
+        if let Some(ref raw_hp) = spec.health_path {
+            let hp = cloudflare::validate_health_path(Some(raw_hp)).map_err(|e| e.to_string())?;
+            cloudflare::wait_for_health(
+                &state.http,
+                &url,
+                &hp,
+                None,
+                HEALTH_WAIT_TRIES,
+                HEALTH_WAIT_GAP,
+            )
+            .await?;
+        }
+        results.push(CfDeployMultiWorkerResult {
+            role: spec.role.clone(),
+            script_name: clean_script,
+            url,
+            applied_secrets,
+        });
+    }
+
+    Ok(CfDeployMultiResult {
+        account_id: acct,
+        d1_id,
+        kv_namespaces: provisioned_kv,
+        r2_buckets: provisioned_r2,
+        workers: results,
     })
 }
 
@@ -985,6 +1372,7 @@ pub async fn character_desk_chat(
     execute_character_desk_chat(&state, req).await
 }
 
+#[cfg(feature = "pq-auth")]
 fn require_pq_auth_runtime(
     state: &State<'_, PluginState>,
 ) -> Result<std::sync::Arc<dyn crate::pq_auth::CharacterKitPqAuthApi>, IpcError> {
@@ -996,6 +1384,7 @@ fn require_pq_auth_runtime(
     })
 }
 
+#[cfg(feature = "pq-auth")]
 async fn run_pq_blocking<T, F>(op: F) -> Result<T, IpcError>
 where
     T: Send + 'static,
@@ -1006,26 +1395,55 @@ where
         .map_err(|_| IpcError::new("runtime_error", "post-quantum auth task execution failed"))?
 }
 
+#[cfg(not(feature = "pq-auth"))]
+fn pq_auth_disabled() -> IpcError {
+    IpcError::new("feature_disabled", "pq-auth feature is disabled in this build")
+}
+
 #[tauri::command]
 pub async fn pq_auth_start_login(
     state: State<'_, PluginState>,
 ) -> Result<SessionSummary, IpcError> {
-    let runtime = require_pq_auth_runtime(&state)?;
-    run_pq_blocking(move || runtime.pq_auth_start_login()).await
+    #[cfg(feature = "pq-auth")]
+    {
+        let runtime = require_pq_auth_runtime(&state)?;
+        run_pq_blocking(move || runtime.pq_auth_start_login()).await
+    }
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = state;
+        Err(pq_auth_disabled())
+    }
 }
 
 #[tauri::command]
 pub async fn pq_auth_session_status(
     state: State<'_, PluginState>,
 ) -> Result<SessionSummary, IpcError> {
-    let runtime = require_pq_auth_runtime(&state)?;
-    run_pq_blocking(move || runtime.pq_auth_session_status()).await
+    #[cfg(feature = "pq-auth")]
+    {
+        let runtime = require_pq_auth_runtime(&state)?;
+        run_pq_blocking(move || runtime.pq_auth_session_status()).await
+    }
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = state;
+        Err(pq_auth_disabled())
+    }
 }
 
 #[tauri::command]
 pub async fn pq_auth_logout(state: State<'_, PluginState>) -> Result<LogoutResponse, IpcError> {
-    let runtime = require_pq_auth_runtime(&state)?;
-    run_pq_blocking(move || runtime.pq_auth_logout()).await
+    #[cfg(feature = "pq-auth")]
+    {
+        let runtime = require_pq_auth_runtime(&state)?;
+        run_pq_blocking(move || runtime.pq_auth_logout()).await
+    }
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = state;
+        Err(pq_auth_disabled())
+    }
 }
 
 #[tauri::command]
@@ -1033,20 +1451,36 @@ pub async fn pq_auth_fetch_authenticated(
     state: State<'_, PluginState>,
     request: AuthenticatedFetchRequest,
 ) -> Result<AuthenticatedFetchResponse, IpcError> {
-    let runtime = require_pq_auth_runtime(&state)?;
-    run_pq_blocking(move || runtime.pq_auth_fetch_authenticated(request)).await
+    #[cfg(feature = "pq-auth")]
+    {
+        let runtime = require_pq_auth_runtime(&state)?;
+        run_pq_blocking(move || runtime.pq_auth_fetch_authenticated(request)).await
+    }
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = (state, request);
+        Err(pq_auth_disabled())
+    }
 }
 
 #[tauri::command]
 pub async fn pq_passkey_available(state: State<'_, PluginState>) -> Result<bool, IpcError> {
-    if let Some(runtime) = state.pq_auth_runtime() {
-        return run_pq_blocking(move || Ok(runtime.pq_passkey_available())).await;
+    #[cfg(feature = "pq-auth")]
+    {
+        if let Some(runtime) = state.pq_auth_runtime() {
+            return run_pq_blocking(move || Ok(runtime.pq_passkey_available())).await;
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(provider) = state.ios_passkey_provider() {
+            return run_pq_blocking(move || Ok(provider.is_available())).await;
+        }
+        Ok(false)
     }
-    #[cfg(target_os = "ios")]
-    if let Some(provider) = state.ios_passkey_provider() {
-        return run_pq_blocking(move || Ok(provider.is_available())).await;
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = state;
+        Ok(false)
     }
-    Ok(false)
 }
 
 #[tauri::command]
@@ -1054,24 +1488,32 @@ pub async fn pq_passkey_register(
     state: State<'_, PluginState>,
     options: PublicKeyCredentialCreationOptionsJson,
 ) -> Result<RegistrationResponseJson, IpcError> {
-    if let Some(runtime) = state.pq_auth_runtime() {
-        return run_pq_blocking(move || runtime.pq_passkey_register(&options)).await;
+    #[cfg(feature = "pq-auth")]
+    {
+        if let Some(runtime) = state.pq_auth_runtime() {
+            return run_pq_blocking(move || runtime.pq_passkey_register(&options)).await;
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(provider) = state.ios_passkey_provider() {
+            return run_pq_blocking(move || {
+                character_kit_core::pq_auth::NativePasskeyProvider::register_passkey(
+                    provider.as_ref(),
+                    &options,
+                )
+                .map_err(crate::pq_auth::passkey_error_to_ipc)
+            })
+            .await;
+        }
+        Err(IpcError::new(
+            "not_supported",
+            "Native passkey provider is not configured on this platform",
+        ))
     }
-    #[cfg(target_os = "ios")]
-    if let Some(provider) = state.ios_passkey_provider() {
-        return run_pq_blocking(move || {
-            character_kit_core::pq_auth::NativePasskeyProvider::register_passkey(
-                provider.as_ref(),
-                &options,
-            )
-            .map_err(crate::pq_auth::passkey_error_to_ipc)
-        })
-        .await;
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = (state, options);
+        Err(pq_auth_disabled())
     }
-    Err(IpcError::new(
-        "not_supported",
-        "Native passkey provider is not configured on this platform",
-    ))
 }
 
 #[tauri::command]
@@ -1079,24 +1521,32 @@ pub async fn pq_passkey_authenticate(
     state: State<'_, PluginState>,
     options: PublicKeyCredentialRequestOptionsJson,
 ) -> Result<AuthenticationResponseJson, IpcError> {
-    if let Some(runtime) = state.pq_auth_runtime() {
-        return run_pq_blocking(move || runtime.pq_passkey_authenticate(&options)).await;
+    #[cfg(feature = "pq-auth")]
+    {
+        if let Some(runtime) = state.pq_auth_runtime() {
+            return run_pq_blocking(move || runtime.pq_passkey_authenticate(&options)).await;
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(provider) = state.ios_passkey_provider() {
+            return run_pq_blocking(move || {
+                character_kit_core::pq_auth::NativePasskeyProvider::authenticate_passkey(
+                    provider.as_ref(),
+                    &options,
+                )
+                .map_err(crate::pq_auth::passkey_error_to_ipc)
+            })
+            .await;
+        }
+        Err(IpcError::new(
+            "not_supported",
+            "Native passkey provider is not configured on this platform",
+        ))
     }
-    #[cfg(target_os = "ios")]
-    if let Some(provider) = state.ios_passkey_provider() {
-        return run_pq_blocking(move || {
-            character_kit_core::pq_auth::NativePasskeyProvider::authenticate_passkey(
-                provider.as_ref(),
-                &options,
-            )
-            .map_err(crate::pq_auth::passkey_error_to_ipc)
-        })
-        .await;
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = (state, options);
+        Err(pq_auth_disabled())
     }
-    Err(IpcError::new(
-        "not_supported",
-        "Native passkey provider is not configured on this platform",
-    ))
 }
 
 #[cfg(test)]

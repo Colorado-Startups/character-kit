@@ -12,6 +12,7 @@ permissions = [
   "allow-cf-disconnect",
   "allow-cf-accounts",
   "allow-cf-deploy",
+  "allow-cf-deploy-multi",
   "allow-cf-set-secrets",
   "allow-cf-remove",
   "allow-gh-device-start",

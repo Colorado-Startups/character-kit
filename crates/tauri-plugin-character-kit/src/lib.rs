@@ -15,6 +15,7 @@
 pub mod commands;
 pub mod config;
 pub mod keyring_store;
+#[cfg(feature = "pq-auth")]
 pub mod pq_auth;
 pub mod state;
 pub mod store_backend;
@@ -47,6 +48,7 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
     build_plugin(plugin_state)
 }
 
+#[cfg(feature = "pq-auth")]
 pub fn init_with_pq_auth_runtime<R: Runtime>(
     config: PluginConfig,
     runtime: Arc<dyn pq_auth::CharacterKitPqAuthApi>,
@@ -66,7 +68,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                 crate::store_backend::start_storekit2_observer();
             }
 
-            #[cfg(target_os = "ios")]
+            #[cfg(all(target_os = "ios", feature = "pq-auth"))]
             {
                 let (ios_channel, ios_plugin_err) =
                     match api.register_ios_plugin(pq_auth_tauri::plugin::ios_plugin_init()) {
@@ -104,7 +106,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                 }
             }
 
-            #[cfg(not(target_os = "ios"))]
+            #[cfg(all(not(target_os = "ios"), feature = "pq-auth"))]
             {
                 let _ = api;
                 if plugin_state.pq_auth_runtime().is_none()
@@ -118,6 +120,9 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                     plugin_state.set_pq_auth_runtime(runtime);
                 }
             }
+
+            #[cfg(not(feature = "pq-auth"))]
+            let _ = api;
 
             app.manage(plugin_state);
             Ok(())
@@ -142,6 +147,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
             commands::cf_disconnect,
             commands::cf_accounts,
             commands::cf_deploy,
+            commands::cf_deploy_multi,
             commands::cf_set_secrets,
             commands::cf_remove,
             commands::gh_device_start,

@@ -207,6 +207,141 @@ fn push_unique_artifacts_binding(
     Ok(())
 }
 
+/// One Workers KV namespace binding injected into Worker upload metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvBinding {
+    pub name: String,
+    pub namespace_id: String,
+}
+
+/// One R2 bucket binding injected into Worker upload metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct R2Binding {
+    pub name: String,
+    pub bucket_name: String,
+}
+
+/// Validates a KV namespace binding (`name` and non-empty hex `namespace_id`).
+pub fn validate_kv_binding(name: &str, namespace_id: &str) -> Result<KvBinding, BundleError> {
+    let clean_name = validate_worker_binding_name(name)?;
+    let clean_id = namespace_id.trim();
+    if clean_id.is_empty()
+        || clean_id.len() > 64
+        || !clean_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(BundleError::InvalidMetadata(String::from("Invalid KV namespace ID")));
+    }
+    Ok(KvBinding { name: clean_name.to_owned(), namespace_id: clean_id.to_owned() })
+}
+
+/// Validates an R2 bucket binding (`name` and bucket name).
+pub fn validate_r2_binding(name: &str, bucket_name: &str) -> Result<R2Binding, BundleError> {
+    let clean_name = validate_worker_binding_name(name)?;
+    let clean_bucket = crate::cloudflare::validate_r2_bucket_name(bucket_name)
+        .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+    Ok(R2Binding { name: clean_name.to_owned(), bucket_name: clean_bucket })
+}
+
+/// One Worker target inside a [`MultiWorkerBundle`] (plumbing only; zero product names).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MultiWorkerTarget {
+    pub role: String,
+    pub script_name: String,
+    pub bundle: Bundle,
+    #[serde(default)]
+    pub custom_domain: Option<String>,
+    #[serde(default)]
+    pub route_pattern: Option<String>,
+    #[serde(default)]
+    pub health_path: Option<String>,
+    #[serde(default)]
+    pub kv_bindings: Vec<KvBinding>,
+    #[serde(default)]
+    pub r2_bindings: Vec<R2Binding>,
+    #[serde(default)]
+    pub secret_keys: Vec<String>,
+    #[serde(default)]
+    pub receives_pq_signing_secrets: bool,
+    #[serde(default)]
+    pub receives_pq_verify_keys: bool,
+}
+
+/// Canonical multi-worker deploy bundle bound by one SHA-256 `manifest_sha256` digest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MultiWorkerBundle {
+    pub workers: Vec<MultiWorkerTarget>,
+    pub manifest_sha256: String,
+}
+
+impl MultiWorkerBundle {
+    /// Verifies each constituent Worker bundle and validates the canonical multi-worker manifest digest.
+    pub fn verify(&self) -> Result<(), BundleError> {
+        if self.workers.is_empty() {
+            return Err(BundleError::InvalidMetadata(String::from(
+                "Multi-worker bundle must contain at least one worker",
+            )));
+        }
+        let mut roles = HashSet::new();
+        let mut scripts = HashSet::new();
+        let mut manifest_items = Vec::with_capacity(self.workers.len());
+        for target in &self.workers {
+            let role = target.role.trim();
+            if role.is_empty()
+                || role.len() > 32
+                || !role.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Err(BundleError::InvalidMetadata(String::from("Invalid worker role")));
+            }
+            if !roles.insert(role.to_owned()) {
+                return Err(BundleError::DuplicateName(format!("Duplicate worker role: {role}")));
+            }
+            let clean_script = crate::cloudflare::validate_script_name(&target.script_name)
+                .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+            if !scripts.insert(clean_script.clone()) {
+                return Err(BundleError::DuplicateName(format!(
+                    "Duplicate worker script name: {clean_script}"
+                )));
+            }
+            target.bundle.decode_and_verify()?;
+            manifest_items.push(json!({
+                "role": role,
+                "script_name": clean_script,
+                "manifest_sha256": target.bundle.manifest_sha256,
+                "custom_domain": target.custom_domain,
+                "route_pattern": target.route_pattern,
+                "receives_pq_signing_secrets": target.receives_pq_signing_secrets,
+                "receives_pq_verify_keys": target.receives_pq_verify_keys,
+            }));
+        }
+        let expected = canonical_sha256(&json!({ "workers": manifest_items }));
+        if !constant_time_eq(&expected, &self.manifest_sha256) {
+            return Err(BundleError::HashMismatch(String::from(
+                "Multi-worker bundle manifest_sha256 mismatch",
+            )));
+        }
+        Ok(())
+    }
+
+    /// Computes the canonical `manifest_sha256` for a list of validated targets.
+    pub fn compute_manifest_sha256(workers: &[MultiWorkerTarget]) -> String {
+        let items: Vec<Value> = workers
+            .iter()
+            .map(|t| {
+                json!({
+                    "role": t.role.trim(),
+                    "script_name": t.script_name.trim().to_ascii_lowercase(),
+                    "manifest_sha256": t.bundle.manifest_sha256,
+                    "custom_domain": t.custom_domain,
+                    "route_pattern": t.route_pattern,
+                    "receives_pq_signing_secrets": t.receives_pq_signing_secrets,
+                    "receives_pq_verify_keys": t.receives_pq_verify_keys,
+                })
+            })
+            .collect();
+        canonical_sha256(&json!({ "workers": items }))
+    }
+}
+
 /// Validates a Worker binding identifier (`1..=64`, `[A-Za-z_][A-Za-z0-9_]*`).
 pub fn validate_worker_binding_name(name: &str) -> Result<&str, BundleError> {
     let trimmed = name.trim();
@@ -761,6 +896,77 @@ impl Bundle {
         }
         body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
         Ok((format!("multipart/form-data; boundary={boundary}"), body))
+    }
+
+    /// Builds Worker upload metadata JSON with optional D1, AI, Artifacts, KV, and R2 bindings.
+    pub fn upload_metadata_with_extended_bindings(
+        &self,
+        database_id: Option<&str>,
+        ai_binding: Option<&str>,
+        artifacts_bindings: &[ArtifactsBinding],
+        kv_bindings: &[KvBinding],
+        r2_bindings: &[R2Binding],
+    ) -> Result<Vec<u8>, BundleError> {
+        let base =
+            self.upload_metadata_with_all_bindings(database_id, ai_binding, artifacts_bindings)?;
+        if kv_bindings.is_empty() && r2_bindings.is_empty() {
+            return Ok(base);
+        }
+        let mut val: Value = serde_json::from_slice(&base)
+            .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+        let obj = val.as_object_mut().ok_or_else(|| {
+            BundleError::InvalidMetadata(String::from("Upload metadata must be an object"))
+        })?;
+        let mut bindings = take_bindings_array(obj)?;
+        for kv in kv_bindings {
+            let valid = validate_kv_binding(&kv.name, &kv.namespace_id)?;
+            bindings.retain(|b| b.get("name").and_then(Value::as_str) != Some(valid.name.as_str()));
+            bindings.push(json!({
+                "type": "kv_namespace",
+                "name": valid.name,
+                "namespace_id": valid.namespace_id,
+            }));
+        }
+        for r2 in r2_bindings {
+            let valid = validate_r2_binding(&r2.name, &r2.bucket_name)?;
+            bindings.retain(|b| b.get("name").and_then(Value::as_str) != Some(valid.name.as_str()));
+            bindings.push(json!({
+                "type": "r2_bucket",
+                "name": valid.name,
+                "bucket_name": valid.bucket_name,
+            }));
+        }
+        obj.insert(String::from("bindings"), Value::Array(bindings));
+        serde_json::to_vec(&val).map_err(|e| BundleError::InvalidMetadata(e.to_string()))
+    }
+
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1, AI,
+    /// Artifacts, KV, and R2 bindings.
+    pub fn form_with_extended_bindings(
+        &self,
+        database_id: Option<&str>,
+        ai_binding: Option<&str>,
+        artifacts_bindings: &[ArtifactsBinding],
+        kv_bindings: &[KvBinding],
+        r2_bindings: &[R2Binding],
+    ) -> Result<(String, Vec<u8>), BundleError> {
+        let decoded = self.decode_and_verify()?;
+        let meta_bytes = self.upload_metadata_with_extended_bindings(
+            database_id,
+            ai_binding,
+            artifacts_bindings,
+            kv_bindings,
+            r2_bindings,
+        )?;
+        for _ in 0..8 {
+            let boundary = random_boundary()?;
+            match self.build_multipart_with_boundary(&boundary, &decoded, &meta_bytes) {
+                Ok(out) => return Ok(out),
+                Err(BundleError::BoundaryCollision) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(BundleError::BoundaryCollision)
     }
 
     /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1, AI, and
