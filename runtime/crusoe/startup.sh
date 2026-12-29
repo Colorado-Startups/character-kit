@@ -245,7 +245,7 @@ extract_zip(){ # extract_zip <zip> -> prints the folder; a zip whose sha256 matc
   if [ ! -f "$tmp/$stem/base/base.sh" ] || [ ! -d "$tmp/$stem/packages" ]; then
     rm -rf "$tmp"; stopped "$zip does not hold $stem/base and $stem/packages"; return 1
   fi
-  rm -rf "$dst"                                   # an older zip of the same name: its installed packs and models stay put
+  rm -rf "$tmp/__MACOSX" "$dst"                    # an older zip of the same name: its installed packs and models stay put
   mv "$tmp/$stem" "$dst" && rmdir "$tmp" || { stopped "could not move $stem into place"; return 1; }
   echo "$sha" > "$dst/.fp-zip.sha256"
   log "extracted $stem (sha256 $sha)"

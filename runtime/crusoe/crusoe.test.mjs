@@ -205,7 +205,9 @@ test('launch.sh inspect_zip preflights selected archive metadata and rejects uns
     const bytes142 = 142 * 1073741824;
     const validZip = join(dir, 'demo-crusoe.zip');
     makeZip(validZip, [
+      ['__MACOSX/demo-crusoe/._manifest.json', 'finder'],
       ['demo-crusoe/base/base.sh', '# base\n'],
+      ['demo-crusoe/base/comfyui-base-script.sh', '# installer\n'],
       ['demo-crusoe/packages/demo/manifest.json', JSON.stringify({ crusoe_type: 'a100-80gb.1x', min_vram_gb: 80 })],
       [
         'demo-crusoe/packages/demo/demo-script.sh',
@@ -242,23 +244,106 @@ test('launch.sh inspect_zip preflights selected archive metadata and rejects uns
     assert.match(out, /^disk=300GiB$/m);
     assert.match(out, /^hf=org\/gated-model https:\/\/huggingface\.co\/org\/gated-model\/resolve\/main\/model\.bin$/m);
 
+    // Same Finder ZIP with __MACOSX must also extract cleanly via startup.sh extract_zip.
+    const extractWs = join(dir, 'extract-ws');
+    const extractState = join(dir, 'extract-state');
+    mkdirSync(extractWs, { recursive: true });
+    mkdirSync(extractState, { recursive: true });
+    const extracted = execFileSync(
+      'bash',
+      [
+        '-c',
+        'set -euo pipefail; FP_STARTUP_LIB=1; source "$1"; WORKSPACE="$2"; STATE_DIR="$3"; LOG="$4"; extract_zip "$5"',
+        '--',
+        STARTUP_SH,
+        extractWs,
+        extractState,
+        join(dir, 'extract.log'),
+        validZip,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+    assert.equal(extracted, join(extractWs, 'packages', 'demo-crusoe'));
+
+    // Also exercise the Info-ZIP unzip fallback (hiding python3).
+    const fallbackStage = join(dir, 'stage-unzip');
+    mkdirSync(fallbackStage, { recursive: true });
+    const hidePy = [
+      'set -euo pipefail',
+      'command(){ if [ "${1:-}" = "-v" ] && [ "${2:-}" = "python3" ]; then return 1; fi; builtin command "$@"; }',
+      'FP_LAUNCH_LIB=1',
+      'source "$1"',
+      'top="$(inspect_zip "$2" "$3")"',
+      'printf "%s\\n" "$top"',
+    ].join('\n');
+    const fallbackOut = execFileSync('bash', ['-c', hidePy, '--', LAUNCH_SH, validZip, fallbackStage], {
+      encoding: 'utf8',
+    }).trim();
+    assert.equal(fallbackOut, 'demo-crusoe');
+
     const corruptZip = join(dir, 'corrupt.zip');
     writeFileSync(corruptZip, 'not a zip file');
     const slipZip = join(dir, 'slip.zip');
     makeZip(slipZip, [
       ['demo-crusoe/base/base.sh', '# base\n'],
+      ['demo-crusoe/base/comfyui-base-script.sh', '# installer\n'],
       ['demo-crusoe/../evil.txt', 'x'],
       ['demo-crusoe/packages/demo/manifest.json', '{}'],
       ['demo-crusoe/packages/demo/demo-script.sh', '# s\n'],
     ]);
     const noBaseZip = join(dir, 'nobase.zip');
     makeZip(noBaseZip, [
+      ['demo-crusoe/base/comfyui-base-script.sh', '# installer\n'],
       ['demo-crusoe/packages/demo/manifest.json', '{}'],
       ['demo-crusoe/packages/demo/demo-script.sh', '# s\n'],
+    ]);
+    const noBaseInstallerZip = join(dir, 'nobase-installer.zip');
+    makeZip(noBaseInstallerZip, [
+      ['demo-crusoe/base/base.sh', '# base\n'],
+      ['demo-crusoe/packages/demo/manifest.json', '{}'],
+      ['demo-crusoe/packages/demo/demo-script.sh', '# s\n'],
+    ]);
+    const partialPkgZip = join(dir, 'partial-pkg.zip');
+    makeZip(partialPkgZip, [
+      ['demo-crusoe/base/base.sh', '# base\n'],
+      ['demo-crusoe/base/comfyui-base-script.sh', '# installer\n'],
+      ['demo-crusoe/packages/demo/manifest.json', '{}'],
+      ['demo-crusoe/packages/demo/demo-script.sh', '# s\n'],
+      ['demo-crusoe/packages/partial/manifest.json', '{}'],
+    ]);
+    const dirBaseZip = join(dir, 'dir-base.zip');
+    makeZip(dirBaseZip, [
+      ['demo-crusoe/base/base.sh/', ''],
+      ['demo-crusoe/base/comfyui-base-script.sh', '# installer\n'],
+      ['demo-crusoe/packages/demo/manifest.json', '{}'],
+      ['demo-crusoe/packages/demo/demo-script.sh', '# s\n'],
+    ]);
+    const dashTopZip = join(dir, 'dash-top.zip');
+    makeZip(dashTopZip, [
+      ['-bad-crusoe/base/base.sh', '# base\n'],
+      ['-bad-crusoe/base/comfyui-base-script.sh', '# installer\n'],
+      ['-bad-crusoe/packages/demo/manifest.json', '{}'],
+      ['-bad-crusoe/packages/demo/demo-script.sh', '# s\n'],
+    ]);
+    const symlinkBaseZip = join(dir, 'symlink-base.zip');
+    execFileSync('python3', [
+      '-c',
+      [
+        'import sys, zipfile',
+        'with zipfile.ZipFile(sys.argv[1], "w") as z:',
+        '    zi = zipfile.ZipInfo("demo-crusoe/base/base.sh")',
+        '    zi.external_attr = 0o120777 << 16',
+        '    z.writestr(zi, "/etc/passwd")',
+        '    z.writestr("demo-crusoe/base/comfyui-base-script.sh", "# installer\\n")',
+        '    z.writestr("demo-crusoe/packages/demo/manifest.json", "{}")',
+        '    z.writestr("demo-crusoe/packages/demo/demo-script.sh", "# s\\n")',
+      ].join('\n'),
+      symlinkBaseZip,
     ]);
     const mismatchZip = join(dir, 'mismatch.zip');
     makeZip(mismatchZip, [
       ['other-crusoe/base/base.sh', '# base\n'],
+      ['other-crusoe/base/comfyui-base-script.sh', '# installer\n'],
       ['other-crusoe/packages/demo/manifest.json', '{}'],
       ['other-crusoe/packages/demo/demo-script.sh', '# s\n'],
     ]);
@@ -267,6 +352,11 @@ test('launch.sh inspect_zip preflights selected archive metadata and rejects uns
       ['corrupt', corruptZip, false],
       ['zip-slip', slipZip, false],
       ['missing-base', noBaseZip, false],
+      ['missing-base-installer', noBaseInstallerZip, false],
+      ['partial-pkg', partialPkgZip, false],
+      ['dir-base', dirBaseZip, false],
+      ['dash-top', dashTopZip, false],
+      ['symlink-base', symlinkBaseZip, false],
       ['stem-mismatch', mismatchZip, true],
     ]) {
       const badStage = join(dir, `stage-${label}`);
@@ -276,8 +366,16 @@ test('launch.sh inspect_zip preflights selected archive metadata and rejects uns
         : 'inspect_zip "$2" "$3"';
       assert.throws(
         () => execFileSync('bash', ['-c', `set -euo pipefail; FP_LAUNCH_LIB=1; source "$1"; ${checkCmd}`, '--', LAUNCH_SH, badPath, badStage], { stdio: 'pipe' }),
-        `expected ${label} zip to be rejected`,
+        `expected ${label} zip to be rejected (python)`,
       );
+      if (!checkStem) {
+        const fbStage = join(dir, `stage-fb-${label}`);
+        mkdirSync(fbStage, { recursive: true });
+        assert.throws(
+          () => execFileSync('bash', ['-c', `set -euo pipefail; command(){ if [ "\${1:-}" = "-v" ] && [ "\${2:-}" = "python3" ]; then return 1; fi; builtin command "$@"; }; FP_LAUNCH_LIB=1; source "$1"; ${checkCmd}`, '--', LAUNCH_SH, badPath, fbStage], { stdio: 'pipe' }),
+          `expected ${label} zip to be rejected (unzip fallback)`,
+        );
+      }
     }
   });
 });

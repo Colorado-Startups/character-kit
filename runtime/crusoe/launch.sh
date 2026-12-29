@@ -237,7 +237,7 @@ inspect_zip(){ # inspect_zip <zip_path> <stage_dir>: validates archive & extract
 import os, re, shutil, stat, sys, zipfile
 
 zip_path, stage_dir = sys.argv[1], sys.argv[2]
-top_re = re.compile(r"^[a-z0-9-]+-crusoe$")
+top_re = re.compile(r"^[a-z0-9][a-z0-9-]*-crusoe$")
 id_re = re.compile(r"^[A-Za-z0-9_-]+$")
 drive_re = re.compile(r"^[A-Za-z]:")
 
@@ -267,16 +267,28 @@ try:
         if not top_re.match(top):
             sys.exit(1)
         has_base = False
+        has_base_script = False
+        seen_pkg_ids = set()
         pkg_manifests = {}
         pkg_scripts = {}
         for info, parts in entries:
-            if info.is_dir():
-                continue
+            is_dir = info.is_dir()
             is_symlink = stat.S_ISLNK(info.external_attr >> 16)
+            if len(parts) >= 3 and parts[1] == "packages":
+                pkg_id = parts[2]
+                if not id_re.match(pkg_id):
+                    sys.exit(1)
+                seen_pkg_ids.add(pkg_id)
+            if is_dir:
+                continue
             if len(parts) == 3 and parts[1] == "base" and parts[2] == "base.sh":
                 if is_symlink:
                     sys.exit(1)
                 has_base = True
+            elif len(parts) == 3 and parts[1] == "base" and parts[2] == "comfyui-base-script.sh":
+                if is_symlink:
+                    sys.exit(1)
+                has_base_script = True
             elif len(parts) == 4 and parts[1] == "packages" and id_re.match(parts[2]):
                 pkg_id, fname = parts[2], parts[3]
                 if fname == "manifest.json":
@@ -287,10 +299,11 @@ try:
                     if is_symlink:
                         sys.exit(1)
                     pkg_scripts[pkg_id] = info
-        valid_ids = sorted(set(pkg_manifests) & set(pkg_scripts))
-        if not has_base or not valid_ids:
+        if not has_base or not has_base_script or not seen_pkg_ids:
             sys.exit(1)
-        for pkg_id in valid_ids:
+        if seen_pkg_ids != set(pkg_manifests) or seen_pkg_ids != set(pkg_scripts):
+            sys.exit(1)
+        for pkg_id in sorted(seen_pkg_ids):
             dest_dir = os.path.join(stage_dir, top, "packages", pkg_id)
             os.makedirs(dest_dir, exist_ok=True)
             for fname, info in (("manifest.json", pkg_manifests[pkg_id]), (pkg_id + "-script.sh", pkg_scripts[pkg_id])):
@@ -304,47 +317,81 @@ PY
     return $?
   elif command -v unzip >/dev/null 2>&1; then
     unzip -tqq "$zip_path" >/dev/null 2>&1 || return 1
-    local listed entry top="" has_base=0 rest pkg_id fname manifests=" " scripts=" " valid_ids=""
+    local listed zinfo entry mode line_no=0 total_lines=0 top="" has_base=0 has_base_script=0
+    local rest pkg_id fname seen_ids=" " manifests=" " scripts=" " bad_mode=0
     local meta_files=()
+    local modes=()
     listed="$(unzip -Z1 "$zip_path" 2>/dev/null)" || return 1
+    zinfo="$(unzip -Z "$zip_path" 2>/dev/null)" || return 1
+    total_lines="$(printf '%s\n' "$zinfo" | wc -l | tr -d ' ')"
+    while IFS= read -r zline; do
+      line_no=$((line_no + 1))
+      if [ "$line_no" -le 2 ] || [ "$line_no" -ge "$total_lines" ]; then continue; fi
+      mode="${zline%% *}"
+      modes+=("$mode")
+    done <<< "$zinfo"
+    local idx=0 is_dir=0
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
+      mode="${modes[$idx]:-}"
+      idx=$((idx + 1))
       case "$entry" in
         /*|*\\*|[A-Za-z]:*|..|../*|*/..|*/../*) return 1 ;;
         __MACOSX|__MACOSX/*) continue ;;
       esac
-      entry="${entry%/}"
-      [ -n "$entry" ] || continue
-      local e_top="${entry%%/*}"
+      is_dir=0
+      case "$entry" in */) is_dir=1 ;; esac
+      case "$mode" in d*) is_dir=1 ;; esac
+      local trimmed="${entry%/}"
+      [ -n "$trimmed" ] || continue
+      local e_top="${trimmed%%/*}"
       if [ -z "$top" ]; then top="$e_top"; elif [ "$top" != "$e_top" ]; then return 1; fi
-      case "$top" in ""|*[!a-z0-9-]*) return 1 ;; *-crusoe) ;; *) return 1 ;; esac
-      if [ "$entry" = "$top/base/base.sh" ]; then has_base=1; fi
+      case "$top" in -*|""|*[!a-z0-9-]*) return 1 ;; *-crusoe) ;; *) return 1 ;; esac
+      case "$trimmed" in
+        "$top"/packages/*)
+          rest="${trimmed#"$top"/packages/}"
+          pkg_id="${rest%%/*}"
+          [ -n "$pkg_id" ] || return 1
+          case "$pkg_id" in *[!A-Za-z0-9_-]*) return 1 ;; esac
+          case "$seen_ids" in *" $pkg_id "*) ;; *) seen_ids="$seen_ids$pkg_id " ;; esac
+          ;;
+      esac
+      if [ "$is_dir" = 1 ]; then continue; fi
+      if [ "$entry" = "$top/base/base.sh" ]; then
+        case "$mode" in l*|d*|"") bad_mode=1 ;; esac
+        has_base=1
+      elif [ "$entry" = "$top/base/comfyui-base-script.sh" ]; then
+        case "$mode" in l*|d*|"") bad_mode=1 ;; esac
+        has_base_script=1
+      fi
       case "$entry" in
         "$top"/packages/*/*)
           rest="${entry#"$top"/packages/}"
           pkg_id="${rest%%/*}"
           fname="${rest#*/}"
           case "$fname" in */*) continue ;; esac
-          case "$pkg_id" in ""|*[!A-Za-z0-9_-]*) continue ;; esac
+          case "$pkg_id" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
           if [ "$fname" = "manifest.json" ]; then
+            case "$mode" in l*|d*|"") bad_mode=1 ;; esac
             manifests="$manifests$pkg_id "
             meta_files+=("$entry")
           elif [ "$fname" = "$pkg_id-script.sh" ]; then
+            case "$mode" in l*|d*|"") bad_mode=1 ;; esac
             scripts="$scripts$pkg_id "
             meta_files+=("$entry")
           fi
           ;;
       esac
     done <<< "$listed"
-    [ -n "$top" ] && [ "$has_base" = 1 ] || return 1
-    for pkg_id in $manifests; do
-      case "$scripts" in
-        *" $pkg_id "*) valid_ids="$valid_ids $pkg_id" ;;
-      esac
+    [ "$bad_mode" = 0 ] && [ -n "$top" ] && [ "$has_base" = 1 ] && [ "$has_base_script" = 1 ] || return 1
+    local trimmed_ids="${seen_ids# }"
+    [ -n "$trimmed_ids" ] || return 1
+    for pkg_id in $trimmed_ids; do
+      case "$manifests" in *" $pkg_id "*) ;; *) return 1 ;; esac
+      case "$scripts" in *" $pkg_id "*) ;; *) return 1 ;; esac
     done
-    [ -n "${valid_ids# }" ] || return 1
-    unzip -qq -o "$zip_path" -d "$stage_dir" -- "${meta_files[@]}" >/dev/null 2>&1 || return 1
-    for pkg_id in $valid_ids; do
+    unzip -qq -o "$zip_path" -d "$stage_dir" "${meta_files[@]}" >/dev/null 2>&1 || return 1
+    for pkg_id in $trimmed_ids; do
       local m="$stage_dir/$top/packages/$pkg_id/manifest.json"
       local s="$stage_dir/$top/packages/$pkg_id/$pkg_id-script.sh"
       [ -f "$m" ] && [ ! -L "$m" ] && [ -f "$s" ] && [ ! -L "$s" ] || return 1
