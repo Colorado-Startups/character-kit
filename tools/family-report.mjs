@@ -63,6 +63,7 @@ const SOURCE = [
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)*package-lock.json", ":(exclude)docs/*",
 ];
 const VERSION_SOURCE = [...SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
+const CLIENT_LIST_SOURCE = [...SOURCE, ":(exclude)quality/*", ":(exclude)quality-speed/*"];
 const JS_TS_SOURCE = [
   "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.mjs", "*.cjs", "*.jsx",
   ":(exclude)*test*", ":(exclude)*node_modules*", ":(exclude)dist/*", ":(exclude)target/*", ":(exclude)docs/*",
@@ -153,6 +154,39 @@ export function clientListFiles(hitsByClient, threshold) {
     for (const p of new Set(paths)) seen.set(p, (seen.get(p) ?? 0) + 1);
   }
   return [...seen].filter(([, n]) => n >= threshold).map(([p]) => p).sort();
+}
+
+/**
+ * Returns `true` when `content` is a generated bundle or manifest inlining the kit's registry
+ * (not a hand-written duplicate AI-client list).
+ */
+export function isGeneratedKitRegistryBundle(filePath, content) {
+  const header = content.slice(0, 4096);
+  const body = header.replace(/^(?:#![^\n]*\n\s*)?(?:\/\/\s*SPDX-License-Identifier:[^\n]*\n\s*)?/, "");
+  if (/(^|\/)character-kit-registry\.m?js$/.test(filePath)) {
+    return (
+      header.includes("Pure portable ESM interface over registry/ai-clients.json") ||
+      header.includes("@colorado-startups/character-kit/registry")
+    );
+  }
+  if (/^\/\/\s*GENERATED FROM\b[^\n]*DO NOT EDIT BY HAND/i.test(body)) {
+    return true;
+  }
+  if (
+    /^\/\/\s*(?:Auto-)?Generated\b[^\n]*(?:scripts\/|@colorado-startups\/character-kit)/i.test(body) &&
+    (content.includes("@colorado-startups/character-kit") ||
+      content.includes("__mod_kit_") ||
+      content.includes("registry/ai-clients.json"))
+  ) {
+    return true;
+  }
+  if (/^\/\/ node_modules\/@colorado-startups\/(?:character-kit|ai-application-connectors)\//m.test(content)) {
+    return true;
+  }
+  if (filePath.endsWith(".json") && /^\s*\{\s*"generator"\s*:\s*"@colorado-startups\//.test(header)) {
+    return true;
+  }
+  return false;
 }
 
 /** The sorted, de-duplicated version strings in a git grep -o output. */
@@ -1409,11 +1443,19 @@ export function measure(repos, { ref, suffix }) {
     commands.push(...commandNames(grepText(a, ref, "#\\[tauri::command", NATIVE, ["-A8"])));
   }
 
+  const onKit = products.filter(
+    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
+  );
+  const onKitSet = new Set(onKit.map((r) => r.name));
+
   const listFiles = {};
   for (const r of products) {
     const hits = {};
-    for (const [id, pattern] of Object.entries(CLIENTS)) hits[id] = grepFiles(r, ref, pattern, SOURCE, ["-i"]);
-    const files = clientListFiles(hits, CLIENT_LIST_THRESHOLD);
+    for (const [id, pattern] of Object.entries(CLIENTS)) hits[id] = grepFiles(r, ref, pattern, CLIENT_LIST_SOURCE, ["-i"]);
+    const candidates = clientListFiles(hits, CLIENT_LIST_THRESHOLD);
+    const files = onKitSet.has(r.name)
+      ? candidates.filter((p) => !isGeneratedKitRegistryBundle(p, git(r.dir, ["show", `${ref}:${p}`])))
+      : candidates;
     if (files.length) listFiles[r.name] = files;
   }
   const listFileCount = Object.values(listFiles).reduce((n, f) => n + f.length, 0);
@@ -1432,9 +1474,6 @@ export function measure(repos, { ref, suffix }) {
     }
     return { imported, dualSpec, dualSpecList };
   };
-  const onKit = products.filter(
-    (r) => grepFiles(r, ref, KIT_DEPENDENCY, [":(glob)**/Cargo.toml", ":(glob)**/package.json"]).length > 0,
-  );
   const appUi = apps.filter((a) => kitImportFlags(a, "app").imported);
   const workerPkg = engines.filter((e) => kitImportFlags(e, "worker").imported);
   const workerDualSpecSet = new Set();
