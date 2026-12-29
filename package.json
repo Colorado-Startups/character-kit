@@ -104,9 +104,9 @@
     "README.md"
   ],
   "dependencies": {
-    "@colorado-startups/ai-application-connectors": "https://github.com/Colorado-Startups/ai-application-connectors/archive/29d57f3667e4e27be96a3e6a20ed53ef1ee7a717.tar.gz",
+    "@colorado-startups/ai-application-connectors": "^0.1.0",
     "@colorado-startups/cloudflare-free-tier-guard": "^1.0.0",
-    "@colorado-startups/post-quantum-encrypted-logins": "https://github.com/Colorado-Startups/post-quantum-encrypted-logins/releases/download/v0.1.0/colorado-startups-post-quantum-encrypted-logins-0.1.0.tgz"
+    "@colorado-startups/post-quantum-encrypted-logins": "^0.2.0"
   },
   "engines": {
     "node": ">=26"
