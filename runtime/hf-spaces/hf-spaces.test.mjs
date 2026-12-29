@@ -126,6 +126,43 @@ test('template app.py compiles and --dry-run passes licence gate with zero leake
   assert.deepEqual(report.blockedWeightFiles, []);
 });
 
+test('app.py licence gate fails closed on unaccepted, refused, and malformed model IDs', () => {
+  const gatePath = join(HF_DIR, '..', 'crusoe', 'licence_gate.py');
+  const py = [
+    'import importlib.util, json, pathlib, shutil, tempfile',
+    `spec = importlib.util.spec_from_file_location("hf_app", ${JSON.stringify(APP_PY)})`,
+    'mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)',
+    'with tempfile.TemporaryDirectory() as td:',
+    '    p = pathlib.Path(td)',
+    `    shutil.copy(${JSON.stringify(gatePath)}, p / "licence_gate.py")`,
+    '    # 1) Unaccepted licence fails closed in install mode',
+    '    m = {"schema":"licences/1","package":"pkg-a","licences":[{"id":"apache-2.0","name":"A","class":"unrestricted","url":"https://www.apache.org/licenses/LICENSE-2.0","source_read":"2026-12-29","commercial_model_use":True,"commercial_outputs":True,"files":["org/demo"]}]}',
+    '    (p / "licences.json").write_text(json.dumps(m))',
+    '    try:',
+    '        mod.enforce_licence_gate(pkg_dir=p, pkg_id="pkg-a", mode="install", model_id="org/demo")',
+    '        raise AssertionError("expected unaccepted licence to fail")',
+    '    except RuntimeError as e:',
+    '        assert "exit 6" in str(e)',
+    '    # 2) Noncommercial licence fails closed even with --check',
+    '    m["licences"][0]["class"] = "noncommercial"',
+    '    (p / "licences.json").write_text(json.dumps(m))',
+    '    try:',
+    '        mod.enforce_licence_gate(pkg_dir=p, pkg_id="pkg-a", mode="--check", model_id="org/demo")',
+    '        raise AssertionError("expected noncommercial licence to fail")',
+    '    except RuntimeError as e:',
+    '        assert "refused class" in str(e)',
+    '    # 3) Pipe delimiter in model_id is rejected',
+    '    try:',
+    '        mod.build_model_rows(model_id="org/evil|extra|field", pkg_dir=p)',
+    '        raise AssertionError("expected pipe delimiter to fail")',
+    '    except ValueError:',
+    '        pass',
+    'print("OK")',
+  ].join('\n');
+  const out = execFileSync('python3', ['-c', py], { encoding: 'utf8' });
+  assert.equal(out.trim(), 'OK');
+});
+
 test('runtime/crusoe remains intact as secondary dedicated-VM option', () => {
   assert.equal(existsSync(join(HF_DIR, '..', 'crusoe', 'index.mjs')), true);
   assert.equal(existsSync(join(HF_DIR, '..', 'crusoe', 'licence_gate.py')), true);

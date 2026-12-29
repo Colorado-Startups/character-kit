@@ -286,7 +286,7 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 /// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|[+-]HH:MM)`) into Unix seconds.
 pub fn parse_rfc3339_unix_secs(raw: &str) -> Option<u64> {
     let s = raw.trim();
-    if s.len() < 20 {
+    if s.len() < 20 || !s.is_ascii() {
         return None;
     }
     let bytes = s.as_bytes();
@@ -1173,10 +1173,11 @@ impl<'a> HfApi<'a> {
         let body = read_bounded_body(resp, self.bearer).await?;
 
         if status == 409 && req.exist_ok {
-            let repo_id = match org.as_deref() {
-                Some(o) => format!("{o}/{name}"),
-                None => name.clone(),
+            let owner = match org.as_deref() {
+                Some(o) => o.to_owned(),
+                None => self.whoami().await?.username,
             };
+            let repo_id = format!("{owner}/{name}");
             let space_url = format!("{HUB_BASE}/spaces/{repo_id}");
             return Ok(CreatedSpace {
                 repo_id,
@@ -1668,6 +1669,10 @@ mod tests {
                     r#"{"url":"https://huggingface.co/spaces/alice/my-space","name":"alice/my-space"}"#.to_owned(),
                 ),
                 ("409 Conflict", r#"{"error":"You already created this space"}"#.to_owned()),
+                (
+                    "200 OK",
+                    r#"{"id":"60a12345bc6789de012345f6","name":"alice","emailVerified":true,"isPro":true}"#.to_owned(),
+                ),
             ])
             .await;
 
@@ -1734,13 +1739,19 @@ mod tests {
             assert_eq!(created.hardware, SpaceHardware::ZeroGpu);
             assert!(!created.already_existed);
 
-            // 409 with exist_ok: true succeeds with already_existed: true.
+            // 409 with exist_ok: true resolves owner via whoami when org is None.
             let existing_req = CreateSpaceRequest { exist_ok: true, ..req };
             let existing = api.create_space(&existing_req).await.unwrap();
             assert!(existing.already_existed);
+            assert_eq!(existing.repo_id, "alice/my-space");
+            assert_eq!(existing.url, "https://huggingface.co/spaces/alice/my-space");
+
+            // Multibyte UTF-8 timestamps must return None instead of panicking.
+            assert_eq!(parse_rfc3339_unix_secs("éééé-01-01T00:00:00Z"), None);
 
             let recorded = server.await.unwrap();
-            assert_eq!(recorded.len(), 2);
+            assert_eq!(recorded.len(), 3);
+            assert!(recorded[2].0.starts_with("GET /api/whoami-v2 "));
             let body: Value = serde_json::from_str(&recorded[0].2).unwrap();
             assert_eq!(body["type"], "space");
             assert_eq!(body["private"], true);

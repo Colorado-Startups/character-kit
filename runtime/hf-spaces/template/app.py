@@ -11,6 +11,7 @@ Run local dry-run verification without GPU or third-party dependencies:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -100,15 +101,64 @@ def find_blocked_weight_files(root_dir: Path = APP_DIR) -> List[str]:
     return found
 
 
-def load_template_models(pkg_dir: Path = APP_DIR) -> List[str]:
-    """Reads MODELS rows from licences.json for fail-closed dry-run validation."""
+REFUSED_LICENCE_CLASSES = ("noncommercial", "territory-limited", "unstated")
+
+
+def _sanitize_row_field(value: str, label: str) -> str:
+    clean = str(value).strip()
+    if not clean or "|" in clean or "\n" in clean or "\r" in clean or "\x00" in clean:
+        raise ValueError(f"Invalid {label} for licence gate MODELS row")
+    return clean
+
+
+def validate_manifest_permissions(pkg_dir: Path = APP_DIR, pkg_id: str = PKG_ID) -> Dict[str, Any]:
+    """Fails closed on non-commercial, territory-limited, or unstated licences."""
+    manifest_path = pkg_dir / "licences.json"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != "licences/1":
+        raise RuntimeError(f"{manifest_path} is not a valid licences/1 manifest")
+    if data.get("package") != pkg_id:
+        raise RuntimeError(
+            f"{manifest_path} belongs to package {data.get('package')!r}, expected {pkg_id!r}"
+        )
+    lics = data.get("licences")
+    if not isinstance(lics, list) or not lics:
+        raise RuntimeError(f"{manifest_path} declares no licences")
+    for lic in lics:
+        lid = lic.get("id", "<unknown>")
+        cls = lic.get("class")
+        if cls in REFUSED_LICENCE_CLASSES:
+            raise RuntimeError(f"Licence {lid!r} has refused class {cls!r}")
+        if lic.get("commercial_model_use") is not True or lic.get("commercial_outputs") is not True:
+            raise RuntimeError(
+                f"Licence {lid!r} does not permit commercial model use and commercial outputs"
+            )
+    return data
+
+
+def build_model_rows(
+    model_id: Optional[str] = None,
+    pkg_dir: Path = APP_DIR,
+    allow_template_placeholder: bool = False,
+) -> List[str]:
+    """Builds explicit MODELS rows from model_id rather than trusting licences.json alone."""
+    raw_id = (model_id or "").strip()
+    if raw_id:
+        clean_id = _sanitize_row_field(raw_id, "model_id")
+        if "/" not in clean_id or clean_id.count("/") != 1:
+            raise ValueError(f"Invalid model_id {clean_id!r}; expected owner/name")
+        return [f"base|{clean_id}|model|{clean_id}|https://huggingface.co/{clean_id}|0||"]
+    if not allow_template_placeholder:
+        raise RuntimeError("CHARACTER_KIT_MODEL_ID is required outside --dry-run")
     manifest_path = pkg_dir / "licences.json"
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     rows: List[str] = []
     for lic in data.get("licences", []):
-        url = lic.get("url", "https://huggingface.co")
+        url = _sanitize_row_field(str(lic.get("url", "https://huggingface.co")), "url")
+        name = _sanitize_row_field(str(lic.get("name", "model")), "name")
         for filename in lic.get("files", []):
-            rows.append(f"base|{lic.get('name', 'model')}|template|{filename}|{url}|0||")
+            clean_file = _sanitize_row_field(str(filename), "file")
+            rows.append(f"base|{name}|template|{clean_file}|{url}|0||")
     return rows
 
 
@@ -117,22 +167,39 @@ def enforce_licence_gate(
     pkg_id: str = PKG_ID,
     state_dir: Optional[Path] = None,
     models: Optional[Sequence[str]] = None,
-    mode: str = "--check",
+    mode: str = "install",
+    model_id: Optional[str] = None,
+    allow_template_placeholder: bool = False,
 ) -> str:
-    """Runs licence_gate.py fail-closed before any model weight download."""
+    """Runs licence_gate.py fail-closed before any model weight download.
+
+    Uses mode='install' outside --dry-run so unaccepted licences stop with exit 6, and always
+    rejects noncommercial, territory-limited, or unstated licences via validate_manifest_permissions.
+    """
+    validate_manifest_permissions(pkg_dir=pkg_dir, pkg_id=pkg_id)
     gate_path = resolve_licence_gate(pkg_dir)
-    if state_dir is None:
-        tmp_dir = tempfile.mkdtemp(prefix="ck-hf-state-")
-        state_path = Path(tmp_dir)
+    if models is not None:
+        model_rows = list(models)
     else:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        state_path = state_dir
+        effective_model = MODEL_ID if model_id is None else model_id
+        model_rows = build_model_rows(
+            model_id=effective_model,
+            pkg_dir=pkg_dir,
+            allow_template_placeholder=allow_template_placeholder,
+        )
 
-    model_rows = list(models) if models is not None else load_template_models(pkg_dir)
-    cmd = [sys.executable, "-I", str(gate_path), str(pkg_dir), pkg_id, str(state_path), mode, "--"]
-    cmd.extend(model_rows)
+    with contextlib.ExitStack() as stack:
+        if state_dir is None:
+            tmp_dir = stack.enter_context(tempfile.TemporaryDirectory(prefix="ck-hf-state-"))
+            state_path = Path(tmp_dir)
+        else:
+            state_dir.mkdir(parents=True, exist_ok=True)
+            state_path = state_dir
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        cmd = [sys.executable, "-I", str(gate_path), str(pkg_dir), pkg_id, str(state_path), mode, "--"]
+        cmd.extend(model_rows)
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+
     combined = redact_secrets((proc.stdout or "") + (proc.stderr or ""))
     if proc.returncode != 0:
         raise RuntimeError(
@@ -149,7 +216,7 @@ def ensure_model_cached(model_id: str, cache_dir: Optional[str] = None) -> Optio
     clean_id = model_id.strip()
     if not clean_id:
         return None
-    enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="--check")
+    enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="install", model_id=clean_id)
     from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
 
     token = os.environ.get("HF_TOKEN") or None
@@ -199,7 +266,12 @@ def run_dry_run() -> Dict[str, Any]:
             f"Blocked model-weight files found in Space bundle: {', '.join(blocked_weights)}"
         )
 
-    gate_output = enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="--check")
+    gate_output = enforce_licence_gate(
+        pkg_dir=APP_DIR,
+        pkg_id=PKG_ID,
+        mode="--check",
+        allow_template_placeholder=True,
+    )
     probe_token = "hf" + "_" + "DryRunProbeToken1234567890"
     sample_redacted = redact_secrets(
         f"env={os.environ.get('HF_TOKEN', '')} literal={probe_token}"
@@ -232,7 +304,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(redact_secrets(json.dumps(report, indent=2)))
         return 0
 
-    enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="--check")
+    enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="install")
     if MODEL_ID.strip():
         # Cache weights on CPU outside @spaces.GPU so GPU quota is only consumed during inference.
         ensure_model_cached(MODEL_ID)
