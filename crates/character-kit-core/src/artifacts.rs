@@ -291,9 +291,9 @@ impl RepoToken {
         repo: String,
         scope: TokenScope,
         expires_at: Option<String>,
-        plaintext: String,
+        plaintext: Zeroizing<String>,
     ) -> Self {
-        Self { id, namespace, repo, scope, expires_at, plaintext: Zeroizing::new(plaintext) }
+        Self { id, namespace, repo, scope, expires_at, plaintext }
     }
 
     /// Returns the full token string (including `?expires=...` suffix) for Bearer headers.
@@ -1167,18 +1167,19 @@ impl<'a> ArtifactsApi<'a> {
         }
         let path = format!("/accounts/{acct}/artifacts/namespaces/{ns}/repos");
         let (val, _) = self.call(Method::POST, &path, Some(&payload)).await?;
-        let raw_token = val
-            .get("token")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                ArtifactsError::Network(String::from(
-                    "Cloudflare Artifacts create_repo response omitted initial token",
-                ))
-            })?
-            .to_owned();
+        let raw_token = Zeroizing::new(
+            val.get("token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    ArtifactsError::Network(String::from(
+                        "Cloudflare Artifacts create_repo response omitted initial token",
+                    ))
+                })?
+                .to_owned(),
+        );
         let repo: RepoInfo = serde_json::from_value(val).map_err(|e| {
-            ArtifactsError::Network(self.clean_text(&e.to_string(), Some(&raw_token)))
+            ArtifactsError::Network(self.clean_text(&e.to_string(), Some(raw_token.as_str())))
         })?;
         let initial_token = RepoToken::new(
             None,
@@ -1230,16 +1231,17 @@ impl<'a> ArtifactsApi<'a> {
         });
         let path = format!("/accounts/{acct}/artifacts/namespaces/{ns}/tokens");
         let (val, _) = self.call(Method::POST, &path, Some(&payload)).await?;
-        let plaintext = val
-            .get("plaintext")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                ArtifactsError::Network(String::from(
-                    "Cloudflare Artifacts create_token response omitted plaintext",
-                ))
-            })?
-            .to_owned();
+        let plaintext = Zeroizing::new(
+            val.get("plaintext")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    ArtifactsError::Network(String::from(
+                        "Cloudflare Artifacts create_token response omitted plaintext",
+                    ))
+                })?
+                .to_owned(),
+        );
         let id = val.get("id").and_then(Value::as_str).map(ToOwned::to_owned);
         let expires_at = val.get("expires_at").and_then(Value::as_str).map(ToOwned::to_owned);
         Ok(RepoToken::new(

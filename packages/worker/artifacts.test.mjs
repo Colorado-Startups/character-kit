@@ -305,3 +305,63 @@ test('readFile guards traversal and 32 MiB cap, and D1 daily ops cap fails close
   assert.equal(opsBlocked.status, 429);
   assert.equal(opsBlocked.reason, 'ops_cap_exceeded');
 });
+
+test('revokeToken scrubs secrets, ensureRepo allows existing at maxRepos, mintScopedToken fails closed on missing plaintext', async () => {
+  const secretToken = 'art_v2_secret_value?expires=1760009999';
+  const binding = {
+    async list() {
+      return { repos: [] };
+    },
+    async create() {
+      throw new Error('must not create when existing');
+    },
+    async get(name) {
+      if (name === 'missing-at-cap') {
+        throw makeCodedError(ARTIFACTS_ERROR_CODES.NOT_FOUND, 'absent');
+      }
+      return {
+        async info() {
+          return { name, defaultBranch: 'main' };
+        },
+        async createToken() {
+          return { id: 'empty-tok', plaintext: '', scope: 'read', expiresAt: null };
+        },
+        async revokeToken() {
+          throw new Error(`revocation failed for ${secretToken} and art_v2_secret_value`);
+        },
+        async readFile() {
+          return null;
+        },
+      };
+    },
+  };
+
+  const client = createArtifactsClient(binding, { maxRepos: 1 });
+
+  // Existing repo succeeds even when repoCount === maxRepos.
+  const existing = await client.ensureRepo('already-here', {
+    budget: { repoCount: 1, requestedRepos: 1 },
+  });
+  assert.equal(existing.ok, true);
+  assert.equal(existing.created, false);
+
+  // Missing repo at maxRepos still blocks with 429.
+  const blocked = await client.ensureRepo('missing-at-cap', {
+    budget: { repoCount: 1, requestedRepos: 1 },
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.reason, 'budget_exceeded');
+
+  // Empty/missing plaintext from createToken fails closed with 502.
+  const emptyTok = await client.mintScopedToken('already-here');
+  assert.equal(emptyTok.ok, false);
+  assert.equal(emptyTok.status, 502);
+  assert.equal(emptyTok.reason, 'upstream_error');
+
+  // revokeToken error scrubs both full token and expiry-stripped prefix.
+  const revErr = await client.revokeToken('already-here', secretToken);
+  assert.equal(revErr.ok, false);
+  assert.equal(revErr.error.includes('art_v2_secret_value'), false);
+  assert.equal(revErr.error.includes('?expires='), false);
+});

@@ -44,6 +44,7 @@ export const ARTIFACTS_ERROR_CODES = Object.freeze({
   IMPORT_IN_PROGRESS: 10302,
   FORK_IN_PROGRESS: 10303,
   CREATE_IN_PROGRESS: 10304,
+  NAMESPACE_DELETION_IN_PROGRESS: 10305,
   NAMESPACE_ACTIVATION_IN_PROGRESS: 10306,
   OPS_LIMIT_EXCEEDED: 10307,
   STORAGE_LIMIT_EXCEEDED: 10308,
@@ -57,6 +58,7 @@ const IN_PROGRESS_SET = new Set([
   ARTIFACTS_ERROR_CODES.IMPORT_IN_PROGRESS,
   ARTIFACTS_ERROR_CODES.FORK_IN_PROGRESS,
   ARTIFACTS_ERROR_CODES.CREATE_IN_PROGRESS,
+  ARTIFACTS_ERROR_CODES.NAMESPACE_DELETION_IN_PROGRESS,
   ARTIFACTS_ERROR_CODES.NAMESPACE_ACTIVATION_IN_PROGRESS,
 ]);
 
@@ -79,6 +81,7 @@ const NAMED_CODE_MAP = new Map([
   ['IMPORT_IN_PROGRESS', ARTIFACTS_ERROR_CODES.IMPORT_IN_PROGRESS],
   ['FORK_IN_PROGRESS', ARTIFACTS_ERROR_CODES.FORK_IN_PROGRESS],
   ['CREATE_IN_PROGRESS', ARTIFACTS_ERROR_CODES.CREATE_IN_PROGRESS],
+  ['NAMESPACE_DELETION_IN_PROGRESS', ARTIFACTS_ERROR_CODES.NAMESPACE_DELETION_IN_PROGRESS],
   ['NAMESPACE_ACTIVATION_IN_PROGRESS', ARTIFACTS_ERROR_CODES.NAMESPACE_ACTIVATION_IN_PROGRESS],
   ['OPS_LIMIT_EXCEEDED', ARTIFACTS_ERROR_CODES.OPS_LIMIT_EXCEEDED],
   ['STORAGE_LIMIT_EXCEEDED', ARTIFACTS_ERROR_CODES.STORAGE_LIMIT_EXCEEDED],
@@ -186,9 +189,19 @@ function boundedCapOption(value, defaultValue, maxValue, label) {
   return value;
 }
 
-function mapBindingError(err) {
+function scrubText(raw, secrets = []) {
+  let out = raw;
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.length > 0) {
+      out = out.split(secret).join('...');
+    }
+  }
+  return out;
+}
+
+function mapBindingError(err, secrets = []) {
   const code = getArtifactsErrorCode(err);
-  const message = err instanceof Error ? err.message : String(err);
+  const message = scrubText(err instanceof Error ? err.message : String(err), secrets);
   if (code === ARTIFACTS_ERROR_CODES.NOT_FOUND) {
     return { ok: false, status: 404, reason: 'not_found', code, error: message };
   }
@@ -256,9 +269,9 @@ export function createArtifactsClient(envArtifacts, options = {}) {
     : () => (options.now instanceof Date ? options.now : new Date());
 
   const clientCaps = Object.freeze({
+    ...(options.caps && typeof options.caps === 'object' ? options.caps : {}),
     opsPerDay: dailyOpsCap,
     maxRepos,
-    ...(options.caps && typeof options.caps === 'object' ? options.caps : {}),
   });
 
   function unavailable() {
@@ -303,7 +316,7 @@ export function createArtifactsClient(envArtifacts, options = {}) {
     return { ok: true };
   }
 
-  async function withRepo(name, opInput, fn) {
+  async function withRepo(name, opInput, fn, secrets = []) {
     if (!assertBindingShape(envArtifacts)) return unavailable();
     const repoCheck = validateRepo(name);
     if (!repoCheck.ok) return repoCheck;
@@ -314,7 +327,7 @@ export function createArtifactsClient(envArtifacts, options = {}) {
       repo = await envArtifacts.get(name);
       return await fn(repo);
     } catch (err) {
-      return mapBindingError(err);
+      return mapBindingError(err, secrets);
     } finally {
       disposeRepo(repo);
     }
@@ -344,6 +357,14 @@ export function createArtifactsClient(envArtifacts, options = {}) {
     const repoCheck = validateRepo(name);
     if (!repoCheck.ok) return repoCheck;
 
+    const existing = await getRepoInfo(name);
+    if (existing.ok) {
+      return { ok: true, created: false, repo: existing.repo };
+    }
+    if (existing.reason !== 'not_found') {
+      return existing;
+    }
+
     if (opts.budget && typeof opts.budget === 'object') {
       const decision = checkBudget({
         usedOps: opts.budget.usedOps ?? 0,
@@ -363,14 +384,6 @@ export function createArtifactsClient(envArtifacts, options = {}) {
           decision,
         };
       }
-    }
-
-    const existing = await getRepoInfo(name);
-    if (existing.ok) {
-      return { ok: true, created: false, repo: existing.repo };
-    }
-    if (existing.reason !== 'not_found') {
-      return existing;
     }
 
     const opsCheck = await reserveOps({ standardOps: 1 });
@@ -455,11 +468,20 @@ export function createArtifactsClient(envArtifacts, options = {}) {
     }
     return withRepo(name, { tokenOps: 1 }, async (repo) => {
       const created = await repo.createToken(scope, ttlSeconds);
+      if (typeof created?.plaintext !== 'string' || created.plaintext.length === 0) {
+        return {
+          ok: false,
+          status: 502,
+          reason: 'upstream_error',
+          code: null,
+          error: 'Cloudflare Artifacts createToken response omitted plaintext.',
+        };
+      }
       return {
         ok: true,
         token: {
           id: created?.id ?? null,
-          plaintext: created?.plaintext,
+          plaintext: created.plaintext,
           scope: created?.scope ?? scope,
           expiresAt: created?.expiresAt ?? null,
           ttlSeconds,
@@ -472,10 +494,16 @@ export function createArtifactsClient(envArtifacts, options = {}) {
     if (typeof tokenOrId !== 'string' || tokenOrId.length === 0) {
       return { ok: false, status: 400, reason: 'invalid_input', error: 'tokenOrId must be a non-empty string.' };
     }
-    return withRepo(name, { tokenOps: 1 }, async (repo) => {
-      const revoked = await repo.revokeToken(tokenOrId);
-      return { ok: true, revoked: Boolean(revoked) };
-    });
+    const secrets = [tokenOrId, stripArtifactsTokenExpiry(tokenOrId)];
+    return withRepo(
+      name,
+      { tokenOps: 1 },
+      async (repo) => {
+        const revoked = await repo.revokeToken(tokenOrId);
+        return { ok: true, revoked: Boolean(revoked) };
+      },
+      secrets,
+    );
   }
 
   async function readFile(name, args = {}) {
