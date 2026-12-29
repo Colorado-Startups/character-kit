@@ -69,5 +69,5 @@ cat <<EOF
 
 Created $NAME with disk $DISK. The GPU bills while it runs; the OS disk and the /workspace disk bill until you delete them.
   stop:    bash crusoe/stop-vm.sh $NAME
-  delete:  bash crusoe/delete-vm.sh $NAME
+  delete:  bash crusoe/delete-vm.sh $NAME $DISK
 EOF

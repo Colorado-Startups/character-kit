@@ -16,7 +16,7 @@ One buyer, one VM, one persistent disk, one zip, one startup script.
 | image | `ubuntu22.04-nvidia-pcie-docker:latest`, Crusoe's curated Ubuntu 22.04 with the NVIDIA driver for PCIe GPUs | Generators runbook, 2026-09-13; not re-read |
 | disk | persistent, ext4, mounted at `/workspace`; the launcher sizes it as the package's model bytes plus 20%, plus 80 GiB, rounded up to 50 GiB, at least 150 GiB (a sizing rule, not a measurement) | `launcher/launch.sh` |
 | startup script | `crusoe/startup.sh`, given at create time with `--startup-script`; Crusoe runs it as root on every boot | Crusoe CLI reference (`compute vms create`: "Must be a bash script smaller than 64 KB") |
-| reaching ComfyUI | `ssh -N -L 8188:127.0.0.1:8188 ubuntu@<public ip>`, then `http://localhost:8188` | Crusoe's default VPC firewall rules allow SSH from the internet (accessing-VMs page); ComfyUI and JupyterLab bind 127.0.0.1 only and send no CORS header (decision 24, `UPSTREAM.md` B9 to B15), so the tunnel is the only way in |
+| reaching ComfyUI | `ssh -N -L 127.0.0.1:8188:127.0.0.1:8188 ubuntu@<public ip>`, then `http://localhost:8188` | Crusoe's default VPC firewall rules allow SSH from the internet (accessing-VMs page); ComfyUI and JupyterLab bind 127.0.0.1 only and send no CORS header (decision 24, `UPSTREAM.md` B9 to B15), so the loopback tunnel is the only way in |
 | node installs from the browser | blocked: ComfyUI-Manager `security_level = strong`, `allow_git_url_install` and `allow_pip_install` off | ComfyUI-Manager README at the pinned commit; `UPSTREAM.md` B16 |
 | ssh user | `ubuntu` on the curated Ubuntu image | Generators runbook; Crusoe's page says "the default user for your operating system" |
 
@@ -45,8 +45,10 @@ the OS disk US$10.24 a month, while they exist.
 ## 3. The buyer's path (launcher/launch.sh)
 
 1. The buyer unzips the package and runs `bash launcher/launch.sh` in its folder.
-2. The launcher checks the `crusoe` CLI (`crusoe whoami`), finds the buyer's SSH key, prints the plan (VM, type,
-   location, disk, hourly price from the manifest), and asks the Hugging Face API whether any model repo is gated.
+2. The launcher checks the `crusoe` CLI (`crusoe whoami`), finds the buyer's SSH key, inspects the selected or
+   auto-discovered package zip (validating archive integrity, paths, `base/base.sh`, and package metadata before
+   planning), prints the plan (VM, type, location, disk rounded up to 50 GiB using exact arithmetic, hourly price from
+   the manifest), and asks the Hugging Face API whether any model repo is gated.
    For each gated repo it checks, with a `HEAD` request, that the buyer's `HF_TOKEN` can read it, and stops with
    nothing created when it cannot (decision 28). It creates nothing until the buyer types `yes`.
 3. `crusoe/create-vm.sh` creates the disk, then the VM with the startup script and the disk attached, then starts it.
@@ -63,13 +65,15 @@ the OS disk US$10.24 a month, while they exist.
    buyer reads each model licence and types `accept`, or stops there with nothing downloaded. The acceptance is
    recorded in `/workspace/comfy-base/state/licences.accepted`.
 8. The launcher starts another detached run, which installs each package (the gate finds the acceptance recorded),
-   then boots ComfyUI. The launcher follows the status line until `READY`, then prints the tunnel command and the stop
-   and delete commands. A closed laptop does not stop the install: `bash launcher/launch.sh --name <vm>` follows it
-   again.
+   then boots ComfyUI and probes `http://127.0.0.1:8188/` until it responds (or emits `STOPPED` pointing to
+   `boot.log` on timeout). The launcher follows the status line until `READY`, then prints the loopback-bound tunnel
+   command (`-L 127.0.0.1:8188:127.0.0.1:8188`) and the stop and delete commands. A closed laptop does not stop the
+   install: `bash launcher/launch.sh --name <vm>` follows it again.
 
 The status line is `/var/lib/character-kit/status`: `<UTC time> <STATE> <message>`, where STATE is one of
 `MOUNTING DRIVER TOOLCHAIN WAITING-ZIP EXTRACTING BASE PACKAGE WAITING-LICENCES BOOTING READY STOPPED`. The full log
-is `/var/log/fp-startup.log`.
+is `/var/log/fp-startup.log`. When polling, the launcher also checks `/var/log/fp-startup.log` and an optional
+`LEGACY_STATUS_FILE`, picking the line with the newest UTC timestamp so a stale status file never masks a fresh run.
 
 ## 4. The console path (no launcher)
 
