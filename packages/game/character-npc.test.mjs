@@ -243,7 +243,7 @@ test('character-npc.schema.json aligns with exported constants and patterns', ()
     assert.equal(textRe.test(goodText), true);
     assert.equal(validateCharacterNpc(makeBaseNpc({ questTitle: goodText })).ok, true);
   }
-  for (const badText of ['', '   ', 'line\nbreak', 'tab\tchar']) {
+  for (const badText of ['', '   ', 'line\nbreak', 'tab\tchar', 'A\u0000B', '\u0000']) {
     assert.equal(textRe.test(badText), false);
     assert.equal(validateCharacterNpc(makeBaseNpc({ questTitle: badText })).ok, false);
   }
