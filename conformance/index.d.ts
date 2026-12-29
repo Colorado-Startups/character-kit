@@ -57,6 +57,7 @@ export interface GameConformanceResult {
 
 export interface SkeletonConformanceSpec {
   appId?: string;
+  requiresGithub?: boolean;
   steps?: readonly string[];
   clients?: readonly string[];
   sampleApprovalPayload?: string;

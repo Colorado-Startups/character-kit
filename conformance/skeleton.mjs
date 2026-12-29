@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Five-step setup skeleton conformance runner for @colorado-startups/character-kit consumers.
+// Setup skeleton conformance runner for @colorado-startups/character-kit consumers.
 
 import assert from 'node:assert/strict';
 
 import {
+  CORE_WIZARD_STEPS,
   WIZARD_STEPS,
   canAccessWizardStep,
   computeSha256Hex,
@@ -38,12 +39,16 @@ function findSensitiveKey(value, seen = new Set()) {
 }
 
 /**
- * Verifies that an app setup wizard / state adapter conforms to the 5-step Character Kit skeleton:
+ * Verifies that an app setup wizard / state adapter conforms to the Character Kit skeleton:
+ * default 4-step 1-login Cloudflare flow (or 5-step flow when `requiresGithub: true`),
  * step ordering, verified-evidence gates, SHA-256 approval integrity, demo/live origin isolation,
  * secret/device-code IPC scrubbing, and PRC client exclusion.
  */
 export async function runSkeletonConformance(spec = {}) {
   const checks = [];
+  const requiresGithub = spec.requiresGithub ?? (Array.isArray(spec.steps) ? spec.steps.includes('github') : false);
+  const expectedSteps = requiresGithub ? WIZARD_STEPS : CORE_WIZARD_STEPS;
+  const appConfig = { requiresGithub };
 
   if (spec.appId !== undefined) {
     assert.match(String(spec.appId), /^[a-z][a-z0-9-]{1,39}$/, 'appId must be a lowercase slug');
@@ -51,18 +56,26 @@ export async function runSkeletonConformance(spec = {}) {
   }
 
   if (spec.steps !== undefined) {
-    assert.deepEqual([...spec.steps], [...WIZARD_STEPS], 'Wizard steps must match canonical 5-step order');
+    assert.deepEqual(
+      [...spec.steps],
+      [...expectedSteps],
+      `Wizard steps must match canonical ${expectedSteps.length}-step order`,
+    );
     checks.push('wizard-step-order');
   }
 
   // 1. Canonical progression and prerequisite gating.
-  const empty = createWizardState();
-  assert.equal(canAccessWizardStep(empty, 'connect-ai'), true, 'Step 1 must always be accessible');
-  for (const later of WIZARD_STEPS.slice(1)) {
-    assert.equal(canAccessWizardStep(empty, later), false, `Step "${later}" must be locked before prior evidence`);
+  const empty = createWizardState({}, appConfig);
+  assert.equal(canAccessWizardStep(empty, 'connect-ai', appConfig), true, 'Step 1 must always be accessible');
+  for (const later of expectedSteps.slice(1)) {
+    assert.equal(canAccessWizardStep(empty, later, appConfig), false, `Step "${later}" must be locked before prior evidence`);
   }
-  const evalEmpty = evaluateWizardProgress(empty);
+  if (!requiresGithub) {
+    assert.equal(canAccessWizardStep(empty, 'github', appConfig), false, 'Step "github" must stay disabled when requiresGithub is false');
+  }
+  const evalEmpty = evaluateWizardProgress(empty, appConfig);
   assert.equal(evalEmpty.completedCount, 0);
+  assert.equal(evalEmpty.totalSteps, expectedSteps.length);
   assert.equal(evalEmpty.currentStep, 'connect-ai');
   checks.push('step-gating');
 
@@ -73,7 +86,7 @@ export async function runSkeletonConformance(spec = {}) {
     cloudflare: { accountId: 'acct', workerUrl: 'http://insecure.workers.dev', healthCheckedAt: '2026-12-14T00:00:00Z' },
     pairing: { verifiedClients: ['claude'], verifiedAt: '' },
     play: { completedQuestIds: ['Q1'], lastResultAt: '' },
-  });
+  }, appConfig);
   assert.equal(isStepComplete(unverified, 'connect-ai'), true);
   assert.equal(isStepComplete(unverified, 'github'), false, 'github must require owner/repo and seededAt');
   assert.equal(isStepComplete(unverified, 'cloudflare'), false, 'cloudflare must reject non-HTTPS URLs');
@@ -81,10 +94,12 @@ export async function runSkeletonConformance(spec = {}) {
   assert.equal(isStepComplete(unverified, 'play'), false, 'play must require lastResultAt timestamp');
   checks.push('verified-evidence-gates');
 
-  // 3. Full verified evidence progression unlocks all 5 steps.
+  // 3. Full verified evidence progression unlocks all active steps.
   const complete = createWizardState({
     selectedClients: ['claude'],
-    github: { repoFullName: 'Colorado-Startups/example-vault', seededAt: '2026-12-14T00:00:00Z' },
+    github: requiresGithub
+      ? { repoFullName: 'Colorado-Startups/example-vault', seededAt: '2026-12-14T00:00:00Z' }
+      : { repoFullName: null, seededAt: null },
     cloudflare: {
       accountId: '0123456789abcdef0123456789abcdef',
       workerUrl: 'https://example-mcp.co.workers.dev',
@@ -92,12 +107,15 @@ export async function runSkeletonConformance(spec = {}) {
     },
     pairing: { verifiedClients: ['claude'], verifiedAt: '2026-12-14T00:02:00Z' },
     play: { completedQuestIds: ['q1'], lastResultAt: '2026-12-14T00:03:00Z' },
-  });
-  for (const step of WIZARD_STEPS) {
-    assert.equal(canAccessWizardStep(complete, step), true, `Verified state must allow "${step}"`);
+  }, appConfig);
+  for (const step of expectedSteps) {
+    assert.equal(canAccessWizardStep(complete, step, appConfig), true, `Verified state must allow "${step}"`);
     assert.equal(isStepComplete(complete, step), true, `Verified state must complete "${step}"`);
   }
-  assert.equal(evaluateWizardProgress(complete).complete, true);
+  if (!requiresGithub) {
+    assert.equal(canAccessWizardStep(complete, 'github', appConfig), false, 'Step "github" must remain disabled when requiresGithub is false');
+  }
+  assert.equal(evaluateWizardProgress(complete, appConfig).complete, true);
   checks.push('full-progression');
 
   // 4. SHA-256 Wax Seal verification and IPC sanitization.
@@ -159,12 +177,12 @@ export async function runSkeletonConformance(spec = {}) {
     const rawAdapted = await spec.checkState(complete);
     const secretHit = findSensitiveKey(rawAdapted);
     assert.equal(secretHit, null, `Adapter state exposed sensitive field "${secretHit}"`);
-    const adaptedWizard = createWizardState(rawAdapted);
-    for (const step of WIZARD_STEPS) {
+    const adaptedWizard = createWizardState(rawAdapted, appConfig);
+    for (const step of expectedSteps) {
       assert.equal(isStepComplete(adaptedWizard, step), true, `Adapted state lost completion for step "${step}"`);
-      assert.equal(canAccessWizardStep(adaptedWizard, step), true, `Adapted state blocked access to step "${step}"`);
+      assert.equal(canAccessWizardStep(adaptedWizard, step, appConfig), true, `Adapted state blocked access to step "${step}"`);
     }
-    assert.equal(evaluateWizardProgress(adaptedWizard).complete, true, 'Adapted state failed full wizard completion');
+    assert.equal(evaluateWizardProgress(adaptedWizard, appConfig).complete, true, 'Adapted state failed full wizard completion');
     checks.push('adapter-state');
   }
 

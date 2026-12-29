@@ -7,14 +7,19 @@ import {
   canAccessWizardStep,
   COMMAND_NAMES,
   computeSha256Hex,
+  CORE_WIZARD_STEPS,
   createCharacterKitIpc,
   createQuestEngine,
   createRecallQueue,
   createRosterState,
   createStatePersistence,
   createWizardState,
+  DEFAULT_APP_CONFIG,
   disconnectAll,
   evaluateWizardProgress,
+  getActiveWizardSteps,
+  isGithubStepEnabled,
+  isStepComplete,
   levelFromXp,
   PLUGIN_PREFIX,
   reconcileHydratedQueue,
@@ -110,30 +115,84 @@ test('createCharacterKitIpc maps all 37 plugin commands with exact camelCase arg
   await assert.rejects(() => ipc.call('not_a_command'), TypeError);
 });
 
-test('wizard requires verified result evidence per step and supports demo mode access safely', () => {
+test('wizard defaults to 1-login Cloudflare flow (requiresGithub: false) and supports optional GitHub', () => {
   assert.deepEqual(WIZARD_STEPS, ['connect-ai', 'github', 'cloudflare', 'pairing', 'play']);
-  const state = createWizardState({ selectedClients: ['claude'], demoMode: true });
-  assert.equal(evaluateWizardProgress(state).currentStep, 'github');
-  assert.equal(canAccessWizardStep(state, 'play'), true);
-  assert.equal(canAccessWizardStep(state, 'cloudflare'), false);
+  assert.deepEqual(CORE_WIZARD_STEPS, ['connect-ai', 'cloudflare', 'pairing', 'play']);
+  assert.equal(DEFAULT_APP_CONFIG.requiresGithub, false);
 
-  const incompleteHttp = createWizardState({
+  // Default 4-step Cloudflare-only flow: no GitHub prompt required.
+  const cfOnly = createWizardState({ selectedClients: ['claude'], demoMode: true });
+  assert.equal(cfOnly.requiresGithub, false);
+  assert.equal(cfOnly.githubOptIn, false);
+  assert.equal(isGithubStepEnabled(cfOnly), false);
+  assert.deepEqual(getActiveWizardSteps(cfOnly), CORE_WIZARD_STEPS);
+
+  const cfOnlyProgress = evaluateWizardProgress(cfOnly);
+  assert.equal(cfOnlyProgress.totalSteps, 4);
+  assert.equal(cfOnlyProgress.githubEnabled, false);
+  assert.equal(cfOnlyProgress.currentStep, 'cloudflare');
+  assert.deepEqual(cfOnlyProgress.steps.map((s) => s.stepNumber), [1, 2, 3, 4]);
+  assert.equal(canAccessWizardStep(cfOnly, 'github'), false);
+  assert.equal(canAccessWizardStep(cfOnly, 'cloudflare'), true);
+  assert.equal(canAccessWizardStep(cfOnly, 'pairing'), false);
+  assert.equal(canAccessWizardStep(cfOnly, 'play'), true);
+
+  const cfOnlyHttp = createWizardState({
     selectedClients: ['claude'],
-    github: { repoFullName: 'owner/repo', seededAt: '2026-12-14T00:00:00Z' },
     cloudflare: { accountId: 'acc', workerUrl: 'http://insecure.workers.dev', healthCheckedAt: '2026-12-14T00:00:00Z' },
   });
-  assert.equal(evaluateWizardProgress(incompleteHttp).currentStep, 'cloudflare');
+  assert.equal(evaluateWizardProgress(cfOnlyHttp).currentStep, 'cloudflare');
 
-  const complete = createWizardState({
+  const cfOnlyComplete = createWizardState({
     selectedClients: ['claude'],
-    github: { repoFullName: 'owner/repo', seededAt: '2026-12-14T00:00:00Z' },
     cloudflare: { accountId: 'acc', workerUrl: 'https://demo.workers.dev', healthCheckedAt: '2026-12-14T00:00:00Z' },
     pairing: { verifiedClients: ['claude'], verifiedAt: '2026-12-14T00:05:00Z' },
     play: { completedQuestIds: ['q1'], lastResultAt: '2026-12-14T00:06:00Z' },
   });
-  const progress = evaluateWizardProgress(complete);
-  assert.equal(progress.complete, true);
-  assert.equal(progress.completedCount, 5);
+  const cfDone = evaluateWizardProgress(cfOnlyComplete);
+  assert.equal(cfDone.complete, true);
+  assert.equal(cfDone.completedCount, 4);
+  assert.equal(cfDone.totalSteps, 4);
+  assert.equal(isStepComplete(cfOnlyComplete, 'github'), false);
+
+  // Buyer opt-in enables Step 2 GitHub even when app requiresGithub is false.
+  const optedIn = createWizardState({ selectedClients: ['claude'], githubOptIn: true, demoMode: true });
+  assert.equal(isGithubStepEnabled(optedIn), true);
+  assert.deepEqual(getActiveWizardSteps(optedIn), WIZARD_STEPS);
+  assert.equal(evaluateWizardProgress(optedIn).currentStep, 'github');
+  assert.equal(evaluateWizardProgress(optedIn).totalSteps, 5);
+  assert.equal(canAccessWizardStep(optedIn, 'github'), true);
+  assert.equal(canAccessWizardStep(optedIn, 'cloudflare'), false);
+  assert.equal(canAccessWizardStep(optedIn, 'play'), true);
+
+  // App-level requiresGithub: true activates 5-step flow and requires seeded repo before Cloudflare.
+  const ghRequired = createWizardState({ selectedClients: ['claude'], demoMode: true }, { requiresGithub: true });
+  assert.equal(ghRequired.requiresGithub, true);
+  assert.equal(evaluateWizardProgress(ghRequired).currentStep, 'github');
+  assert.equal(canAccessWizardStep(ghRequired, 'cloudflare'), false);
+  assert.equal(canAccessWizardStep(ghRequired, 'play'), true);
+
+  // appConfig override takes precedence over persisted state.requiresGithub.
+  assert.equal(evaluateWizardProgress(cfOnly, { requiresGithub: true }).currentStep, 'github');
+  assert.equal(canAccessWizardStep(cfOnly, 'cloudflare', { requiresGithub: true }), false);
+  assert.equal(evaluateWizardProgress(ghRequired, { requiresGithub: false }).currentStep, 'cloudflare');
+  assert.equal(canAccessWizardStep(ghRequired, 'cloudflare', { requiresGithub: false }), true);
+
+  const complete5 = createWizardState(
+    {
+      selectedClients: ['claude'],
+      github: { repoFullName: 'owner/repo', seededAt: '2026-12-14T00:00:00Z' },
+      cloudflare: { accountId: 'acc', workerUrl: 'https://demo.workers.dev', healthCheckedAt: '2026-12-14T00:00:00Z' },
+      pairing: { verifiedClients: ['claude'], verifiedAt: '2026-12-14T00:05:00Z' },
+      play: { completedQuestIds: ['q1'], lastResultAt: '2026-12-14T00:06:00Z' },
+    },
+    { requiresGithub: true },
+  );
+  const progress5 = evaluateWizardProgress(complete5);
+  assert.equal(progress5.complete, true);
+  assert.equal(progress5.completedCount, 5);
+  assert.equal(progress5.totalSteps, 5);
+  assert.equal(progress5.githubEnabled, true);
 });
 
 test('approve envelope SHA-256 verification and concurrent recall queue operate safely', async () => {

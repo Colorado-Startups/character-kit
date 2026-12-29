@@ -56,9 +56,62 @@ pub struct Provider {
     pub default_expires_in: u64,
 }
 
+/// Verified Cloudflare self-managed OAuth scope IDs (`GET /client/v4/oauth/scopes`, verified `2026-12-29`).
+///
+/// Cloudflare marks scope optionality at OAuth client registration time (`optional_scopes` as a
+/// subset of `scopes` in Dashboard or `POST /accounts/{account_id}/oauth_clients`, GA `2026-08-20`).
+/// At authorization time, the client requests all required and optional scopes in the
+/// space-separated `scope` query parameter; users may decline optional scopes on the consent
+/// screen, and Cloudflare returns the actually granted subset in the token response `scope` field.
+pub mod cloudflare_scopes {
+    /// Read account metadata and IDs (`account_and_billing`).
+    pub const ACCOUNT_SETTINGS_READ: &str = "account-settings.read";
+    /// Full Workers Scripts admin access required to create, deploy, and remove Workers (`developer_platform`).
+    pub const WORKERS_ADMIN: &str = "workers-scripts.admin";
+    /// Read-only Workers Scripts access (`developer_platform`).
+    pub const WORKERS_READ: &str = "workers-scripts.read";
+    /// Write Workers Scripts access (`developer_platform`).
+    pub const WORKERS_WRITE: &str = "workers-scripts.write";
+    /// Read D1 databases and query metadata (`developer_platform`).
+    pub const D1_READ: &str = "d1.read";
+    /// Create, migrate, and write D1 databases (`developer_platform`).
+    pub const D1_WRITE: &str = "d1.write";
+    /// Read Cloudflare Artifacts repositories (`other`).
+    pub const ARTIFACTS_READ: &str = "artifacts.read";
+    /// Create and write Cloudflare Artifacts repositories (`other`).
+    pub const ARTIFACTS_WRITE: &str = "artifacts.write";
+
+    /// Minimal required scopes for single-login Cloudflare account discovery and Worker deploys.
+    pub const REQUIRED: &[&str] = &[ACCOUNT_SETTINGS_READ, WORKERS_ADMIN];
+    /// Optional scopes users may decline during consent without blocking core Worker deployment.
+    pub const OPTIONAL: &[&str] = &[D1_READ, D1_WRITE, ARTIFACTS_READ, ARTIFACTS_WRITE];
+
+    /// Space-separated default scope string combining [`REQUIRED`] and [`OPTIONAL`].
+    pub const DEFAULT_SCOPE: &str = "account-settings.read workers-scripts.admin d1.read d1.write artifacts.read artifacts.write";
+}
+
+/// Joins required and optional scope lists into a single deduplicated, space-separated string.
+/// Trims whitespace, skips empty tokens, and splits any pre-joined space-delimited inputs safely.
+pub fn join_scopes(required: &[&str], optional: &[&str]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for entry in required.iter().chain(optional.iter()) {
+        for token in entry.split_whitespace() {
+            if !seen.contains(&token) {
+                seen.push(token);
+            }
+        }
+    }
+    seen.join(" ")
+}
+
 impl Provider {
-    /// Cloudflare's OAuth endpoints with the Workers Admin scope, which creating a Worker needs
-    /// (developers.cloudflare.com/workers/authorization/workers/). The app supplies its own public client id.
+    /// Cloudflare's OAuth endpoints using the verified minimal scope set from
+    /// [`cloudflare_scopes::DEFAULT_SCOPE`] (`GET /client/v4/oauth/scopes`, verified `2026-12-29`).
+    ///
+    /// Required scopes (`account-settings.read`, `workers-scripts.admin`) support account lookup
+    /// and Worker deployment. Optional scopes (`d1.read`, `d1.write`, `artifacts.read`,
+    /// `artifacts.write`) are configured as `optional_scopes` on the registered public PKCE
+    /// client so buyers may decline them during consent. The app supplies its own public client id.
     pub fn cloudflare(client_id: impl Into<String>) -> Self {
         Self {
             name: String::from("Cloudflare"),
@@ -66,11 +119,42 @@ impl Provider {
             token_url: String::from("https://dash.cloudflare.com/oauth2/token"),
             revoke_url: Some(String::from("https://dash.cloudflare.com/oauth2/revoke")),
             client_id: client_id.into(),
-            scope: String::from("workers-scripts.admin"),
+            scope: String::from(cloudflare_scopes::DEFAULT_SCOPE),
             denied_codes: vec![String::from("access_denied")],
             // 3599 seconds is the lifetime Cloudflare's own token answers carry.
             default_expires_in: 3599,
         }
+    }
+
+    /// Cloudflare's OAuth endpoints with custom required and optional scope slices, formatted via
+    /// [`join_scopes`].
+    pub fn cloudflare_with_scopes(
+        client_id: impl Into<String>,
+        required: &[&str],
+        optional: &[&str],
+    ) -> Self {
+        let mut provider = Self::cloudflare(client_id);
+        provider.scope = join_scopes(required, optional);
+        provider
+    }
+
+    /// Cloudflare's OAuth endpoints with [`cloudflare_scopes::REQUIRED`] plus optional D1 and/or
+    /// Artifacts scopes based on app needs.
+    pub fn cloudflare_minimal(
+        client_id: impl Into<String>,
+        include_d1: bool,
+        include_artifacts: bool,
+    ) -> Self {
+        let mut optional = Vec::new();
+        if include_d1 {
+            optional.push(cloudflare_scopes::D1_READ);
+            optional.push(cloudflare_scopes::D1_WRITE);
+        }
+        if include_artifacts {
+            optional.push(cloudflare_scopes::ARTIFACTS_READ);
+            optional.push(cloudflare_scopes::ARTIFACTS_WRITE);
+        }
+        Self::cloudflare_with_scopes(client_id, cloudflare_scopes::REQUIRED, &optional)
     }
 }
 
@@ -97,6 +181,7 @@ pub struct Token {
     secret: String,
     refresh_secret: Option<String>,
     expires_at: Instant,
+    granted_scopes: Vec<String>,
 }
 
 impl Token {
@@ -108,11 +193,22 @@ impl Token {
     /// A token with the refresh token the provider sent beside it, when it sent one. Caps lifetimes
     /// so untrusted `expires_in` values from a provider answer cannot overflow `Instant`.
     pub fn with_refresh(secret: String, refresh_secret: Option<String>, expires_in: u64) -> Self {
+        Self::with_refresh_and_scopes(secret, refresh_secret, expires_in, Vec::new())
+    }
+
+    /// A token with optional refresh token and the scope tokens actually granted by the provider.
+    /// Caps lifetimes so untrusted `expires_in` values from a provider answer cannot overflow `Instant`.
+    pub fn with_refresh_and_scopes(
+        secret: String,
+        refresh_secret: Option<String>,
+        expires_in: u64,
+        granted_scopes: Vec<String>,
+    ) -> Self {
         const MAX_LIFETIME_SECS: u64 = 10 * 365 * 24 * 60 * 60;
         let now = Instant::now();
         let lifetime = Duration::from_secs(expires_in.saturating_sub(60).min(MAX_LIFETIME_SECS));
         let expires_at = now.checked_add(lifetime).unwrap_or(now);
-        Self { secret, refresh_secret, expires_at }
+        Self { secret, refresh_secret, expires_at, granted_scopes }
     }
 
     /// The token for an Authorization header, or None once it has lapsed.
@@ -123,6 +219,16 @@ impl Token {
     /// The refresh token, when the provider sent one. Debug prints no part of it.
     pub fn refresh_token(&self) -> Option<&str> {
         self.refresh_secret.as_deref()
+    }
+
+    /// Scope tokens granted by the provider in the token response, if returned.
+    pub fn granted_scopes(&self) -> &[String] {
+        &self.granted_scopes
+    }
+
+    /// Whether the provider explicitly granted `scope` in the token response.
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.granted_scopes.iter().any(|granted| granted == scope)
     }
 
     /// Whole seconds remaining until this token is considered expired for new native requests.
@@ -140,7 +246,7 @@ impl Token {
         let now = Instant::now();
         let lifetime = Duration::from_secs(remaining_secs.min(MAX_LIFETIME_SECS));
         let expires_at = now.checked_add(lifetime).unwrap_or(now);
-        Self { secret, refresh_secret, expires_at }
+        Self { secret, refresh_secret, expires_at, granted_scopes: Vec::new() }
     }
 }
 
@@ -361,6 +467,7 @@ struct TokenAnswer {
     access_token: Option<String>,
     refresh_token: Option<String>,
     expires_in: Option<u64>,
+    scope: Option<String>,
     error: Option<String>,
     error_description: Option<String>,
 }
@@ -410,7 +517,12 @@ fn read_token_answer(
         Some(secret) if ok && !secret.is_empty() => {
             let refresh = answer.refresh_token.filter(|t| !t.is_empty()).or(keep_refresh);
             let expires_in = answer.expires_in.unwrap_or(provider.default_expires_in);
-            Ok(Token::with_refresh(secret, refresh, expires_in))
+            let granted_scopes = answer
+                .scope
+                .as_deref()
+                .map(|raw| raw.split_whitespace().map(str::to_owned).collect())
+                .unwrap_or_default();
+            Ok(Token::with_refresh_and_scopes(secret, refresh, expires_in, granted_scopes))
         }
         _ => match words {
             Some(words) => Err(ConnectError::Refused(words)),
@@ -735,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn the_consent_page_asks_for_workers_admin_with_s256_and_a_loopback_redirect() {
+    fn the_consent_page_asks_for_verified_cloudflare_scopes_with_s256_and_a_loopback_redirect() {
         let built = build_authorize_url(&provider(), REDIRECT, "s", "c").unwrap();
         let url = url::Url::parse(&built).unwrap();
         assert_eq!(
@@ -747,7 +859,7 @@ mod tests {
             ("response_type", "code"),
             ("client_id", CLIENT),
             ("redirect_uri", REDIRECT),
-            ("scope", "workers-scripts.admin"),
+            ("scope", cloudflare_scopes::DEFAULT_SCOPE),
             ("state", "s"),
             ("code_challenge", "c"),
             ("code_challenge_method", "S256"),
@@ -756,6 +868,60 @@ mod tests {
         for (key, value) in expect {
             assert_eq!(query[key], value, "{key}");
         }
+    }
+
+    #[test]
+    fn cloudflare_minimal_and_custom_scopes_deduplicate_and_preserve_order() {
+        assert_eq!(
+            Provider::cloudflare_minimal(CLIENT, false, false).scope,
+            "account-settings.read workers-scripts.admin"
+        );
+        assert_eq!(
+            Provider::cloudflare_minimal(CLIENT, true, false).scope,
+            "account-settings.read workers-scripts.admin d1.read d1.write"
+        );
+        assert_eq!(
+            Provider::cloudflare_minimal(CLIENT, false, true).scope,
+            "account-settings.read workers-scripts.admin artifacts.read artifacts.write"
+        );
+        assert_eq!(
+            Provider::cloudflare_minimal(CLIENT, true, true).scope,
+            cloudflare_scopes::DEFAULT_SCOPE
+        );
+        let custom = Provider::cloudflare_with_scopes(
+            CLIENT,
+            &["  account-settings.read   workers-scripts.admin ", "", "account-settings.read"],
+            &["d1.read", "  ", "workers-scripts.admin artifacts.read"],
+        );
+        assert_eq!(
+            custom.scope,
+            "account-settings.read workers-scripts.admin d1.read artifacts.read"
+        );
+    }
+
+    #[test]
+    fn token_answer_records_granted_scopes_without_exposing_secret() {
+        let answer = r#"{"access_token":"fictional-token","expires_in":3599,"scope":"account-settings.read workers-scripts.admin d1.read"}"#;
+        let token = read_token_answer(&provider(), 200, answer, None).unwrap();
+        assert_eq!(format!("{token:?}"), "Token(hidden)");
+        assert_eq!(
+            token.granted_scopes(),
+            &[
+                String::from("account-settings.read"),
+                String::from("workers-scripts.admin"),
+                String::from("d1.read"),
+            ]
+        );
+        assert!(token.has_scope(cloudflare_scopes::ACCOUNT_SETTINGS_READ));
+        assert!(token.has_scope(cloudflare_scopes::WORKERS_ADMIN));
+        assert!(token.has_scope(cloudflare_scopes::D1_READ));
+        assert!(!token.has_scope(cloudflare_scopes::D1_WRITE));
+        assert!(!token.has_scope(cloudflare_scopes::ARTIFACTS_WRITE));
+
+        let omitted = r#"{"access_token":"fictional-token","expires_in":3599}"#;
+        let token_no_scope = read_token_answer(&provider(), 200, omitted, None).unwrap();
+        assert!(token_no_scope.granted_scopes().is_empty());
+        assert!(!token_no_scope.has_scope(cloudflare_scopes::WORKERS_ADMIN));
     }
 
     #[test]
