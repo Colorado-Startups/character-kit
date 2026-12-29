@@ -206,6 +206,7 @@ test('launch.sh inspect_zip preflights selected archive metadata and rejects uns
     const validZip = join(dir, 'demo-crusoe.zip');
     makeZip(validZip, [
       ['__MACOSX/demo-crusoe/._manifest.json', 'finder'],
+      ['demo-crusoe/packages/.DS_Store', 'finder'],
       ['demo-crusoe/base/base.sh', '# base\n'],
       ['demo-crusoe/base/comfyui-base-script.sh', '# installer\n'],
       ['demo-crusoe/packages/demo/manifest.json', JSON.stringify({ crusoe_type: 'a100-80gb.1x', min_vram_gb: 80 })],

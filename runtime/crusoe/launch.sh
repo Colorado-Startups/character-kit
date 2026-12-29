@@ -274,7 +274,7 @@ try:
         for info, parts in entries:
             is_dir = info.is_dir()
             is_symlink = stat.S_ISLNK(info.external_attr >> 16)
-            if len(parts) >= 3 and parts[1] == "packages":
+            if len(parts) >= 3 and parts[1] == "packages" and (len(parts) >= 4 or is_dir):
                 pkg_id = parts[2]
                 if not id_re.match(pkg_id):
                     sys.exit(1)
@@ -350,10 +350,12 @@ PY
       case "$trimmed" in
         "$top"/packages/*)
           rest="${trimmed#"$top"/packages/}"
-          pkg_id="${rest%%/*}"
-          [ -n "$pkg_id" ] || return 1
-          case "$pkg_id" in *[!A-Za-z0-9_-]*) return 1 ;; esac
-          case "$seen_ids" in *" $pkg_id "*) ;; *) seen_ids="$seen_ids$pkg_id " ;; esac
+          if [ "$is_dir" = 1 ] || case "$rest" in */*) true ;; *) false ;; esac; then
+            pkg_id="${rest%%/*}"
+            [ -n "$pkg_id" ] || return 1
+            case "$pkg_id" in *[!A-Za-z0-9_-]*) return 1 ;; esac
+            case "$seen_ids" in *" $pkg_id "*) ;; *) seen_ids="$seen_ids$pkg_id " ;; esac
+          fi
           ;;
       esac
       if [ "$is_dir" = 1 ]; then continue; fi
