@@ -46,8 +46,9 @@ export const CHARACTER_NPC_BOUNDS = Object.freeze({
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PROP_SET = new Set(NPC_PROP_IDS);
 const SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
-const MODEL_URL_RE = /^(?:\.?|https:\/\/[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.glb(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
-const POSTER_SRC_RE = /^(?:\.?|https:\/\/[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.(?:webp|png|avif|jpe?g)(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
+const MODEL_URL_RE = /^(?:\.?|https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.glb(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
+const POSTER_SRC_RE = /^(?:\.?|https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.(?:webp|png|avif|jpe?g)(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const NON_BLANK_TEXT_RE = /^[^\u0000-\u001f\u007f]*\S[^\u0000-\u001f\u007f]*$/;
 
 const ALLOWED_KEYS = new Set([
@@ -80,7 +81,23 @@ const MIN_ASSET_URL_LENGTH = 6;
 const MAX_NPC_LIST_LENGTH = 64;
 
 function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isDisallowedHostname(hostname) {
+  const norm = hostname.trim().replace(/\.+$/, '').toLowerCase();
+  if (!norm || norm.includes(':') || IPV4_LITERAL_RE.test(norm)) return true;
+  return (
+    norm === 'localhost'
+    || norm.endsWith('.localhost')
+    || norm.endsWith('.local')
+    || norm.endsWith('.internal')
+    || norm.endsWith('.home.arpa')
+  );
 }
 
 function hasUnsafeKeyRecursive(root) {
@@ -115,7 +132,7 @@ function isSafeAssetUrl(value, pattern) {
   if (value.startsWith('https://')) {
     try {
       const parsed = new URL(value);
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || isDisallowedHostname(parsed.hostname)) {
         return false;
       }
       if (parsed.pathname.split('/').includes('..')) {
@@ -193,12 +210,12 @@ function validateNpcInternal(input, prefix) {
 
   for (const [field, maxLen] of Object.entries(TEXT_FIELD_LIMITS)) {
     const val = input[field];
-    if (
-      typeof val !== 'string'
-      || val.length === 0
-      || val.length > maxLen
-      || !NON_BLANK_TEXT_RE.test(val)
-    ) {
+    if (typeof val !== 'string' || !NON_BLANK_TEXT_RE.test(val)) {
+      errors.push(`${fieldPrefix}${field} must be a non-empty single-line string up to ${maxLen} characters`);
+      continue;
+    }
+    const codePointLen = [...val].length;
+    if (codePointLen === 0 || codePointLen > maxLen) {
       errors.push(`${fieldPrefix}${field} must be a non-empty single-line string up to ${maxLen} characters`);
     }
   }

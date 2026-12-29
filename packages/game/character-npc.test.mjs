@@ -205,6 +205,8 @@ test('character-npc.schema.json aligns with exported constants and patterns', ()
     '/art/../secret.glb',
     './../secret.glb',
     'https://user:pass@example.org/a.glb',
+    'https://-bad.example.org/a.glb',
+    'https://bad-.example.org/a.glb',
     '/art/characters/linken.png',
     'models/linken.glb',
   ]) {
@@ -300,6 +302,13 @@ test('all 10 character fixtures pass validation and align 1:1 with canonical ava
   });
   assert.equal(Object.is(colympusNpc.baseYaw, 0), true);
 
+  // Supplementary Unicode code points count as 1 character to match JSON Schema Draft 2020-12.
+  const exactEmojiTitle = `${'\u{1F9ED} '} ${'a'.repeat(157)}`;
+  assert.equal([...exactEmojiTitle].length, 160);
+  assert.equal(exactEmojiTitle.length, 161);
+  assert.equal(validateCharacterNpc(makeBaseNpc({ questTitle: exactEmojiTitle })).ok, true);
+  assert.equal(validateCharacterNpc(makeBaseNpc({ questTitle: `${exactEmojiTitle}x` })).ok, false);
+
   // Minimal required fields apply defaults and omit prop cleanly.
   const minimal = createCharacterNpc({
     slug: 'linken',
@@ -343,6 +352,7 @@ test('validateCharacterNpc rejects malformed, unsafe, out-of-range, and missing-
     ['array', [], /plain object/],
     ['string', 'npc', /plain object/],
     ['prototype pollution', JSON.parse('{"__proto__":{"polluted":true}}'), /prototype/],
+    ['inherited prototype object', Object.assign(Object.create(makeBaseNpc()), {}), /plain object/],
     ['unknown key', makeBaseNpc({ extra: true }), /unknown property: extra/],
     ['unknown cameraX', makeBaseNpc({ cameraX: 1 }), /unknown property: cameraX/],
     ['wrong schema', makeBaseNpc({ schema: 'other/v1' }), /schema must equal/],
@@ -350,6 +360,11 @@ test('validateCharacterNpc rejects malformed, unsafe, out-of-range, and missing-
     ['wrong version float', makeBaseNpc({ version: 1.5 }), /version must equal/],
     ['wrong version string', makeBaseNpc({ version: '1' }), /version must equal/],
     ['invalid port', makeBaseNpc({ modelUrl: 'https://example.org:99999/a.glb' }), /modelUrl/],
+    ['loopback ipv4 host', makeBaseNpc({ modelUrl: 'https://127.0.0.1/a.glb' }), /modelUrl/],
+    ['metadata ipv4 host', makeBaseNpc({ modelUrl: 'https://169.254.169.254/a.glb' }), /modelUrl/],
+    ['local domain host', makeBaseNpc({ posterSrc: 'https://host.local/a.png' }), /posterSrc/],
+    ['internal domain host', makeBaseNpc({ posterSrc: 'https://host.internal/a.png' }), /posterSrc/],
+    ['localhost subdomain host', makeBaseNpc({ posterSrc: 'https://sub.localhost/a.png' }), /posterSrc/],
     ['bad prop', makeBaseNpc({ prop: 'sword' }), /prop must be one of/],
     ['empty prop', makeBaseNpc({ prop: '' }), /prop must be one of/],
     ['numeric prop', makeBaseNpc({ prop: 123 }), /prop must be one of/],

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Colorado-Startups/character-kit/blob/main/packages/game/character-npc.schema.json",
   "title": "Colorado Startups 3D Character NPC Metadata and Quest Contract v1",
-  "description": "Shared 3D NPC metadata and quest contract modeled on CharacterNpcStage.astro (website#418) for website, Colympus, and all 10 character repositories. Runtime Three.js rendering stays in consumers. Runtime validation in validateCharacterNpc also rejects prototype-pollution keys and invalid https:// URL ports.",
+  "description": "Shared 3D NPC metadata and quest contract modeled on CharacterNpcStage.astro (website#418) for website, Colympus, and all 10 character repositories. Runtime Three.js rendering stays in consumers. Runtime validation in validateCharacterNpc also rejects prototype-pollution keys, non-plain objects, IP/local https:// hosts, and invalid https:// URL ports.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -31,13 +31,13 @@
       "type": "string",
       "minLength": 6,
       "maxLength": 300,
-      "pattern": "^(?:\\.?|https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[0-9]{1,5})?)/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*\\.glb(?:\\?[A-Za-z0-9._~=&%-]{1,128})?$"
+      "pattern": "^(?:\\.?|https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*\\.glb(?:\\?[A-Za-z0-9._~=&%-]{1,128})?$"
     },
     "posterSrc": {
       "type": "string",
       "minLength": 6,
       "maxLength": 300,
-      "pattern": "^(?:\\.?|https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[0-9]{1,5})?)/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*\\.(?:webp|png|avif|jpe?g)(?:\\?[A-Za-z0-9._~=&%-]{1,128})?$"
+      "pattern": "^(?:\\.?|https://[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)/(?:[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*/)*[A-Za-z0-9_~-]+(?:\\.[A-Za-z0-9_~-]+)*\\.(?:webp|png|avif|jpe?g)(?:\\?[A-Za-z0-9._~=&%-]{1,128})?$"
     },
     "prop": {
       "type": "string",
