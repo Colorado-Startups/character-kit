@@ -785,6 +785,50 @@ test('validateStoreApp enforces iOS deployment target, staticlib, storekit2, mob
         writeFileSync(join(multiTauri, 'Cargo.toml'), multiCargo);
         const multiRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
         assert.equal(multiRes.ok, true, multiRes.errors.join('; '));
+
+        // Nested multiline inline table closes at outer brace, not inner table brace.
+        const nestedCargo = readFileSync(multiTauri + '/Cargo.toml', 'utf8').replace(
+          '[target.\'cfg(target_os = "ios")\'.dependencies.tauri-plugin-character-kit]\npath = "../../crates/tauri-plugin-character-kit"\nfeatures = [\n  "storekit2",\n]',
+          '[target.\'cfg(target_os = "ios")\'.dependencies]\ntauri-plugin-character-kit = {\n  path = "../../crates/tauri-plugin-character-kit",\n  meta = { a = 1 },\n  features = ["storekit2"],\n}'
+        );
+        writeFileSync(join(multiTauri, 'Cargo.toml'), nestedCargo);
+        const nestedRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(nestedRes.ok, true, nestedRes.errors.join('; '));
+
+        // Scalar crate-type, commented-out associated-domains, and hyphen-only domains fail.
+        writeFileSync(
+          join(multiTauri, 'Cargo.toml'),
+          readFileSync(join(multiTauri, 'Cargo.toml'), 'utf8').replace(
+            'crate-type = [\n  "staticlib",\n  "cdylib",\n  "rlib",\n]',
+            'crate-type = "staticlib"'
+          )
+        );
+        writeFileSync(
+          join(multiTauri, 'Entitlements.ios.plist'),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <!-- <key>com.apple.developer.associated-domains</key><array><string>applinks:auth.example.org</string><string>webcredentials:auth.example.org</string></array> -->
+</dict></plist>`
+        );
+        const commentedRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(commentedRes.ok, false);
+        assert.ok(commentedRes.errors.some((e) => e.includes('staticlib')));
+        assert.ok(commentedRes.errors.some((e) => e.includes('missing com.apple.developer.associated-domains')));
+
+        writeFileSync(
+          join(multiTauri, 'Entitlements.ios.plist'),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>com.apple.developer.associated-domains</key><array>
+    <string>applinks:-.-</string>
+    <string>webcredentials:-.-</string>
+  </array>
+</dict></plist>`
+        );
+        const hyphenRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(hyphenRes.ok, false);
+        assert.ok(hyphenRes.errors.some((e) => e.includes('applinks:<host>')));
+        assert.ok(hyphenRes.errors.some((e) => e.includes('webcredentials:<host>')));
       } finally {
         rmSync(multiDir, { recursive: true, force: true });
       }

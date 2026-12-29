@@ -424,29 +424,73 @@ function findIosEntitlementsPath(srcTauri, conf) {
   return join(srcTauri, 'Entitlements.ios.plist');
 }
 
+function tomlDelimiterDelta(str, openCh, closeCh) {
+  let delta = 0;
+  let quote = '';
+  let escaped = false;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote === '"' && ch === '\\' && !escaped) {
+      escaped = true;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && !escaped) {
+      quote = quote === ch ? '' : quote || ch;
+    } else if (!quote) {
+      if (ch === openCh) delta += 1;
+      else if (ch === closeCh) delta -= 1;
+    }
+    escaped = false;
+  }
+  return delta;
+}
+
+function stripXmlComments(rawXml, fileLabel, errors) {
+  const parts = [];
+  let i = 0;
+  while (i < rawXml.length) {
+    const start = rawXml.indexOf('<!--', i);
+    if (start === -1) {
+      parts.push(rawXml.slice(i));
+      break;
+    }
+    parts.push(rawXml.slice(i, start));
+    const end = rawXml.indexOf('-->', start + 4);
+    if (end === -1) {
+      errors.push(`${fileLabel} has unterminated XML comment`);
+      break;
+    }
+    i = end + 3;
+  }
+  return parts.join('');
+}
+
 function validateIosCargo(cargo, requireIosStoreKit2, errors) {
   let section = '';
   let hasLibStaticlib = false;
   let hasIosStoreKit2 = false;
   let pendingKey = '';
   let pendingVal = '';
+  let pendingOpen = '';
   let pendingClose = '';
+  let pendingDepth = 0;
 
   const inspectEntry = (key, rawVal) => {
+    const trimmed = rawVal.trim();
     if (section === '[lib]' && key === 'crate-type') {
-      if (parseTomlStringArray(rawVal).includes('staticlib')) {
+      if (trimmed.startsWith('[') && parseTomlStringArray(trimmed).includes('staticlib')) {
         hasLibStaticlib = true;
       }
     }
     const isIosTargetDeps = section === `[target.'cfg(target_os="ios")'.dependencies]`;
     const isIosPluginTable = section === `[target.'cfg(target_os="ios")'.dependencies.tauri-plugin-character-kit]`;
     if (isIosTargetDeps && key === 'tauri-plugin-character-kit') {
-      const featMatch = /features\s*=\s*(\[[^\]]*\])/.exec(rawVal);
+      const featMatch = /features\s*=\s*(\[[^\]]*\])/.exec(trimmed);
       if (featMatch && parseTomlStringArray(featMatch[1]).includes('storekit2')) {
         hasIosStoreKit2 = true;
       }
     } else if (isIosPluginTable && key === 'features') {
-      if (parseTomlStringArray(rawVal).includes('storekit2')) {
+      if (trimmed.startsWith('[') && parseTomlStringArray(trimmed).includes('storekit2')) {
         hasIosStoreKit2 = true;
       }
     }
@@ -457,11 +501,14 @@ function validateIosCargo(cargo, requireIosStoreKit2, errors) {
     if (!line) continue;
     if (pendingKey) {
       pendingVal += ` ${line}`;
-      if (line.includes(pendingClose)) {
+      pendingDepth += tomlDelimiterDelta(line, pendingOpen, pendingClose);
+      if (pendingDepth <= 0) {
         inspectEntry(pendingKey, pendingVal);
         pendingKey = '';
         pendingVal = '';
+        pendingOpen = '';
         pendingClose = '';
+        pendingDepth = 0;
       }
       continue;
     }
@@ -473,14 +520,28 @@ function validateIosCargo(cargo, requireIosStoreKit2, errors) {
     const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
     if (!kv) continue;
     const val = kv[2].trim();
-    if (val.startsWith('[') && !val.includes(']')) {
-      pendingKey = kv[1];
-      pendingVal = val;
-      pendingClose = ']';
-    } else if (val.startsWith('{') && !val.includes('}')) {
-      pendingKey = kv[1];
-      pendingVal = val;
-      pendingClose = '}';
+    if (val.startsWith('[')) {
+      const depth = tomlDelimiterDelta(val, '[', ']');
+      if (depth > 0) {
+        pendingKey = kv[1];
+        pendingVal = val;
+        pendingOpen = '[';
+        pendingClose = ']';
+        pendingDepth = depth;
+      } else {
+        inspectEntry(kv[1], val);
+      }
+    } else if (val.startsWith('{')) {
+      const depth = tomlDelimiterDelta(val, '{', '}');
+      if (depth > 0) {
+        pendingKey = kv[1];
+        pendingVal = val;
+        pendingOpen = '{';
+        pendingClose = '}';
+        pendingDepth = depth;
+      } else {
+        inspectEntry(kv[1], val);
+      }
     } else {
       inspectEntry(kv[1], val);
     }
@@ -523,7 +584,7 @@ function validateIosApp(srcTauri, conf, { requireIosEntitlements, requireIosStor
     if (!existsSync(iosEntPath)) {
       errors.push('Missing iOS Entitlements.ios.plist');
     } else {
-      const plist = readFileSync(iosEntPath, 'utf8');
+      const plist = stripXmlComments(readFileSync(iosEntPath, 'utf8'), 'Entitlements.ios.plist', errors);
       for (const desktopOnly of ['com.apple.security.app-sandbox', 'com.apple.security.network.server']) {
         if (plist.includes(desktopOnly)) {
           errors.push(`Entitlements.ios.plist must not include desktop-only key ${desktopOnly}`);
@@ -533,11 +594,12 @@ function validateIosApp(srcTauri, conf, { requireIosEntitlements, requireIosStor
       if (!assocMatch) {
         errors.push('Entitlements.ios.plist missing com.apple.developer.associated-domains');
       } else {
-        const assocBody = assocMatch[1].replace(/<!--[\s\S]*?-->/g, '');
-        if (!/<string>applinks:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+<\/string>/.test(assocBody)) {
+        const assocBody = assocMatch[1];
+        const domainPattern = '[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+';
+        if (!new RegExp(`<string>applinks:${domainPattern}<\\/string>`).test(assocBody)) {
           errors.push('Entitlements.ios.plist associated-domains missing valid applinks:<host> entry');
         }
-        if (!/<string>webcredentials:[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+<\/string>/.test(assocBody)) {
+        if (!new RegExp(`<string>webcredentials:${domainPattern}<\\/string>`).test(assocBody)) {
           errors.push('Entitlements.ios.plist associated-domains missing valid webcredentials:<host> entry');
         }
       }
@@ -549,7 +611,7 @@ function validateIosApp(srcTauri, conf, { requireIosEntitlements, requireIosStor
     if (!existsSync(infoPath)) {
       errors.push('Missing iOS Info.ios.plist (or Info.plist)');
     } else {
-      const info = readFileSync(infoPath, 'utf8');
+      const info = stripXmlComments(readFileSync(infoPath, 'utf8'), 'Info.plist', errors);
       if (!/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\/>/.test(info)) {
         errors.push('iOS Info.plist must declare ITSAppUsesNonExemptEncryption = <false/>');
       }

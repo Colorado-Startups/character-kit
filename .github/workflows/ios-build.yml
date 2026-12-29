@@ -63,7 +63,7 @@ jobs:
                 ;;
             esac
           done
-          if [ -n "$BUNDLE_SCRIPT" ] && ([[ "$BUNDLE_SCRIPT" == /* ]] || [[ "$BUNDLE_SCRIPT" == *".."* ]] || [[ ! "$BUNDLE_SCRIPT" =~ ^[A-Za-z0-9._/-]+$ ]]); then
+          if [ -n "$BUNDLE_SCRIPT" ] && ([[ "$BUNDLE_SCRIPT" == -* ]] || [[ "$BUNDLE_SCRIPT" == /* ]] || [[ "$BUNDLE_SCRIPT" == *".."* ]] || [[ ! "$BUNDLE_SCRIPT" =~ ^[A-Za-z0-9._/-]+$ ]]); then
             echo "::error::Invalid bundle-script '$BUNDLE_SCRIPT'"
             exit 1
           fi
@@ -122,7 +122,7 @@ jobs:
             if [ -f package-lock.json ]; then
               npm ci --ignore-scripts
             fi
-            node "$BUNDLE_SCRIPT"
+            node -- "$BUNDLE_SCRIPT"
           fi
 
       - name: Cargo check iOS library targets (unsigned)
