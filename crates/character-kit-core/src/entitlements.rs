@@ -56,10 +56,12 @@ pub struct EntitlementSnapshot {
 }
 
 impl EntitlementSnapshot {
-    /// Returns `true` when `slug` is unlocked either individually or via `full_team`.
+    /// Returns `true` when `slug` is unlocked via `AlwaysUnlocked` mode or listed in `unlocked_slugs`.
     pub fn is_unlocked(&self, slug: &str) -> bool {
         let clean = slug.trim();
-        !clean.is_empty() && (self.full_team || self.unlocked_slugs.iter().any(|s| s == clean))
+        !clean.is_empty()
+            && (self.mode == EntitlementsMode::AlwaysUnlocked
+                || self.unlocked_slugs.iter().any(|s| s == clean))
     }
 }
 
@@ -410,6 +412,7 @@ mod tests {
         let empty_oss = resolve_entitlements(EntitlementsMode::AlwaysUnlocked, &[], &[]);
         assert!(empty_oss.full_team);
         assert!(empty_oss.is_unlocked("legallas"));
+        assert!(empty_oss.is_unlocked("magelin"));
 
         let catalog = sample_catalog();
         validate_catalog(&catalog).unwrap();
@@ -417,6 +420,7 @@ mod tests {
         let oss = resolve_entitlements(EntitlementsMode::AlwaysUnlocked, &catalog, &[]);
         assert!(oss.full_team);
         assert_eq!(oss.unlocked_slugs, vec!["legallas", "linken"]);
+        assert!(oss.is_unlocked("magelin"));
 
         let sample = resolve_entitlements(EntitlementsMode::SampleOnly, &catalog, &[]);
         assert!(!sample.full_team);
@@ -436,6 +440,9 @@ mod tests {
             .unwrap();
         assert!(bundle.full_team);
         assert_eq!(bundle.unlocked_slugs, vec!["legallas", "linken"]);
+        assert!(bundle.is_unlocked("legallas"));
+        assert!(bundle.is_unlocked("linken"));
+        assert!(!bundle.is_unlocked("magelin"));
 
         assert!(matches!(
             backend.purchase(EntitlementsMode::StoreKit2, &catalog, "org.example.app.missing"),
