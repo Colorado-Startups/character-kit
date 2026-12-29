@@ -1082,6 +1082,7 @@ pub async fn cf_deploy_room<R: Runtime>(
 
     state.request_approval(&app, "Approve Multi-Worker Room Deploy", &prepared.summary).await?;
 
+    let _room_deploy_guard = state.room_deploy_lock.lock().await;
     let fresh_bearer = state.cf_bearer()?;
     let fresh_api = cloudflare::Api::new(&state.http, &fresh_bearer);
     let execution = cloudflare::execute_room_deploy_approved(&fresh_api, prepared)

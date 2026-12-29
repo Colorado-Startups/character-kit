@@ -55,6 +55,17 @@ pub enum RoomSecretKind {
 }
 
 impl RoomSecretKind {
+    pub const ALL: [Self; 4] = [
+        Self::PqSigningSeedV2,
+        Self::PqKemPrivateSeedV1,
+        Self::PasswordPepper,
+        Self::PqVerifyKeysV2,
+    ];
+
+    pub fn is_known_name(name: &str) -> bool {
+        Self::ALL.iter().any(|k| k.as_str() == name)
+    }
+
     /// Returns the exact Cloudflare Worker secret binding name.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -443,6 +454,7 @@ pub struct PreparedRoomDeploy<'a> {
     combined_migrations: Vec<crate::cloudflare::D1Migration>,
     workers: Vec<PreparedWorker<'a>>,
     mint_pq_secrets: bool,
+    rotate_pq_secrets: bool,
     signing_kid: String,
     kem_kid: String,
     health_tries: u32,
@@ -920,8 +932,14 @@ pub async fn preflight_room_deploy<'a>(
     }
 
     // Preserve existing PQ secrets only when every required binding is already present; mint on
-    // genuine first-time PQ setup (zero existing PQ bindings) or explicit rotate_pq_secrets.
+    // genuine first-time PQ setup (zero existing PQ bindings across all workers) or explicit
+    // rotate_pq_secrets.
     let mut preserving_existing_pq_secrets = false;
+    let existing_room_pq_bindings: usize = prepared_workers
+        .iter()
+        .flat_map(|w| w.existing_secret_names.iter())
+        .filter(|name| RoomSecretKind::is_known_name(name))
+        .count();
     let will_mint_pq_secrets = if plan.mint_pq_secrets {
         let mut total_required = 0usize;
         let mut total_present = 0usize;
@@ -936,14 +954,18 @@ pub async fn preflight_room_deploy<'a>(
                 }
             }
         }
-        if total_present == 0 || plan.rotate_pq_secrets {
+        if total_required == 0 {
+            false
+        } else if plan.rotate_pq_secrets {
             true
         } else if total_present == total_required {
             preserving_existing_pq_secrets = true;
             false
+        } else if total_present == 0 && existing_room_pq_bindings == 0 {
+            true
         } else {
             return Err(DeployError::Local(format!(
-                "Existing room has partial PQ secrets ({total_present}/{total_required} present); pass rotatePqSecrets: true to rotate all or mintPqSecrets: false to preserve existing secrets"
+                "Existing room has partial PQ secrets ({total_present}/{total_required} requested bindings present; {existing_room_pq_bindings} total room PQ bindings found); pass rotatePqSecrets: true to rotate all or mintPqSecrets: false to preserve existing secrets"
             )));
         }
     } else {
@@ -951,6 +973,17 @@ pub async fn preflight_room_deploy<'a>(
     };
 
     if will_mint_pq_secrets {
+        let any_generates_verify = prepared_workers
+            .iter()
+            .any(|w| w.generated_kinds.contains(&RoomSecretKind::PqVerifyKeysV2));
+        let any_generates_signing = prepared_workers
+            .iter()
+            .any(|w| w.generated_kinds.contains(&RoomSecretKind::PqSigningSeedV2));
+        if any_generates_verify && !any_generates_signing {
+            return Err(DeployError::Local(String::from(
+                "Cannot mint PQ_VERIFY_KEYS_V2 without also pushing matching PQ_SIGNING_SEED_V2 to a signing worker",
+            )));
+        }
         for w in &prepared_workers {
             for (name, _) in &w.plan.extra_secrets {
                 let clean = name.trim();
@@ -1053,6 +1086,7 @@ pub async fn preflight_room_deploy<'a>(
         combined_migrations,
         workers: prepared_workers,
         mint_pq_secrets: will_mint_pq_secrets,
+        rotate_pq_secrets: plan.rotate_pq_secrets,
         signing_kid,
         kem_kid,
         health_tries: plan.health_tries.max(1),
@@ -1068,6 +1102,21 @@ pub async fn execute_room_deploy_approved(
     prepared: PreparedRoomDeploy<'_>,
 ) -> Result<RoomDeployExecution, DeployError> {
     let acct = &prepared.account_id;
+
+    // Revalidate pre-approval inventory on first-time PQ minting so a stale approval cannot
+    // silently rotate secrets written by a concurrent setup before this execution began.
+    if prepared.mint_pq_secrets && !prepared.rotate_pq_secrets {
+        for w in &prepared.workers {
+            if let Some(existing) = api.script_secret_names(acct, &w.script_name).await?
+                && existing.iter().any(|name| RoomSecretKind::is_known_name(name))
+            {
+                return Err(DeployError::Refused(format!(
+                    "Worker {} already has PQ secrets since preflight; aborting stale first-time setup to avoid silent rotation (re-run deploy to preserve existing secrets or pass rotatePqSecrets: true)",
+                    w.script_name
+                )));
+            }
+        }
+    }
 
     let d1_id = match prepared.d1_name.as_deref() {
         Some(name) => Some(api.ensure_d1_database(acct, name).await?.uuid),
@@ -1856,6 +1905,146 @@ mod tests {
                 Err(DeployError::Local(ref m)) if m.contains("PQ_SIGNING_SEED_V2")
             ));
             h_ov.await.unwrap();
+
+            // 8. Existing signing seed with empty web generated_secrets and missing mcp verify key
+            // fails closed without rotation, and rejects verify-only minting when rotating.
+            let mut web_keep = base_worker(RoomWorkerRole::Web, "room-web", &empty_b);
+            web_keep.generated_secrets = Some(Vec::new());
+            let mut mcp_verify_only = base_worker(RoomWorkerRole::Mcp, "room-mcp", &empty_b);
+            mcp_verify_only.generated_secrets = Some(vec![RoomSecretKind::PqVerifyKeysV2]);
+            let mut mismatch_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: web_keep,
+                mcp: mcp_verify_only,
+                backup: None,
+                mint_pq_secrets: true,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            let (base_mm1, _, h_mm1) = mock_server(vec![
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":{"bindings":[{"type":"secret_text","name":"PQ_SIGNING_SEED_V2"}]}}"#,
+                ),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+            ])
+            .await;
+            let mm1_api = fast_api(&http, &base_mm1);
+            assert!(matches!(
+                preflight_room_deploy(&mm1_api, &mismatch_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("partial PQ secrets")
+            ));
+            h_mm1.await.unwrap();
+
+            mismatch_plan.rotate_pq_secrets = true;
+            let (base_mm2, _, h_mm2) = mock_server(vec![
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":{"bindings":[{"type":"secret_text","name":"PQ_SIGNING_SEED_V2"}]}}"#,
+                ),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+            ])
+            .await;
+            let mm2_api = fast_api(&http, &base_mm2);
+            assert!(matches!(
+                preflight_room_deploy(&mm2_api, &mismatch_plan).await,
+                Err(DeployError::Local(ref m))
+                    if m.contains("Cannot mint PQ_VERIFY_KEYS_V2 without also pushing matching PQ_SIGNING_SEED_V2")
+            ));
+            h_mm2.await.unwrap();
+        });
+    }
+
+    #[test]
+    fn execute_room_deploy_approved_aborts_stale_first_time_approval_without_mutating() {
+        run(async {
+            let web_bundle = test_bundle("web", Vec::new(), json!({}));
+            let mcp_bundle = test_bundle("mcp", Vec::new(), json!({}));
+            let preflight_replies = vec![
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+            ];
+            let (base_pre, _, h_pre) = mock_server(preflight_replies).await;
+            let http = reqwest::Client::new();
+            let pre_api = fast_api(&http, &base_pre);
+
+            let plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: RoomWorkerPlan {
+                    role: RoomWorkerRole::Web,
+                    script_name: String::from("room-web"),
+                    bundle: &web_bundle,
+                    bind_d1: false,
+                    kv_binding_names: Vec::new(),
+                    workers_ai_binding: None,
+                    artifacts_bindings: Vec::new(),
+                    attachment: None,
+                    enable_workers_dev: false,
+                    health_path: None,
+                    skip_health_check: true,
+                    extra_secrets: Vec::new(),
+                    generated_secrets: None,
+                    adding_crons: 0,
+                },
+                mcp: RoomWorkerPlan {
+                    role: RoomWorkerRole::Mcp,
+                    script_name: String::from("room-mcp"),
+                    bundle: &mcp_bundle,
+                    bind_d1: false,
+                    kv_binding_names: Vec::new(),
+                    workers_ai_binding: None,
+                    artifacts_bindings: Vec::new(),
+                    attachment: None,
+                    enable_workers_dev: false,
+                    health_path: None,
+                    skip_health_check: true,
+                    extra_secrets: Vec::new(),
+                    generated_secrets: None,
+                    adding_crons: 0,
+                },
+                backup: None,
+                mint_pq_secrets: true,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+
+            let prepared = preflight_room_deploy(&pre_api, &plan).await.unwrap();
+            assert!(prepared.will_mint_pq_secrets());
+            h_pre.await.unwrap();
+
+            // Simulate another setup writing PQ_SIGNING_SEED_V2 after preflight/approval.
+            let exec_replies = vec![MockReply::json(
+                "200 OK",
+                r#"{"success":true,"result":{"bindings":[{"type":"secret_text","name":"PQ_SIGNING_SEED_V2"}]}}"#,
+            )];
+            let (base_exec, seen_exec, h_exec) = mock_server(exec_replies).await;
+            let exec_api = fast_api(&http, &base_exec);
+            let err = execute_room_deploy_approved(&exec_api, prepared).await.unwrap_err();
+            assert!(
+                matches!(err, DeployError::Refused(ref m) if m.contains("stale first-time setup"))
+            );
+            h_exec.await.unwrap();
+            assert!(seen_exec.lock().unwrap().iter().all(|r| r.method == "GET"));
         });
     }
 
@@ -1997,6 +2186,19 @@ mod tests {
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 // --- Execute ---
+                // Revalidate secret inventory for first-time PQ minting (web, mcp, backup)
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
                 // ensure_d1_database: find (2) + create
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
                 MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
