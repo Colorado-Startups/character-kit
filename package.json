@@ -21,6 +21,10 @@
       "types": "./packages/worker/artifacts.d.ts",
       "default": "./packages/worker/artifacts.mjs"
     },
+    "./worker/alarm-scheduler": {
+      "types": "./packages/worker/alarm-scheduler.d.ts",
+      "default": "./packages/worker/alarm-scheduler.mjs"
+    },
     "./pack": {
       "types": "./packages/pack/index.d.ts",
       "default": "./packages/pack/index.mjs"

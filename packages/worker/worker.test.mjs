@@ -7,6 +7,7 @@ import {
   AGENT_CARD_MEDIA_TYPE,
   AGENT_CARD_PATH,
   applySecurityHeaders,
+  buildAlarmIdempotencyKey,
   buildAgentCard,
   buildCharacterCardHtml,
   buildMcpAppToolMeta,
@@ -14,20 +15,28 @@ import {
   buildMcpAppUiResource,
   buildServerCard,
   checkOriginAndCsrf,
+  computeAlarmRetryBackoffMs,
   createAgentCardHandler,
+  createDoAlarmScheduler,
   createMcpWorkerHandler,
   createRateLimiter,
   createServerCardHandler,
   createWorkersAiClient,
   DEFAULT_CSP,
+  DEFAULT_DO_ALARM_SCHEDULER_OPTIONS,
   DEFAULT_PROTOCOL_VERSION,
   DEFAULT_WORKERS_AI_MAX_INPUT_CHARS,
   DEFAULT_WORKERS_AI_MAX_TOKENS,
   DEFAULT_WORKERS_AI_TIMEOUT_MS,
+  DO_ALARM_SCHEDULER_MIGRATION_SQL,
+  DO_ALARM_SCHEDULER_MIGRATION_STATEMENTS,
   DUAL_SPEC_PROTOCOL_VERSIONS,
+  DURABLE_OBJECT_MIN_ALARM_INTERVAL_MS,
+  ensureDoAlarmSchedulerSchema,
   escapeHtml,
   etagMatches,
   formatSessionCookie,
+  getDurableObjectSqlUsage,
   HARD_MAX_WORKERS_AI_TOKENS,
   isWorkersAiQuotaError,
   LATEST_PROTOCOL_VERSION,
@@ -43,8 +52,10 @@ import {
   signHmacSha256,
   SUPPORTED_PROTOCOL_VERSIONS,
   timingSafeEqual,
+  validateAlarmJobId,
   verifyHmacSha256,
 } from './index.mjs';
+import { createSqliteDoStorageHarness } from '../../conformance/alarm-scheduler.mjs';
 
 const BASE = 'https://example.workers.dev';
 
@@ -1447,4 +1458,330 @@ test('MCP Apps SEP-1865 cards expose _meta.ui.resourceUri in tools/list, serve u
   assert.equal(blankToolResult.content[1].resource.uri, blankMeta.ui.resourceUri);
   assert.throws(() => buildMcpAppUiResource(null), TypeError);
   assert.throws(() => buildMcpAppToolResult({ ok: true }, 'bad-state'), TypeError);
+});
+
+function makeMockAlarmD1(initialUsed = 0) {
+  const counters = new Map();
+  if (initialUsed > 0) {
+    counters.set('do_alarms', initialUsed);
+  }
+  return {
+    counters,
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...values) {
+          args = values;
+          return stmt;
+        },
+        async run() {
+          return { meta: { changes: 0 } };
+        },
+        async all() {
+          if (/INSERT INTO spend_counters/i.test(sql) && /json_each/i.test(sql)) {
+            const items = JSON.parse(String(args[0] ?? '[]'));
+            for (const item of items) {
+              const cur = counters.get(item.m) ?? 0;
+              if (cur + item.a > item.l) {
+                return { results: [] };
+              }
+            }
+            const results = [];
+            for (const item of items) {
+              const next = (counters.get(item.m) ?? 0) + item.a;
+              counters.set(item.m, next);
+              results.push({ meter: item.m, period: item.p, used: next });
+            }
+            return { results };
+          }
+          return { results: [] };
+        },
+        async first() {
+          return null;
+        },
+      };
+      return stmt;
+    },
+    async batch(statements) {
+      const out = [];
+      for (const stmt of statements) {
+        out.push(await stmt.all());
+      }
+      return out;
+    },
+  };
+}
+
+test('createDoAlarmScheduler multiplexes multiple recurring intervals onto one DO alarm with reschedule-on-complete', async () => {
+  let nowMs = Date.parse('2026-12-29T10:00:00.000Z');
+  const storage = createSqliteDoStorageHarness();
+  try {
+    assert.ok(DO_ALARM_SCHEDULER_MIGRATION_STATEMENTS.length >= 4);
+    assert.ok(DO_ALARM_SCHEDULER_MIGRATION_SQL.includes('do_alarm_jobs'));
+    assert.equal(DEFAULT_DO_ALARM_SCHEDULER_OPTIONS.minIntervalMs, DURABLE_OBJECT_MIN_ALARM_INTERVAL_MS);
+    ensureDoAlarmSchedulerSchema(storage);
+
+    const scheduler = createDoAlarmScheduler(storage, { now: () => nowMs });
+    await scheduler.scheduleJob({ jobId: 'job-60s', intervalMs: 60_000, payload: { tier: 'fast' } });
+    await scheduler.scheduleJob({ jobId: 'job-180s', intervalMs: 180_000, payload: { tier: 'slow' } });
+    await scheduler.scheduleJob({ jobId: 'job-300s', intervalMs: 300_000, payload: { tier: 'batch' } });
+
+    assert.equal(await storage.getAlarm(), nowMs + 60_000);
+    assert.equal(scheduler.listJobs({ enabledOnly: true }).length, 3);
+
+    const calls = [];
+    nowMs += 60_000;
+    storage.clearAlarmOnFire();
+    const res1 = await scheduler.handleAlarm({
+      'job-60s': async (ctx) => {
+        calls.push({ jobId: ctx.jobId, payload: ctx.payload });
+        nowMs += 10_000; // simulate 10s work duration
+        return 'fast-ok';
+      },
+      'job-180s': async (ctx) => {
+        calls.push({ jobId: ctx.jobId });
+      },
+      'job-300s': async (ctx) => {
+        calls.push({ jobId: ctx.jobId });
+      },
+    });
+    assert.equal(res1.ok, true);
+    assert.deepEqual(calls, [{ jobId: 'job-60s', payload: { tier: 'fast' } }]);
+    // Reschedule-on-complete: 10:01:10 + 60s = 10:02:10 (not 10:02:00).
+    assert.equal(res1.executed[0].nextRunAtMs, nowMs + 60_000);
+    assert.equal(await storage.getAlarm(), nowMs + 60_000);
+
+    // CFG-7 SQL budget recorded the alarm firing.
+    const usage = getDurableObjectSqlUsage(storage, new Date(nowMs));
+    assert.equal(usage.alarms, 1);
+    assert.equal(usage.requests, 1);
+  } finally {
+    storage.close();
+  }
+});
+
+test('createDoAlarmScheduler enforces exponential retry backoff, dead_letter, recovery reset, and reschedule mode', async () => {
+  assert.equal(computeAlarmRetryBackoffMs(1, { baseBackoffMs: 60_000, maxBackoffMs: 300_000 }), 60_000);
+  assert.equal(computeAlarmRetryBackoffMs(2, { baseBackoffMs: 60_000, maxBackoffMs: 300_000 }), 120_000);
+  assert.equal(computeAlarmRetryBackoffMs(3, { baseBackoffMs: 60_000, maxBackoffMs: 300_000 }), 240_000);
+  assert.equal(computeAlarmRetryBackoffMs(4, { baseBackoffMs: 60_000, maxBackoffMs: 300_000 }), 300_000);
+  assert.equal(computeAlarmRetryBackoffMs(99, { baseBackoffMs: 60_000, maxBackoffMs: 300_000 }), 300_000);
+
+  let nowMs = Date.parse('2026-12-29T12:00:00.000Z');
+  const storage = createSqliteDoStorageHarness();
+  try {
+    const errors = [];
+    const scheduler = createDoAlarmScheduler(storage, {
+      now: () => nowMs,
+      maxRetries: 2,
+      baseBackoffMs: 60_000,
+      maxBackoffMs: 240_000,
+      onJobError: (_err, failure) => errors.push(failure),
+    });
+
+    await scheduler.scheduleJob({ jobId: 'webhook-retry', intervalMs: 60_000, initialDelayMs: 0 });
+    const f1 = await scheduler.handleAlarm({
+      'webhook-retry': async () => {
+        throw new Error('503\nupstream\tdown');
+      },
+    });
+    assert.equal(f1.ok, false);
+    assert.equal(f1.status, 500);
+    assert.equal(f1.failed[0].backoffMs, 60_000);
+    assert.equal(f1.failed[0].deadLettered, false);
+    assert.equal(f1.failed[0].error, '503 upstream down');
+    assert.equal(errors.length, 1);
+
+    nowMs += 60_000;
+    const f2 = await scheduler.handleAlarm({
+      'webhook-retry': async () => {
+        throw new Error('still-503');
+      },
+    });
+    assert.equal(f2.failed[0].backoffMs, 120_000);
+
+    // Exhaust retries on attempt 3 (> maxRetries = 2) -> dead_letter & alarm deleted.
+    nowMs += 120_000;
+    const f3 = await scheduler.handleAlarm({
+      'webhook-retry': async () => {
+        throw new Error('permanent');
+      },
+    });
+    assert.equal(f3.failed[0].deadLettered, true);
+    assert.equal(scheduler.getJob('webhook-retry').status, 'dead_letter');
+    assert.equal(await storage.getAlarm(), null);
+
+    // Resuming resets retries and re-arms the alarm.
+    const resumed = await scheduler.resumeJob('webhook-retry', { runImmediately: true });
+    assert.equal(resumed.ok, true);
+    assert.equal(resumed.job.attempts, 0);
+    assert.equal(resumed.job.status, 'scheduled');
+    assert.equal(await storage.getAlarm(), nowMs);
+
+    const ok = await scheduler.handleAlarm({ 'webhook-retry': async () => 'recovered' });
+    assert.equal(ok.ok, true);
+    assert.equal(scheduler.getJob('webhook-retry').attempts, 0);
+  } finally {
+    storage.close();
+  }
+});
+
+test('createDoAlarmScheduler deduplicates duplicate firings, respects in-flight leases, and allows isRetry reclaim', async () => {
+  let nowMs = Date.parse('2026-12-29T15:00:00.000Z');
+  const storage = createSqliteDoStorageHarness();
+  try {
+    const scheduler = createDoAlarmScheduler(storage, { now: () => nowMs });
+    let executions = 0;
+
+    await scheduler.scheduleJob({
+      jobId: 'daily-summary',
+      intervalMs: 60_000,
+      startAtMs: nowMs,
+      idempotencyKey: 'summary-2026-12-29',
+    });
+
+    const first = await scheduler.handleAlarm({
+      'daily-summary': async (ctx) => {
+        executions += 1;
+        assert.equal(ctx.idempotencyKey, 'summary-2026-12-29');
+        return 'sent';
+      },
+    });
+    assert.equal(first.executed.length, 1);
+    assert.equal(scheduler.hasCompletedIdempotencyKey('summary-2026-12-29'), true);
+
+    // Duplicate immediate fire skips cleanly.
+    const dup = await scheduler.handleAlarm({
+      'daily-summary': async () => {
+        executions += 1;
+      },
+    });
+    assert.equal(dup.executed.length, 0);
+    assert.equal(executions, 1);
+
+    // Re-scheduling one-shot with same idempotencyKey deduplicates.
+    const dedup = await scheduler.scheduleJob({
+      jobId: 'daily-summary-oneshot',
+      intervalMs: 60_000,
+      oneShot: true,
+      idempotencyKey: 'summary-2026-12-29',
+    });
+    assert.equal(dedup.ok, true);
+    assert.equal(dedup.deduplicated, true);
+    assert.equal(scheduler.getJob('daily-summary-oneshot'), null);
+
+    // In-flight lease blocks non-retry duplicate, while platform isRetry reclaims it.
+    await scheduler.scheduleJob({
+      jobId: 'crash-job',
+      intervalMs: 60_000,
+      startAtMs: nowMs,
+      idempotencyKey: 'crash-key-1',
+    });
+    storage.sql.exec(
+      "UPDATE do_alarm_jobs SET status = 'running', active_run_key = 'crash-key-1', lease_expires_at_ms = ?1 WHERE job_id = 'crash-job'",
+      nowMs + 180_000,
+    );
+    const skipInflight = await scheduler.handleAlarm({
+      'crash-job': async () => {
+        executions += 1;
+      },
+    });
+    assert.equal(skipInflight.skipped[0].reason, 'in_flight_duplicate');
+    assert.equal(executions, 1);
+
+    const reclaim = await scheduler.handleAlarm(
+      {
+        'crash-job': async () => {
+          executions += 1;
+          return 'ok';
+        },
+      },
+      { isRetry: true, retryCount: 1 },
+    );
+    assert.equal(reclaim.executed.length, 1);
+    assert.equal(executions, 2);
+
+    // One-shot job completes and removes itself from active alarm scheduling.
+    await scheduler.scheduleJob({ jobId: 'one-shot-final', intervalMs: 60_000, oneShot: true, startAtMs: nowMs });
+    await scheduler.handleAlarm({ 'one-shot-final': async () => 'done' });
+    assert.equal(scheduler.getJob('one-shot-final').status, 'completed');
+    assert.equal(scheduler.getJob('one-shot-final').enabled, false);
+  } finally {
+    storage.close();
+  }
+});
+
+test('createDoAlarmScheduler cancels empty schedule, blocks mid-flight resurrection, and enforces CFG-7 D1/SQL caps', async () => {
+  const nowMs = Date.parse('2026-12-29T23:45:00.000Z'); // 900s until UTC midnight
+  const storage = createSqliteDoStorageHarness();
+  try {
+    const scheduler = createDoAlarmScheduler(storage, { now: () => nowMs });
+    await scheduler.scheduleJob({ jobId: 'solo', intervalMs: 60_000, startAtMs: nowMs });
+    assert.equal(await storage.getAlarm(), nowMs);
+
+    // Cancelling while handler is in-flight must not resurrect the job.
+    const inflight = await scheduler.handleAlarm({
+      solo: async () => {
+        await scheduler.cancelJob('solo');
+        return 'cancelled-mid-flight';
+      },
+    });
+    assert.equal(inflight.executed.length, 1);
+    assert.equal(scheduler.getJob('solo'), null);
+    assert.equal(inflight.alarmAction, 'deleted');
+    assert.equal(await storage.getAlarm(), null);
+
+    // Storage cap breach defers cleanly via CFG-7 perObjectStorageBytesCap.
+    const tinyCapScheduler = createDoAlarmScheduler(storage, {
+      now: () => nowMs,
+      budget: {
+        mode: 'sql',
+        perObjectStorageBytesCap: 1_024,
+      },
+    });
+    await tinyCapScheduler.scheduleJob({ jobId: 'near-cap', intervalMs: 60_000, startAtMs: nowMs });
+    const deferredSql = await tinyCapScheduler.handleAlarm({ 'near-cap': async () => 'never' });
+    assert.equal(deferredSql.ok, false);
+    assert.equal(deferredSql.status, 429);
+    assert.equal(deferredSql.breachedMetric, 'storage_bytes');
+    assert.equal(await storage.getAlarm(), nowMs + 900 * 1_000);
+
+    // D1 budget mode enforces atomic account-wide cap.
+    const d1Storage = createSqliteDoStorageHarness();
+    try {
+      const db = makeMockAlarmD1(0);
+      const d1Scheduler = createDoAlarmScheduler(d1Storage, {
+        now: () => nowMs,
+        budget: {
+          mode: 'd1',
+          db,
+          caps: { alarmsPerDay: 1 },
+        },
+      });
+      await d1Scheduler.scheduleJob({ jobId: 'd1-job', intervalMs: 60_000, startAtMs: nowMs });
+      const firstD1 = await d1Scheduler.handleAlarm({ 'd1-job': async () => 'ok' });
+      assert.equal(firstD1.ok, true);
+      assert.equal(db.counters.get('do_alarms'), 1);
+
+      await d1Scheduler.scheduleJob({ jobId: 'd1-job-2', intervalMs: 60_000, startAtMs: nowMs });
+      const secondD1 = await d1Scheduler.handleAlarm({ 'd1-job-2': async () => 'never' });
+      assert.equal(secondD1.ok, false);
+      assert.equal(secondD1.status, 429);
+      assert.equal(secondD1.reason, 'budget_exceeded');
+    } finally {
+      d1Storage.close();
+    }
+
+    // Fail-closed validation checks.
+    assert.equal(validateAlarmJobId('bad id with spaces').valid, false);
+    assert.equal(validateAlarmJobId('valid.job_1:a-b').valid, true);
+    assert.throws(() => buildAlarmIdempotencyKey('job', 100, 'bad\nkey'), RangeError);
+    assert.throws(() => createDoAlarmScheduler({}), TypeError);
+    assert.throws(
+      () => createDoAlarmScheduler(storage, { budget: { mode: 'd1' } }),
+      TypeError,
+    );
+  } finally {
+    storage.close();
+  }
 });

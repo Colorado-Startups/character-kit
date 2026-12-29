@@ -30,7 +30,7 @@ import {
 
 const DEFAULT_WORKER_DIR = fileURLToPath(new URL('../packages/worker', import.meta.url));
 const DELETED_DUPLICATE_EDGE_FILES = Object.freeze(['gates.mjs', 'headers.mjs', 'mcp.mjs']);
-const CFG_FACADE_FILES = Object.freeze(['agent-card.mjs', 'server-card.mjs', 'ai.mjs', 'mcp-apps.mjs']);
+const CFG_FACADE_FILES = Object.freeze(['agent-card.mjs', 'server-card.mjs', 'ai.mjs', 'mcp-apps.mjs', 'alarm-scheduler.mjs']);
 const BLOCKED_PRC_TEST_URLS = Object.freeze([
   'https://deepseek.com/mcp',
   'https://moonshot.ai/mcp',

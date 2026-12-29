@@ -50,7 +50,7 @@ flowchart TB
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
 | Native shell | `crates/character-kit-core` (`86` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `16` tests; `102` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.7.0` (localized Store price hydration + `Transaction.updates` observer) |
 | Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `roster`, `disconnect`), `packages/connect/` facade (atomic `0600` JSONC/TOML/YAML writer from `@colorado-startups/ai-application-connectors/connect`), `registry/` facade (`23` AI clients with locked Top `7` open / Top `7` closed featured metadata and `15` OAuth/OIDC providers from `@colorado-startups/ai-application-connectors@^0.1.0`, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}` re-exporting `@colorado-startups/cloudflare-free-tier-guard@^1.0.0`) | ✅ `v1.5.0` -> `AAC-4` -> `CK-5` -> npmjs.org semver (`cloudflare-free-tier-guard@^1.0.0`, `post-quantum-encrypted-logins@^0.2.0`, `ai-application-connectors@^0.1.0`) |
-| Worker & Conformance | `packages/worker/` facade over `@colorado-startups/cloudflare-free-tier-guard` (`/mcp`, `agent-card.mjs`, `server-card.mjs`, gates, headers, zero-retry `createWorkersAiClient`) and `@colorado-startups/post-quantum-encrypted-logins/federation` (`federation.mjs` PQ-6 verifier `./worker/federation`), alongside Hero Agent `auth.mjs`, `mcp-apps.mjs` adapter, and pure Web Standards `stdio-server.mjs` (`./worker/stdio`), `packages/pack/` (`teammate-pack.mjs`, shared `-app` `prepare-bundle.mjs` CLI `./pack/prepare-bundle`), `conformance/` (`mcp.mjs`, `game.mjs`, `skeleton.mjs`, `federation.mjs`) | ✅ `v1.5.0` -> `CK-5` -> `CK-6` -> `CK-3` (A2A v1.0, SEP-2127 embed/quest-hook metadata, PQ-6 `ML-DSA-65`, SEP-1865 `_meta`, strict `415` JSON gate, stdio JSON-RPC framing) |
+| Worker & Conformance | `packages/worker/` facade over `@colorado-startups/cloudflare-free-tier-guard` (`/mcp`, `agent-card.mjs`, `server-card.mjs`, gates, headers, zero-retry `createWorkersAiClient`, `artifacts.mjs`, `alarm-scheduler.mjs` `./worker/alarm-scheduler`) and `@colorado-startups/post-quantum-encrypted-logins/federation` (`federation.mjs` PQ-6 verifier `./worker/federation`), alongside Hero Agent `auth.mjs`, `mcp-apps.mjs` adapter, and pure Web Standards `stdio-server.mjs` (`./worker/stdio`), `packages/pack/` (`teammate-pack.mjs`, shared `-app` `prepare-bundle.mjs` CLI `./pack/prepare-bundle`), `conformance/` (`mcp.mjs`, `game.mjs`, `skeleton.mjs`, `federation.mjs`, `alarm-scheduler.mjs`) | ✅ `v1.5.0` -> `CK-5` -> `CK-6` -> `CK-3` -> Zero-Cron (A2A v1.0, SEP-2127 embed/quest-hook metadata, PQ-6 `ML-DSA-65`, SEP-1865 `_meta`, strict `415` JSON gate, stdio JSON-RPC framing, SQLite DO `alarm()` scheduler) |
 | Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.7.0` (opt-in `network.server` policy + `LSApplicationCategoryType` check) |
 | Product lock | `pin/` (`product.lock.schema.json`, `validateProductLock`, `formatProductLock`, `check.mjs`, `@colorado-startups/character-kit/pin`) | ✅ live (`11/11` consumers pass) |
 | Character avatars | `avatars/` (SHA-256 `manifest.json` pointing to `Colorado-Startups/brand` `v5.13.0` + `@colorado-startups/character-kit/avatars`; `19 MB` PNGs dropped in `CK-5`/`BR-1`) | ✅ `10/10` canonical in `brand` |
@@ -65,6 +65,81 @@ flowchart TB
 | Bundle & deploy bindings | `ArtifactsBinding` normalization (`metadata.artifacts` and `metadata.bindings` -> upload API `{ type: "artifacts", name, namespace }`), collision checks, and `cf_deploy` Wax Seal summary support | [`crates/character-kit-core/src/bundle.rs`](crates/character-kit-core/src/bundle.rs), [`crates/tauri-plugin-character-kit/src/commands.rs`](crates/tauri-plugin-character-kit/src/commands.rs) |
 | Worker binding helpers | `@colorado-startups/character-kit/worker/artifacts` facade over `@colorado-startups/cloudflare-free-tier-guard/artifacts` (atomic D1 ops reservation, numeric error codes, `Symbol.dispose` cleanup, dropped `create()` initial token, zero module-scope caching) | [`packages/worker/artifacts.mjs`](packages/worker/artifacts.mjs) |
 | Scaffold opt-in | `artifacts: { enabled, binding, namespace }` blueprint field emitting Wrangler `artifacts` config and `ARTIFACTS_CONFIG` only when enabled | [`packages/scaffold/schema.mjs`](packages/scaffold/schema.mjs), [`packages/scaffold/templates.mjs`](packages/scaffold/templates.mjs) |
+
+### Shared SQLite Durable Object Alarm Scheduler (Zero-Cron Standard)
+
+Eliminates the Cloudflare Workers Free `5` Cron Triggers/account ceiling (`5/5` used across the Hero Agent fleet per `tools/family-report.mjs`) by multiplexing recurring and one-shot jobs inside a single SQLite-backed Durable Object using `alarm()` (`0` Cron Triggers consumed).
+
+```mermaid
+flowchart LR
+  S["scheduleJob()"] --> G["CFG-7 canScheduleAlarm()<br/>60s min · 15-min ceiling"]
+  G -->|"429 rejected"| R["Zero SQL writes"]
+  G -->|"allowed"| DB["SQLite do_alarm_jobs"]
+  DB --> A["Single setAlarm(MIN next_run_at_ms)"]
+  A --> H["alarm() -> handleAlarm()"]
+  H --> B["CFG-7 budget gate<br/>SQL or D1 spend_counters"]
+  B -->|"429 deferred"| D["setAlarm(retryAfter)"]
+  B -->|"allowed"| I["Claim + do_alarm_idempotency"]
+  I -->|"ok"| N["Reschedule on complete<br/>(completedAt + interval)"]
+  I -->|"error"| E["Exponential backoff or dead_letter"]
+  N --> Z["Empty schedule -> deleteAlarm()"]
+  E --> Z
+```
+
+| Surface | Details | Where |
+|---|---|---|
+| Scheduler primitive | `createDoAlarmScheduler` (facade over `@colorado-startups/cloudflare-free-tier-guard/durable-objects`, pure Web Standards: zero `node:*`, zero `structuredClone`): SQLite `do_alarm_jobs` + `do_alarm_idempotency` tables, single-alarm `MIN(next_run_at_ms)` multiplexing, idempotency keys, in-flight lease dedup (`alarmInfo.isRetry` reclaim), exponential backoff (`dead_letter` or `reschedule`), and reschedule-on-complete semantics | [`packages/worker/alarm-scheduler.mjs`](packages/worker/alarm-scheduler.mjs) (`@colorado-startups/character-kit/worker/alarm-scheduler`) |
+| Free-tier guardrails | Cloudflare Workers Free SQLite Durable Objects (`100,000` req/day, `13,000` GB-s/day, `5` GB storage, `100` DO classes/account, `60s` min alarm interval, `15`-min max wall time; verified 2026-12-26 in CFG-7 `v1.0.0`). Default `perObjectStorageBytesCap: 45_000_000` (`45 MB x 100 = 4.5 GB` safe cap) | `@colorado-startups/cloudflare-free-tier-guard/durable-objects` |
+| Conformance suite | `runAlarmSchedulerConformance` + `node:sqlite` `createSqliteDoStorageHarness` (nested `SAVEPOINT` `transactionSync`, zero-cron JSONC/TOML Wrangler config check) | [`conformance/alarm-scheduler.mjs`](conformance/alarm-scheduler.mjs) (`@colorado-startups/character-kit/conformance`) |
+
+#### Migrating from `triggers.crons` to `new_sqlite_classes` + `alarm()`
+
+| Step | Action | Verification |
+|---|---|---|
+| 1 | Remove cron expressions from `triggers.crons` (set `[]` or omit `triggers`) in `wrangler.jsonc` / `wrangler.toml` | `0` cron entries remain |
+| 2 | Add `durable_objects.bindings` and `migrations[].new_sqlite_classes` for your scheduler class | `runAlarmSchedulerConformance({ wranglerConfig })` passes |
+| 3 | Construct `createDoAlarmScheduler(ctx.storage, { budget: { mode: 'sql' } })` in the DO `constructor` (inside `ctx.blockConcurrencyWhile(() => scheduler.init())`) | Tables `do_alarm_jobs`, `do_alarm_idempotency`, and `spend_counters` initialized |
+| 4 | Register recurring intervals with `scheduler.scheduleJob({ jobId, intervalMs })` (`>= 60_000` ms) and delegate `async alarm(alarmInfo)` to `scheduler.handleAlarm(handlers, alarmInfo)` | `node tools/family-report.mjs --root <dir>` reports `SQLite DO alarm()` active and `0` crons |
+
+```jsonc
+{
+  "compatibility_date": "2026-12-29",
+  "durable_objects": {
+    "bindings": [{ "name": "SCHEDULER", "class_name": "HeroAlarmScheduler" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HeroAlarmScheduler"] }],
+  "triggers": { "crons": [] }
+}
+```
+
+```js
+import { DurableObject } from 'cloudflare:workers';
+import { createDoAlarmScheduler } from '@colorado-startups/character-kit/worker/alarm-scheduler';
+
+export class HeroAlarmScheduler extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.scheduler = createDoAlarmScheduler(ctx.storage, {
+      budget: { mode: 'sql', perObjectStorageBytesCap: 45_000_000 },
+    });
+    ctx.blockConcurrencyWhile(async () => {
+      this.scheduler.init();
+    });
+  }
+
+  async ensureSchedules() {
+    await this.scheduler.scheduleJob({ jobId: 'sync-hourly', intervalMs: 3_600_000 });
+    await this.scheduler.scheduleJob({ jobId: 'digest-daily', intervalMs: 86_400_000 });
+  }
+
+  async alarm(alarmInfo) {
+    await this.scheduler.handleAlarm({
+      'sync-hourly': async () => { /* idempotent work */ },
+      'digest-daily': async () => { /* idempotent work */ },
+    }, alarmInfo);
+  }
+}
+```
 
 ### What `v1.7.0` adds
 
