@@ -1,4 +1,4 @@
-//! Platform StoreKit 2 (macOS) and WinRT `StoreContext` (Windows) entitlement backends.
+//! Platform StoreKit 2 (macOS/iOS) and WinRT `StoreContext` (Windows) entitlement backends.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -61,8 +61,8 @@ pub fn normalize_windows_store_id(sku_store_id: &str) -> &str {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "storekit2"))]
-mod macos {
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "storekit2"))]
+mod apple_storekit2 {
     use std::collections::HashMap;
     use std::ffi::{CStr, CString, c_char};
     use std::ptr;
@@ -138,7 +138,7 @@ mod macos {
         parse_purchased_skus_json(json.as_deref().unwrap_or("[]"))
     }
 
-    /// Native Apple Mac App Store backend powered by StoreKit 2.
+    /// Native Apple App Store (macOS/iOS) backend powered by StoreKit 2.
     #[derive(Debug, Default)]
     pub struct StoreKit2Backend;
 
@@ -176,7 +176,7 @@ mod macos {
                     Ok(hydrate_catalog_prices(catalog, &prices, false))
                 }
                 EntitlementsMode::WinRtStore => Err(EntitlementError::StoreUnavailable(
-                    String::from("WinRT Store backend is unavailable on macOS"),
+                    String::from("WinRT Store backend is unavailable on Apple platforms"),
                 )),
             }
         }
@@ -195,7 +195,7 @@ mod macos {
                     Ok(resolve_entitlements(mode, catalog, &skus))
                 }
                 EntitlementsMode::WinRtStore => Err(EntitlementError::StoreUnavailable(
-                    String::from("WinRT Store backend is unavailable on macOS"),
+                    String::from("WinRT Store backend is unavailable on Apple platforms"),
                 )),
             }
         }
@@ -233,7 +233,7 @@ mod macos {
                     Ok(resolve_entitlements(mode, catalog, &skus))
                 }
                 EntitlementsMode::WinRtStore => Err(EntitlementError::StoreUnavailable(
-                    String::from("WinRT Store backend is unavailable on macOS"),
+                    String::from("WinRT Store backend is unavailable on Apple platforms"),
                 )),
             }
         }
@@ -252,15 +252,15 @@ mod macos {
                     Ok(resolve_entitlements(mode, catalog, &skus))
                 }
                 EntitlementsMode::WinRtStore => Err(EntitlementError::StoreUnavailable(
-                    String::from("WinRT Store backend is unavailable on macOS"),
+                    String::from("WinRT Store backend is unavailable on Apple platforms"),
                 )),
             }
         }
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "storekit2"))]
-pub use macos::{StoreKit2Backend, start_storekit2_observer};
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "storekit2"))]
+pub use apple_storekit2::{StoreKit2Backend, start_storekit2_observer};
 
 #[cfg(all(target_os = "windows", feature = "winrt-store"))]
 mod windows_store {
@@ -627,7 +627,7 @@ pub use windows_store::WinRtStoreBackend;
 
 /// Selects the compiled native Store backend for the current platform, or the default stub.
 pub fn default_platform_entitlement_backend() -> Arc<dyn EntitlementBackend> {
-    #[cfg(all(target_os = "macos", feature = "storekit2"))]
+    #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "storekit2"))]
     {
         Arc::new(StoreKit2Backend)
     }
@@ -636,7 +636,7 @@ pub fn default_platform_entitlement_backend() -> Arc<dyn EntitlementBackend> {
         Arc::new(WinRtStoreBackend::default())
     }
     #[cfg(not(any(
-        all(target_os = "macos", feature = "storekit2"),
+        all(any(target_os = "macos", target_os = "ios"), feature = "storekit2"),
         all(target_os = "windows", feature = "winrt-store")
     )))]
     {

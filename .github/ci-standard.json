@@ -36,6 +36,12 @@
         "runner"
       ],
       "why": "Builds native Linux ARM64 .deb, .AppImage, and .flatpak bundles on ubuntu-24.04-arm."
+    },
+    "ios-build.yml/ios-check": {
+      "rules": [
+        "runner"
+      ],
+      "why": "Unsigned iOS device and simulator compile verification (Rust, SwiftPM pq-auth-tauri, StoreKit 2 bridge) requires Xcode on macos-latest."
     }
   }
 }

@@ -1,4 +1,4 @@
-//! Shared 30-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
+//! Shared 37-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
 
 use std::time::Duration;
 
@@ -12,11 +12,19 @@ use character_kit_core::{
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
     oauth::{self, Flow},
+    pq_auth::{
+        AuthenticationResponseJson, PublicKeyCredentialCreationOptionsJson,
+        PublicKeyCredentialRequestOptionsJson, RegistrationResponseJson, SessionSummary,
+    },
     state::StateStore,
+};
+use pq_auth_tauri::{
+    AuthenticatedFetchRequest, AuthenticatedFetchResponse, IpcError, LogoutResponse,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
+#[cfg(desktop)]
 use tauri_plugin_dialog::{Dialog, DialogExt};
 use tauri_plugin_opener::{Opener, OpenerExt};
 
@@ -713,6 +721,54 @@ pub async fn fetch_public_https(
     .map_err(|e| e.to_string())
 }
 
+#[cfg(any(mobile, test))]
+pub(crate) fn write_mobile_download_unique(
+    dir: &std::path::Path,
+    safe_name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write as _;
+
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (stem, ext) = match safe_name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && !e.is_empty() => (s, Some(e)),
+        _ => (safe_name, None),
+    };
+    for attempt in 0..=999u32 {
+        let candidate_name = if attempt == 0 {
+            safe_name.to_owned()
+        } else if let Some(ext) = ext {
+            format!("{stem}-{attempt}.{ext}")
+        } else {
+            format!("{stem}-{attempt}")
+        };
+        let path_buf = dir.join(&candidate_name);
+        if matches!(fs::symlink_metadata(&path_buf), Ok(m) if m.file_type().is_symlink()) {
+            continue;
+        }
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        match opts.open(&path_buf) {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                    let _ = fs::remove_file(&path_buf);
+                    return Err(err.to_string());
+                }
+                return Ok(path_buf);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(format!("Too many existing downloads named {safe_name}"))
+}
+
 #[tauri::command]
 pub async fn save_download<R: Runtime>(
     app: AppHandle<R>,
@@ -720,33 +776,47 @@ pub async fn save_download<R: Runtime>(
     name: String,
     bytes: Vec<u8>,
 ) -> Result<String, String> {
-    if app.try_state::<Dialog<R>>().is_none() {
-        return Err(String::from("tauri-plugin-dialog must be registered on the host app"));
-    }
     let ext_refs: Vec<&str> =
         state.config.allowed_save_extensions.iter().map(String::as_str).collect();
     let safe_name = files::validate_save_name(&name, &ext_refs).map_err(|e| e.to_string())?;
-    let ext = safe_name.rsplit('.').next().unwrap_or("zip").to_owned();
-    let filter_label = state.config.app_name.clone();
-    let app_clone = app.clone();
+    #[cfg(desktop)]
+    {
+        if app.try_state::<Dialog<R>>().is_none() {
+            return Err(String::from("tauri-plugin-dialog must be registered on the host app"));
+        }
+        let ext = safe_name.rsplit('.').next().unwrap_or("zip").to_owned();
+        let filter_label = state.config.app_name.clone();
+        let app_clone = app.clone();
 
-    let picked = tokio::task::spawn_blocking(move || {
-        app_clone
-            .dialog()
-            .file()
-            .set_file_name(&safe_name)
-            .add_filter(&filter_label, &[ext.as_str()])
-            .blocking_save_file()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+        let picked = tokio::task::spawn_blocking(move || {
+            app_clone
+                .dialog()
+                .file()
+                .set_file_name(&safe_name)
+                .add_filter(&filter_label, &[ext.as_str()])
+                .blocking_save_file()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let Some(file_path) = picked else {
-        return Err(String::from("Save cancelled"));
-    };
-    let path_buf = file_path.into_path().map_err(|e| e.to_string())?;
-    files::write_user_selected(&path_buf, &bytes).map_err(|e| e.to_string())?;
-    Ok(path_buf.display().to_string())
+        let Some(file_path) = picked else {
+            return Err(String::from("Save cancelled"));
+        };
+        let path_buf = file_path.into_path().map_err(|e| e.to_string())?;
+        files::write_user_selected(&path_buf, &bytes).map_err(|e| e.to_string())?;
+        Ok(path_buf.display().to_string())
+    }
+    #[cfg(mobile)]
+    {
+        // Mobile sandboxes do not offer a desktop Save As dialog; write uniquely without overwriting.
+        let dir = app
+            .path()
+            .document_dir()
+            .or_else(|_| app.path().app_data_dir())
+            .map_err(|e| e.to_string())?;
+        let path_buf = write_mobile_download_unique(&dir, &safe_name, &bytes)?;
+        Ok(path_buf.display().to_string())
+    }
 }
 
 #[tauri::command]
@@ -875,6 +945,120 @@ pub async fn character_desk_chat(
     req: DeskChatRequest,
 ) -> Result<DeskChatResponse, String> {
     execute_character_desk_chat(&state, req).await
+}
+
+fn require_pq_auth_runtime(
+    state: &State<'_, PluginState>,
+) -> Result<std::sync::Arc<dyn crate::pq_auth::CharacterKitPqAuthApi>, IpcError> {
+    state.pq_auth_runtime().ok_or_else(|| {
+        IpcError::new(
+            "not_configured",
+            "Post-quantum auth (PluginConfig.pq_auth) is not configured for this app",
+        )
+    })
+}
+
+async fn run_pq_blocking<T, F>(op: F) -> Result<T, IpcError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, IpcError> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(op)
+        .await
+        .map_err(|_| IpcError::new("runtime_error", "post-quantum auth task execution failed"))?
+}
+
+#[tauri::command]
+pub async fn pq_auth_start_login(
+    state: State<'_, PluginState>,
+) -> Result<SessionSummary, IpcError> {
+    let runtime = require_pq_auth_runtime(&state)?;
+    run_pq_blocking(move || runtime.pq_auth_start_login()).await
+}
+
+#[tauri::command]
+pub async fn pq_auth_session_status(
+    state: State<'_, PluginState>,
+) -> Result<SessionSummary, IpcError> {
+    let runtime = require_pq_auth_runtime(&state)?;
+    run_pq_blocking(move || runtime.pq_auth_session_status()).await
+}
+
+#[tauri::command]
+pub async fn pq_auth_logout(state: State<'_, PluginState>) -> Result<LogoutResponse, IpcError> {
+    let runtime = require_pq_auth_runtime(&state)?;
+    run_pq_blocking(move || runtime.pq_auth_logout()).await
+}
+
+#[tauri::command]
+pub async fn pq_auth_fetch_authenticated(
+    state: State<'_, PluginState>,
+    request: AuthenticatedFetchRequest,
+) -> Result<AuthenticatedFetchResponse, IpcError> {
+    let runtime = require_pq_auth_runtime(&state)?;
+    run_pq_blocking(move || runtime.pq_auth_fetch_authenticated(request)).await
+}
+
+#[tauri::command]
+pub async fn pq_passkey_available(state: State<'_, PluginState>) -> Result<bool, IpcError> {
+    if let Some(runtime) = state.pq_auth_runtime() {
+        return run_pq_blocking(move || Ok(runtime.pq_passkey_available())).await;
+    }
+    #[cfg(target_os = "ios")]
+    if let Some(provider) = state.ios_passkey_provider() {
+        return run_pq_blocking(move || Ok(provider.is_available())).await;
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn pq_passkey_register(
+    state: State<'_, PluginState>,
+    options: PublicKeyCredentialCreationOptionsJson,
+) -> Result<RegistrationResponseJson, IpcError> {
+    if let Some(runtime) = state.pq_auth_runtime() {
+        return run_pq_blocking(move || runtime.pq_passkey_register(&options)).await;
+    }
+    #[cfg(target_os = "ios")]
+    if let Some(provider) = state.ios_passkey_provider() {
+        return run_pq_blocking(move || {
+            character_kit_core::pq_auth::NativePasskeyProvider::register_passkey(
+                provider.as_ref(),
+                &options,
+            )
+            .map_err(crate::pq_auth::passkey_error_to_ipc)
+        })
+        .await;
+    }
+    Err(IpcError::new(
+        "not_supported",
+        "Native passkey provider is not configured on this platform",
+    ))
+}
+
+#[tauri::command]
+pub async fn pq_passkey_authenticate(
+    state: State<'_, PluginState>,
+    options: PublicKeyCredentialRequestOptionsJson,
+) -> Result<AuthenticationResponseJson, IpcError> {
+    if let Some(runtime) = state.pq_auth_runtime() {
+        return run_pq_blocking(move || runtime.pq_passkey_authenticate(&options)).await;
+    }
+    #[cfg(target_os = "ios")]
+    if let Some(provider) = state.ios_passkey_provider() {
+        return run_pq_blocking(move || {
+            character_kit_core::pq_auth::NativePasskeyProvider::authenticate_passkey(
+                provider.as_ref(),
+                &options,
+            )
+            .map_err(crate::pq_auth::passkey_error_to_ipc)
+        })
+        .await;
+    }
+    Err(IpcError::new(
+        "not_supported",
+        "Native passkey provider is not configured on this platform",
+    ))
 }
 
 #[cfg(test)]
@@ -1113,5 +1297,20 @@ mod tests {
             assert_eq!(reply.reply, "Unlocked reply.");
             srv.await.unwrap();
         });
+    }
+
+    #[test]
+    fn write_mobile_download_unique_never_overwrites_existing_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "ck-mobile-dl-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let first = write_mobile_download_unique(&dir, "pack.zip", b"first").unwrap();
+        let second = write_mobile_download_unique(&dir, "pack.zip", b"second").unwrap();
+        assert_eq!(first.file_name().and_then(|n| n.to_str()), Some("pack.zip"));
+        assert_eq!(second.file_name().and_then(|n| n.to_str()), Some("pack-1.zip"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

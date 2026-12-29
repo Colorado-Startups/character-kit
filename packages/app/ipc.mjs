@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure Web Standards typed IPC client over the 30 tauri-plugin-character-kit commands.
+// Pure Web Standards typed IPC client over the 37 tauri-plugin-character-kit commands.
 
 export const PLUGIN_PREFIX = 'plugin:character-kit|';
 
@@ -34,6 +34,13 @@ export const COMMAND_NAMES = Object.freeze([
   'iap_purchase',
   'iap_restore',
   'character_desk_chat',
+  'pq_auth_start_login',
+  'pq_auth_session_status',
+  'pq_auth_logout',
+  'pq_auth_fetch_authenticated',
+  'pq_passkey_available',
+  'pq_passkey_register',
+  'pq_passkey_authenticate',
 ]);
 
 function requireNonEmptyString(value, label) {
@@ -204,6 +211,36 @@ export function createCharacterKitIpc(opts = {}) {
         throw new TypeError('characterDeskChat requires a request object');
       }
       return call('character_desk_chat', { req });
+    },
+    pqAuthStartLogin() {
+      return call('pq_auth_start_login', {});
+    },
+    pqAuthSessionStatus() {
+      return call('pq_auth_session_status', {});
+    },
+    pqAuthLogout() {
+      return call('pq_auth_logout', {});
+    },
+    pqAuthFetchAuthenticated(request) {
+      if (!request || typeof request !== 'object' || Array.isArray(request)) {
+        throw new TypeError('pqAuthFetchAuthenticated requires a request object');
+      }
+      return call('pq_auth_fetch_authenticated', { request });
+    },
+    pqPasskeyAvailable() {
+      return call('pq_passkey_available', {});
+    },
+    pqPasskeyRegister(options) {
+      if (!options || typeof options !== 'object' || Array.isArray(options)) {
+        throw new TypeError('pqPasskeyRegister requires WebAuthn creation options');
+      }
+      return call('pq_passkey_register', { options });
+    },
+    pqPasskeyAuthenticate(options) {
+      if (!options || typeof options !== 'object' || Array.isArray(options)) {
+        throw new TypeError('pqPasskeyAuthenticate requires WebAuthn request options');
+      }
+      return call('pq_passkey_authenticate', { options });
     },
   });
 }

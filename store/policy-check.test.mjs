@@ -655,3 +655,187 @@ test('validateStoreApp treats com.apple.security.network.server as opt-in unless
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('validateStoreApp enforces iOS deployment target, staticlib, storekit2, mobile entry point, and iOS entitlements', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ck-store-ios-'));
+  try {
+    buildFixtureStoreApp(dir);
+    const srcTauri = join(dir, 'src-tauri');
+    copyFileSync(join(TEMPLATES_DIR, 'Entitlements.ios.plist'), join(srcTauri, 'Entitlements.ios.plist'));
+    copyFileSync(join(TEMPLATES_DIR, 'Info.ios.plist'), join(srcTauri, 'Info.ios.plist'));
+
+    const okRes = validateStoreApp(dir, { requireIos: true });
+    assert.equal(okRes.ok, true, okRes.errors.join('; '));
+
+    const cliOk = execFileSync(
+      process.execPath,
+      [join(__dirname, 'policy-check.mjs'), '--app-dir', dir, '--require-ios', '--no-msix'],
+      { encoding: 'utf8' }
+    );
+    assert.match(cliOk, /store policy check passed/);
+
+    // Sample app passes unsigned iOS check without entitlements or store target version.
+    const sampleIos = validateStoreApp(SAMPLE_APP, {
+      requireIos: true,
+      requireEntitlements: false,
+      requireStoreTargets: false,
+      requireMsix: false,
+    });
+    assert.equal(sampleIos.ok, true, sampleIos.errors.join('; '));
+
+    // Break minimumSystemVersion, remove staticlib & storekit2, drop mobile_entry_point,
+    // and pollute Entitlements.ios.plist with desktop-only sandbox key.
+    const confPath = join(srcTauri, 'tauri.conf.json');
+    const conf = JSON.parse(readFileSync(confPath, 'utf8'));
+    conf.bundle.iOS.minimumSystemVersion = '14.0';
+    writeFileSync(confPath, JSON.stringify(conf, null, 2));
+
+    const cargoPath = join(srcTauri, 'Cargo.toml');
+    writeFileSync(
+      cargoPath,
+      readFileSync(cargoPath, 'utf8')
+        .replace('"staticlib", ', '')
+        .replace('[target.\'cfg(target_os = "ios")\'.dependencies]', '[target.\'cfg(target_os = "android")\'.dependencies]')
+    );
+
+    const libRsPath = join(srcTauri, 'src', 'lib.rs');
+    writeFileSync(libRsPath, readFileSync(libRsPath, 'utf8').replace('tauri::mobile_entry_point', 'desktop_only'));
+
+    const iosEntPath = join(srcTauri, 'Entitlements.ios.plist');
+    writeFileSync(
+      iosEntPath,
+      readFileSync(iosEntPath, 'utf8')
+        .replace('applinks:auth.example.org', 'applinks:')
+        .replace('</dict>', '  <key>com.apple.security.app-sandbox</key>\n  <true/>\n</dict>')
+    );
+
+    const bad = validateStoreApp(dir, { requireIos: true });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.includes('minimumSystemVersion')));
+    assert.ok(bad.errors.some((e) => e.includes('staticlib')));
+    assert.ok(bad.errors.some((e) => e.includes('storekit2')));
+    assert.ok(bad.errors.some((e) => e.includes('mobile_entry_point')));
+    assert.ok(bad.errors.some((e) => e.includes('desktop-only key')));
+    assert.ok(bad.errors.some((e) => e.includes('applinks:<host>')));
+
+    // iOS-only mode passes for 0.1.0 app without macOS plists or MSIX assets.
+    const iosOnlyDir = mkdtempSync(join(tmpdir(), 'ck-store-ios-only-'));
+    try {
+      cpSync(SAMPLE_APP, iosOnlyDir, { recursive: true, filter: (s) => !/[/\\]target(?:[/\\]|$)/.test(s) });
+      const iosOnlyTauri = join(iosOnlyDir, 'src-tauri');
+      copyFileSync(join(TEMPLATES_DIR, 'Entitlements.ios.plist'), join(iosOnlyTauri, 'Entitlements.ios.plist'));
+      copyFileSync(join(TEMPLATES_DIR, 'Info.ios.plist'), join(iosOnlyTauri, 'Info.ios.plist'));
+      const cliIosOnly = execFileSync(
+        process.execPath,
+        [join(__dirname, 'policy-check.mjs'), '--app-dir', iosOnlyDir, '--ios-only', '--require-ios-entitlements'],
+        { encoding: 'utf8' }
+      );
+      assert.match(cliIosOnly, /store policy check passed/);
+
+      // Rejects non-numeric minimumSystemVersion, commented-out mobile_entry_point/storekit2, and misplaced applinks.
+      const iosOnlyConf = join(iosOnlyTauri, 'tauri.conf.json');
+      const parsedConf = JSON.parse(readFileSync(iosOnlyConf, 'utf8'));
+      parsedConf.bundle.iOS.minimumSystemVersion = '16.foo';
+      writeFileSync(iosOnlyConf, JSON.stringify(parsedConf, null, 2));
+      writeFileSync(
+        join(iosOnlyTauri, 'Cargo.toml'),
+        readFileSync(join(iosOnlyTauri, 'Cargo.toml'), 'utf8').replaceAll(
+          'tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }',
+          '# tauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }'
+        )
+      );
+      writeFileSync(
+        join(iosOnlyTauri, 'src', 'lib.rs'),
+        readFileSync(join(iosOnlyTauri, 'src', 'lib.rs'), 'utf8').replace(
+          '#[cfg_attr(mobile, tauri::mobile_entry_point)]',
+          '// #[cfg_attr(mobile, tauri::mobile_entry_point)]'
+        )
+      );
+      writeFileSync(
+        join(iosOnlyTauri, 'Entitlements.ios.plist'),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>com.apple.developer.associated-domains</key><array></array>
+  <key>other</key><array><string>applinks:auth.example.org</string><string>webcredentials:auth.example.org</string></array>
+</dict></plist>`
+      );
+      const strictBad = validateStoreApp(iosOnlyDir, { iosOnly: true, requireIosEntitlements: true });
+      assert.equal(strictBad.ok, false);
+      assert.ok(strictBad.errors.some((e) => e.includes('minimumSystemVersion')));
+      assert.ok(strictBad.errors.some((e) => e.includes('storekit2')));
+      assert.ok(strictBad.errors.some((e) => e.includes('mobile_entry_point')));
+      assert.ok(strictBad.errors.some((e) => e.includes('applinks:<host>')));
+
+      // Multiline Cargo arrays for crate-type and features pass validation.
+      const multiDir = mkdtempSync(join(tmpdir(), 'ck-store-ios-multi-'));
+      try {
+        cpSync(SAMPLE_APP, multiDir, { recursive: true, filter: (s) => !/[/\\]target(?:[/\\]|$)/.test(s) });
+        const multiTauri = join(multiDir, 'src-tauri');
+        copyFileSync(join(TEMPLATES_DIR, 'Entitlements.ios.plist'), join(multiTauri, 'Entitlements.ios.plist'));
+        copyFileSync(join(TEMPLATES_DIR, 'Info.ios.plist'), join(multiTauri, 'Info.ios.plist'));
+        const multiCargo = readFileSync(join(multiTauri, 'Cargo.toml'), 'utf8')
+          .replace(
+            'crate-type = ["staticlib", "cdylib", "rlib"]',
+            'crate-type = [\n  "staticlib",\n  "cdylib",\n  "rlib",\n]'
+          )
+          .replace(
+            '[target.\'cfg(target_os = "ios")\'.dependencies]\ntauri-plugin-character-kit = { path = "../../crates/tauri-plugin-character-kit", features = ["storekit2"] }',
+            '[target.\'cfg(target_os = "ios")\'.dependencies.tauri-plugin-character-kit]\npath = "../../crates/tauri-plugin-character-kit"\nfeatures = [\n  "storekit2",\n]'
+          );
+        writeFileSync(join(multiTauri, 'Cargo.toml'), multiCargo);
+        const multiRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(multiRes.ok, true, multiRes.errors.join('; '));
+
+        // Nested multiline inline table closes at outer brace, not inner table brace.
+        const nestedCargo = readFileSync(multiTauri + '/Cargo.toml', 'utf8').replace(
+          '[target.\'cfg(target_os = "ios")\'.dependencies.tauri-plugin-character-kit]\npath = "../../crates/tauri-plugin-character-kit"\nfeatures = [\n  "storekit2",\n]',
+          '[target.\'cfg(target_os = "ios")\'.dependencies]\ntauri-plugin-character-kit = {\n  path = "../../crates/tauri-plugin-character-kit",\n  meta = { a = 1 },\n  features = ["storekit2"],\n}'
+        );
+        writeFileSync(join(multiTauri, 'Cargo.toml'), nestedCargo);
+        const nestedRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(nestedRes.ok, true, nestedRes.errors.join('; '));
+
+        // Scalar crate-type, commented-out associated-domains, and hyphen-only domains fail.
+        writeFileSync(
+          join(multiTauri, 'Cargo.toml'),
+          readFileSync(join(multiTauri, 'Cargo.toml'), 'utf8').replace(
+            'crate-type = [\n  "staticlib",\n  "cdylib",\n  "rlib",\n]',
+            'crate-type = "staticlib"'
+          )
+        );
+        writeFileSync(
+          join(multiTauri, 'Entitlements.ios.plist'),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <!-- <key>com.apple.developer.associated-domains</key><array><string>applinks:auth.example.org</string><string>webcredentials:auth.example.org</string></array> -->
+</dict></plist>`
+        );
+        const commentedRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(commentedRes.ok, false);
+        assert.ok(commentedRes.errors.some((e) => e.includes('staticlib')));
+        assert.ok(commentedRes.errors.some((e) => e.includes('missing com.apple.developer.associated-domains')));
+
+        writeFileSync(
+          join(multiTauri, 'Entitlements.ios.plist'),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>com.apple.developer.associated-domains</key><array>
+    <string>applinks:-.-</string>
+    <string>webcredentials:-.-</string>
+  </array>
+</dict></plist>`
+        );
+        const hyphenRes = validateStoreApp(multiDir, { iosOnly: true, requireIosEntitlements: true });
+        assert.equal(hyphenRes.ok, false);
+        assert.ok(hyphenRes.errors.some((e) => e.includes('applinks:<host>')));
+        assert.ok(hyphenRes.errors.some((e) => e.includes('webcredentials:<host>')));
+      } finally {
+        rmSync(multiDir, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(iosOnlyDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
