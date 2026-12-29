@@ -1075,7 +1075,7 @@ impl<'a> HfApi<'a> {
                     .ok_or_else(|| {
                         HfError::Network(format!("Redirect HTTP {status} missing Location header"))
                     })?;
-                let next = base_url.join(loc).map_err(|_| {
+                let next = current.join(loc).map_err(|_| {
                     HfError::Network(format!("Redirect HTTP {status} had invalid Location"))
                 })?;
                 if next.origin() != base_origin {
