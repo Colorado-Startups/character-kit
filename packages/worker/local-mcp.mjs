@@ -69,10 +69,24 @@ function assertSafeDbPath(dbPath) {
 }
 
 function chmod0600BestEffort(filePath) {
+  let fd;
   try {
-    fs.chmodSync(filePath, 0o600);
+    const noFollowFlag = fs.constants.O_NOFOLLOW || 0;
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollowFlag);
+    const st = fs.fstatSync(fd);
+    if (st.isFile() && (st.mode & 0o777) !== 0o600) {
+      fs.fchmodSync(fd, 0o600);
+    }
   } catch {
-    // Best effort on platforms that ignore POSIX mode bits.
+    // Best effort on platforms that ignore POSIX mode bits or missing WAL sidecars.
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
   }
 }
 
@@ -171,6 +185,8 @@ export function openLocalSqlite(options = {}) {
   try {
     db.exec('PRAGMA foreign_keys = ON');
     if (wal && resolvedPath !== ':memory:') {
+      assertSafeDbPath(`${resolvedPath}-wal`);
+      assertSafeDbPath(`${resolvedPath}-shm`);
       db.exec('PRAGMA journal_mode = WAL');
       chmod0600BestEffort(`${resolvedPath}-wal`);
       chmod0600BestEffort(`${resolvedPath}-shm`);
@@ -202,7 +218,12 @@ export function openLocalSqlite(options = {}) {
           db.close();
         } finally {
           if (resolvedPath !== ':memory:') {
-            chmod0600BestEffort(resolvedPath);
+            try {
+              assertSafeDbPath(resolvedPath);
+              chmod0600BestEffort(resolvedPath);
+            } catch {
+              // Do not mask close completion if path changed externally.
+            }
           }
         }
       },
@@ -286,6 +307,16 @@ function readNodeRequestBody(req, maxBodyBytes) {
     req.on('end', () => {
       if (settled) return;
       finish({ ok: true, body: chunks.length > 0 ? Buffer.concat(chunks, total) : null });
+    });
+    req.on('aborted', () => {
+      if (settled) return;
+      chunks.length = 0;
+      finish({ ok: false, status: 400, error: 'request_aborted' });
+    });
+    req.on('close', () => {
+      if (settled) return;
+      chunks.length = 0;
+      finish({ ok: false, status: 400, error: 'connection_closed' });
     });
     req.on('error', (err) => {
       if (settled) return;
@@ -531,7 +562,11 @@ export async function startLocalMcpServer(options) {
             headers.set(k, v);
           }
         }
-        const requestUrl = `http://${LOCAL_MCP_HOST}:${boundPort}${req.url || '/'}`;
+        if (typeof req.url !== 'string' || !req.url.startsWith('/')) {
+          sendJsonError(res, 400, 'invalid_request_target');
+          return;
+        }
+        const requestUrl = `http://${LOCAL_MCP_HOST}:${boundPort}${req.url}`;
         const request = new Request(requestUrl, {
           method,
           headers,
@@ -546,8 +581,15 @@ export async function startLocalMcpServer(options) {
 
         const outHeaders = {};
         response.headers.forEach((value, key) => {
+          if (key.toLowerCase() === 'set-cookie') return;
           outHeaders[key] = value;
         });
+        const setCookies = typeof response.headers.getSetCookie === 'function'
+          ? response.headers.getSetCookie()
+          : [];
+        if (setCookies.length > 0) {
+          outHeaders['set-cookie'] = setCookies;
+        }
         const respBuf = Buffer.from(await response.arrayBuffer());
         res.writeHead(response.status, outHeaders);
         res.end(method === 'HEAD' ? undefined : respBuf);

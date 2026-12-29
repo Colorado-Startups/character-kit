@@ -64,7 +64,17 @@ export function nodeSql(db) {
         result = fn();
       } catch (err) {
         depth -= 1;
-        db.exec(outer ? 'ROLLBACK' : `ROLLBACK TO ${mark}; RELEASE ${mark}`);
+        try {
+          if (outer) {
+            if (db.isTransaction !== false) {
+              db.exec('ROLLBACK');
+            }
+          } else {
+            db.exec(`ROLLBACK TO ${mark}; RELEASE ${mark}`);
+          }
+        } catch {
+          // Preserve the original transaction error if SQLite already rolled back.
+        }
         throw err;
       }
       depth -= 1;
@@ -72,7 +82,11 @@ export function nodeSql(db) {
         db.exec(outer ? 'COMMIT' : `RELEASE ${mark}`);
       } catch (err) {
         if (outer && db.isTransaction) {
-          db.exec('ROLLBACK');
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            // Preserve the original commit error.
+          }
         }
         throw err;
       }

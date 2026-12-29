@@ -87,6 +87,29 @@ export function isStrictLoopbackMcpUrl(rawUrl) {
   return Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
 }
 
+function parseValidRemoteHttpsUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return null;
+  }
+  const clean = rawUrl.trim();
+  for (let i = 0; i < clean.length; i += 1) {
+    const code = clean.charCodeAt(i);
+    if (code <= 32 || (code >= 0x7f && code <= 0x9f) || UNSAFE_URL_CHARS.has(clean[i])) {
+      return null;
+    }
+  }
+  let parsed;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
+    return null;
+  }
+  return parsed.toString();
+}
+
 /**
  * Builds ordered Tier 0 -> Tier 1 -> optional Tier 2 setup and upgrade guidance for setup UIs.
  */
@@ -99,9 +122,7 @@ export function buildTierSetupGuidance(options = {}) {
   const localUrl = typeof opts.localUrl === 'string' && isStrictLoopbackMcpUrl(opts.localUrl)
     ? opts.localUrl.trim()
     : null;
-  const remoteUrl = typeof opts.remoteUrl === 'string' && opts.remoteUrl.trim().startsWith('https://')
-    ? opts.remoteUrl.trim()
-    : null;
+  const remoteUrl = parseValidRemoteHttpsUrl(opts.remoteUrl);
 
   const tiers = SETUP_TIER_CATALOG
     .filter((entry) => entry.id !== 'tier2_zerogpu' || includeTier2)

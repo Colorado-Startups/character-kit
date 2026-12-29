@@ -75,6 +75,14 @@ test('SETUP_TIER_CATALOG orders Tier 0 -> Tier 1 -> Tier 2 and buildTierSetupGui
   assert.equal(remoteLive.activeTier, 'tier1_cloudflare');
   assert.equal(remoteLive.canUpgradeToTier1, false);
   assert.equal(remoteLive.recommendedNextTier, null);
+  assert.equal(remoteLive.tiers[1].endpointUrl, 'https://demo.workers.dev/mcp');
+
+  // Credentialed or malformed remoteUrl strings must not pass through.
+  const badRemote = buildTierSetupGuidance({
+    hasCloudflareWorker: true,
+    remoteUrl: 'https://user:pass@demo.workers.dev/mcp',
+  });
+  assert.equal(badRemote.tiers[1].endpointUrl, null);
 });
 
 test('wizard supports Tier 0 local-first flow with zero GitHub or Cloudflare credentials and preserves default flow', () => {

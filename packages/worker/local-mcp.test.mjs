@@ -115,8 +115,11 @@ test('loopback local MCP enforces 127.0.0.1, 0600 DB, DNS-rebinding/Origin block
   fs.symlinkSync(realTarget, linkTarget);
 
   try {
-    // Reject symlinked DB paths.
+    // Reject symlinked DB paths and symlinked WAL sidecars.
     assert.throws(() => openLocalSqlite({ dbPath: linkTarget }), /symbolic link/);
+    const walDb = path.join(dir, 'wal-guarded.sqlite');
+    fs.symlinkSync(realTarget, `${walDb}-wal`);
+    assert.throws(() => openLocalSqlite({ dbPath: walDb }), /symbolic link/);
 
     // Reject non-loopback bind host before opening server.
     await assert.rejects(
@@ -168,6 +171,16 @@ test('loopback local MCP enforces 127.0.0.1, 0600 DB, DNS-rebinding/Origin block
       });
       assert.equal(badOriginRes.status, 403);
       assert.equal(JSON.parse(badOriginRes.text).error, 'origin_not_allowed');
+
+      // Reject non-origin-form request target (400 instead of 500).
+      const badTargetRes = await rawHttpRequest({
+        port: srv1.port,
+        reqPath: `http://127.0.0.1:${srv1.port}/mcp`,
+        method: 'GET',
+        headers: { host: `127.0.0.1:${srv1.port}` },
+      });
+      assert.equal(badTargetRes.status, 400);
+      assert.equal(JSON.parse(badTargetRes.text).error, 'invalid_request_target');
 
       // Oversized body returns 413 early.
       const bigBody = JSON.stringify({ pad: 'a'.repeat(600 * 1024) });

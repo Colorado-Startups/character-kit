@@ -217,6 +217,22 @@ test('writeLocalClientConfig refuses symlinks, non-loopback URLs, unsafe command
       localUrl: 'http://127.0.0.1:8787/mcp',
       command: 'demo',
     }), TypeError);
+
+    assert.throws(() => writeLocalClientConfig({
+      filePath: path.join(dir, 'bad7.yaml'),
+      clientId: 'hermes',
+      format: 'json',
+      slug: 'guildalf',
+      localUrl: 'http://127.0.0.1:8787/mcp',
+    }), TypeError);
+
+    assert.throws(() => writeLocalClientConfig({
+      filePath: path.join(dir, 'bad8.json'),
+      format: 'json',
+      remoteConfigKind: 'hermesYaml',
+      slug: 'guildalf',
+      localUrl: 'http://127.0.0.1:8787/mcp',
+    }), TypeError);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

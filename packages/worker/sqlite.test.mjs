@@ -131,4 +131,22 @@ test('sqlite adapters reject invalid inputs fail-closed', () => {
   } finally {
     rawDb.close();
   }
+
+  // Original error must survive if SQLite already exited the transaction before catch.
+  const autoRollbackDb = {
+    isTransaction: false,
+    exec(stmt) {
+      if (stmt === 'ROLLBACK') {
+        throw new Error('rollback masked original');
+      }
+    },
+    prepare() {
+      return { all: () => [], run: () => ({}) };
+    },
+  };
+  assert.throws(() => {
+    nodeSql(autoRollbackDb).transaction(() => {
+      throw new Error('original boom');
+    });
+  }, /original boom/);
 });

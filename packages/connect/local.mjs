@@ -25,12 +25,15 @@ const JSON_KINDS = Object.freeze({
 });
 
 const SUPPORTED_FORMATS = new Set(['json', 'toml', 'yaml']);
+const KINDS_BY_FORMAT = Object.freeze({
+  json: new Set(Object.keys(JSON_KINDS)),
+  toml: new Set(['tomlMcpServers', 'vibeTomlArray']),
+  yaml: new Set(['gooseYaml', 'hermesYaml']),
+});
 const SUPPORTED_KINDS = new Set([
-  ...Object.keys(JSON_KINDS),
-  'tomlMcpServers',
-  'vibeTomlArray',
-  'gooseYaml',
-  'hermesYaml',
+  ...KINDS_BY_FORMAT.json,
+  ...KINDS_BY_FORMAT.toml,
+  ...KINDS_BY_FORMAT.yaml,
 ]);
 
 function isPlainObject(value) {
@@ -243,6 +246,9 @@ function normalizeLocalSpec(opts) {
     if (entry.configFormat === 'portal') {
       throw new TypeError(`Client ${entry.id} uses portal UI and cannot be written as a local config file`);
     }
+    if (format !== undefined && format !== entry.configFormat) {
+      throw new TypeError(`format "${format}" does not match client "${entry.id}" format "${entry.configFormat}"`);
+    }
     format = entry.configFormat;
     remoteConfigKind = remoteConfigKind || entry.remoteConfigKind;
   } else {
@@ -258,6 +264,9 @@ function normalizeLocalSpec(opts) {
   }
   if (!SUPPORTED_KINDS.has(remoteConfigKind)) {
     throw new TypeError(`Unsupported remoteConfigKind: ${remoteConfigKind}`);
+  }
+  if (!KINDS_BY_FORMAT[format].has(remoteConfigKind)) {
+    throw new TypeError(`remoteConfigKind "${remoteConfigKind}" is incompatible with format "${format}"`);
   }
 
   const hasLocalUrl = opts.localUrl !== undefined && opts.localUrl !== null && String(opts.localUrl).trim() !== '';
