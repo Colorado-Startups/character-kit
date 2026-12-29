@@ -84,6 +84,7 @@ sequenceDiagram
 | Approval | `approve_ready`, `approve_answer` |
 | Cloudflare | `cf_connect`, `cf_disconnect`, `cf_accounts`, `cf_deploy`, `cf_deploy_room`, `cf_set_secrets`, `cf_remove` |
 | GitHub | `gh_device_start`, `gh_device_poll`, `gh_disconnect`, `gh_orgs`, `gh_create_repo` |
+| Hugging Face | `hf_connect`, `hf_disconnect`, `hf_whoami`, `hf_check_gated_models`, `hf_create_space`, `hf_upload_space` (PKCE S256, `__character_kit_hf_token` keychain custody, redirects disabled, Wax Seal approval + TOCTOU visibility re-check) |
 | Other OAuth | `oauth_loopback_start`, `oauth_loopback_wait` |
 | Web & Files | `http_request`, `fetch_public_https`, `save_download` |
 | Progress | `state_load`, `state_save` |
