@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -337,4 +338,49 @@ test('stdio local MCP persists SQLite state and shuts down cleanly', async () =>
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('stdio local MCP exits cleanly on SIGTERM even while parent keeps stdin open', async () => {
+  const localMcpUrl = new URL('./local-mcp.mjs', import.meta.url).href;
+  const script = `
+    import { startLocalMcpServer } from ${JSON.stringify(localMcpUrl)};
+    await startLocalMcpServer({
+      transport: 'stdio',
+      registerSignalHandlers: true,
+      server: { name: 'sigterm-test', version: '1.0.0' },
+      tools: [],
+    });
+    process.stdout.write('READY\\n');
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Child did not print READY')), 3000);
+    child.stdout.on('data', (chunk) => {
+      if (String(chunk).includes('READY')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+
+  child.kill('SIGTERM');
+  const exitCode = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('Child hung after SIGTERM with open stdin'));
+    }, 3000);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+  child.stdin.end();
+  assert.equal(exitCode, 0);
 });

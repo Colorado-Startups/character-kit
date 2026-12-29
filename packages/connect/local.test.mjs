@@ -153,6 +153,125 @@ test('writeLocalClientConfig enforces 0600, backups, and format preservation acr
     const vibeText = fs.readFileSync(vibePath, 'utf8');
     assert.ok(vibeText.includes('[[mcp_servers]]'));
     assert.ok(vibeText.includes('transport = "stdio"'));
+
+    // 4. Vibe empty array assignment replaced cleanly; conflicting non-empty array rejected.
+    const vibeEmptyPath = path.join(dir, 'vibe-empty.toml');
+    fs.writeFileSync(vibeEmptyPath, 'model = "devstral"\nmcp_servers = [] # empty\n');
+    writeLocalClientConfig({
+      filePath: vibeEmptyPath,
+      format: 'toml',
+      remoteConfigKind: 'vibeTomlArray',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8792/mcp',
+    });
+    const vibeEmptyText = fs.readFileSync(vibeEmptyPath, 'utf8');
+    assert.ok(vibeEmptyText.includes('model = "devstral"'));
+    assert.equal(/mcp_servers\s*=\s*\[\]/.test(vibeEmptyText), false);
+    assert.ok(vibeEmptyText.includes('[[mcp_servers]]'));
+
+    const vibeConflictPath = path.join(dir, 'vibe-conflict.toml');
+    fs.writeFileSync(vibeConflictPath, 'mcp_servers = ["legacy"]\n');
+    assert.throws(() => writeLocalClientConfig({
+      filePath: vibeConflictPath,
+      format: 'toml',
+      remoteConfigKind: 'vibeTomlArray',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8792/mcp',
+    }), TypeError);
+
+    // 5. Goose stdio with empty args emits explicit YAML list `args: []`.
+    const gooseEmptyArgs = renderLocalClientConfig({
+      clientId: 'goose',
+      slug: 'demo',
+      name: 'Demo',
+      command: 'demo-mcp',
+    });
+    assert.ok(gooseEmptyArgs.includes('args: []'));
+
+    // 6. Gemini and Cline registered JSON remoteConfigKinds work for loopback and stdio.
+    const geminiLoopback = JSON.parse(renderLocalClientConfig({
+      format: 'json',
+      remoteConfigKind: 'geminiHttpUrl',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8793/mcp',
+    }));
+    assert.deepEqual(geminiLoopback.mcpServers.demo, { httpUrl: 'http://127.0.0.1:8793/mcp' });
+    const clineLoopback = JSON.parse(renderLocalClientConfig({
+      format: 'json',
+      remoteConfigKind: 'clineStreamableHttp',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8794/mcp',
+    }));
+    assert.deepEqual(clineLoopback.mcpServers.demo, {
+      type: 'streamableHttp',
+      url: 'http://127.0.0.1:8794/mcp',
+    });
+    const geminiStdio = JSON.parse(renderLocalClientConfig({
+      format: 'json',
+      remoteConfigKind: 'geminiHttpUrl',
+      slug: 'demo',
+      command: 'demo-mcp',
+      args: ['--stdio'],
+    }));
+    assert.deepEqual(geminiStdio.mcpServers.demo, { command: 'demo-mcp', args: ['--stdio'] });
+
+    // 7. Codex inline table under [mcp_servers] and root dotted assignment are replaced without duplicate keys.
+    const codexInlinePath = path.join(dir, 'codex-inline.toml');
+    fs.writeFileSync(codexInlinePath, '[mcp_servers]\nkeep = { url = "https://keep.example.com/mcp" }\ndemo = { url = "http://127.0.0.1:8000/mcp" }\n');
+    writeLocalClientConfig({
+      filePath: codexInlinePath,
+      clientId: 'openai',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8795/mcp',
+    });
+    const codexInlineText = fs.readFileSync(codexInlinePath, 'utf8');
+    assert.ok(codexInlineText.includes('keep = { url = "https://keep.example.com/mcp" }'));
+    assert.equal(codexInlineText.includes('127.0.0.1:8000'), false);
+    assert.ok(codexInlineText.includes('[mcp_servers.demo]'));
+
+    const codexDottedPath = path.join(dir, 'codex-dotted.toml');
+    fs.writeFileSync(codexDottedPath, 'mcp_servers.demo.url = "http://127.0.0.1:8001/mcp"\nmodel = "gpt-5"\n');
+    writeLocalClientConfig({
+      filePath: codexDottedPath,
+      clientId: 'openai',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8796/mcp',
+    });
+    const codexDottedText = fs.readFileSync(codexDottedPath, 'utf8');
+    assert.equal(codexDottedText.includes('127.0.0.1:8001'), false);
+    assert.ok(codexDottedText.includes('model = "gpt-5"'));
+    assert.ok(codexDottedText.includes('[mcp_servers.demo]'));
+
+    // 8. Quoted single/double YAML keys replaced cleanly without duplicating siblings.
+    const quotedYamlPath = path.join(dir, 'hermes-quoted.yaml');
+    fs.writeFileSync(
+      quotedYamlPath,
+      'mcp_servers:\n  "demo":\n    url: "http://127.0.0.1:8002/mcp"\n  \'keep_single\':\n    url: "https://keep.example.com/mcp"\n',
+    );
+    writeLocalClientConfig({
+      filePath: quotedYamlPath,
+      clientId: 'hermes',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8797/mcp',
+    });
+    const quotedYamlText = fs.readFileSync(quotedYamlPath, 'utf8');
+    assert.equal(quotedYamlText.includes('127.0.0.1:8002'), false);
+    assert.equal(quotedYamlText.includes('"demo":'), false);
+    assert.ok(quotedYamlText.includes("'keep_single':"));
+    assert.ok(quotedYamlText.includes('url: "http://127.0.0.1:8797/mcp"'));
+
+    // 9. YAML document-end marker (...) keeps both new and existing sections inside the document.
+    const docEndPath = path.join(dir, 'hermes-docend.yaml');
+    fs.writeFileSync(docEndPath, 'model: default\n...\n');
+    writeLocalClientConfig({
+      filePath: docEndPath,
+      clientId: 'hermes',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8798/mcp',
+    });
+    const docEndText = fs.readFileSync(docEndPath, 'utf8');
+    assert.ok(docEndText.indexOf('mcp_servers:') < docEndText.indexOf('\n...'));
+    assert.ok(docEndText.indexOf('url: "http://127.0.0.1:8798/mcp"') < docEndText.indexOf('\n...'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

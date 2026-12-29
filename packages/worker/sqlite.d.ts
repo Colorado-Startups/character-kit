@@ -5,6 +5,7 @@ export type SqlValue = string | number | null;
 export interface Sql {
   all<T = Record<string, SqlValue>>(query: string, ...params: SqlValue[]): T[];
   run(query: string, ...params: SqlValue[]): void;
+  exec?(script: string): void;
   transaction<T>(fn: () => T): T;
 }
 

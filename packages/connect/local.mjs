@@ -17,6 +17,8 @@ const UNSAFE_COMMAND_CHARS = new Set([';', '|', '&', '$', '`', '>', '<', '(', ')
 const JSON_KINDS = Object.freeze({
   mcpServers: { path: ['mcpServers'], rootKey: 'mcpServers' },
   anythingllmMcp: { path: ['mcpServers'], rootKey: 'mcpServers' },
+  clineStreamableHttp: { path: ['mcpServers'], rootKey: 'mcpServers' },
+  geminiHttpUrl: { path: ['mcpServers'], rootKey: 'mcpServers' },
   openclawMcp: { path: ['mcp', 'servers'], rootKey: 'mcp' },
   windsurfServerUrl: { path: ['mcpServers'], rootKey: 'mcpServers' },
   zedContextServers: { path: ['context_servers'], rootKey: 'context_servers' },
@@ -295,6 +297,10 @@ function buildJsonEntry(spec) {
         return { url: localUrl };
       case 'anythingllmMcp':
         return { type: 'streamable', url: localUrl };
+      case 'clineStreamableHttp':
+        return { type: 'streamableHttp', url: localUrl };
+      case 'geminiHttpUrl':
+        return { httpUrl: localUrl };
       case 'openclawMcp':
         return { url: localUrl, transport: 'streamable-http' };
       case 'windsurfServerUrl':
@@ -311,6 +317,8 @@ function buildJsonEntry(spec) {
   switch (remoteConfigKind) {
     case 'mcpServers':
     case 'anythingllmMcp':
+    case 'clineStreamableHttp':
+    case 'geminiHttpUrl':
     case 'windsurfServerUrl':
     case 'zedContextServers':
       return env ? { command, args, env } : { command, args };
@@ -390,7 +398,7 @@ function renderYamlEntryLines(spec, childIndent = '  ') {
     } else {
       lines.push(`${field}type: stdio`);
       lines.push(`${field}cmd: "${escapeYamlDoubleQuoted(command)}"`);
-      lines.push(`${field}args:`);
+      lines.push(args.length > 0 ? `${field}args:` : `${field}args: []`);
       for (const a of args) {
         lines.push(`${item}- "${escapeYamlDoubleQuoted(a)}"`);
       }
@@ -553,21 +561,145 @@ function parseTomlHeaderName(line) {
   return segments;
 }
 
+function stripTomlInlineComment(raw) {
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+    } else if (inSingle) {
+      if (ch === "'") inSingle = false;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '#') {
+      return raw.slice(0, i).trim();
+    }
+  }
+  return raw.trim();
+}
+
+function unquoteTomlSegment(seg) {
+  const clean = seg.trim();
+  if ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
+    return clean.slice(1, -1);
+  }
+  return clean;
+}
+
+function parseTomlAssignment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+    } else if (inSingle) {
+      if (ch === "'") inSingle = false;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '#') {
+      return null;
+    } else if (ch === '=') {
+      const lhs = line.slice(0, i).trim();
+      const rhs = stripTomlInlineComment(line.slice(i + 1));
+      if (!lhs) return null;
+      return {
+        segments: lhs.split('.').map(unquoteTomlSegment),
+        rhs,
+      };
+    }
+  }
+  return null;
+}
+
+function hasBalancedDelimiters(rhs) {
+  let braces = 0;
+  let brackets = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < rhs.length; i += 1) {
+    const ch = rhs[i];
+    if (inDouble) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+    } else if (inSingle) {
+      if (ch === "'") inSingle = false;
+    } else if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '{') {
+      braces += 1;
+    } else if (ch === '}') {
+      braces -= 1;
+    } else if (ch === '[') {
+      brackets += 1;
+    } else if (ch === ']') {
+      brackets -= 1;
+    }
+  }
+  return braces === 0 && brackets === 0 && !inSingle && !inDouble;
+}
+
 function stripTomlTable(raw, slug) {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const out = [];
+  let inRoot = true;
+  let inMcpServersTable = false;
   let skipping = false;
+
   for (const line of lines) {
+    const trimmed = line.trim();
     const segs = parseTomlHeaderName(line);
     if (segs) {
+      inRoot = false;
+      inMcpServersTable = segs.length === 1 && segs[0] === 'mcp_servers';
       skipping = segs[0] === 'mcp_servers' && segs[1] === slug;
       if (skipping) continue;
-    } else if (line.trim().startsWith('[[')) {
-      skipping = false;
-    }
-    if (!skipping) {
       out.push(line);
+      continue;
     }
+    if (trimmed.startsWith('[[')) {
+      inRoot = false;
+      inMcpServersTable = false;
+      skipping = false;
+      out.push(line);
+      continue;
+    }
+    if (skipping) {
+      continue;
+    }
+    if (inMcpServersTable) {
+      const assign = parseTomlAssignment(line);
+      if (assign && assign.segments[0] === slug) {
+        if (!hasBalancedDelimiters(assign.rhs)) {
+          throw new TypeError(`Unsupported multiline TOML value for mcp_servers.${slug}`);
+        }
+        continue;
+      }
+    } else if (inRoot) {
+      const assign = parseTomlAssignment(line);
+      if (assign && assign.segments[0] === 'mcp_servers' && assign.segments[1] === slug) {
+        if (!hasBalancedDelimiters(assign.rhs)) {
+          throw new TypeError(`Unsupported multiline TOML value for mcp_servers.${slug}`);
+        }
+        continue;
+      }
+    }
+    out.push(line);
   }
   return out.join('\n').trimEnd();
 }
@@ -576,6 +708,7 @@ function stripVibeTomlArray(raw, slug) {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   const out = [];
   let block = null;
+  let inRoot = true;
 
   const flushBlock = () => {
     if (!block) return;
@@ -592,6 +725,7 @@ function stripVibeTomlArray(raw, slug) {
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed === '[[mcp_servers]]') {
+      inRoot = false;
       flushBlock();
       block = [line];
       continue;
@@ -604,6 +738,20 @@ function stripVibeTomlArray(raw, slug) {
         block.push(line);
       }
       continue;
+    }
+    if (trimmed.startsWith('[')) {
+      inRoot = false;
+      out.push(line);
+      continue;
+    }
+    if (inRoot) {
+      const assign = parseTomlAssignment(line);
+      if (assign && assign.segments.length === 1 && assign.segments[0] === 'mcp_servers') {
+        if (/^\[\s*\]$/.test(assign.rhs)) {
+          continue;
+        }
+        throw new TypeError('Conflicting inline mcp_servers assignment in Vibe TOML config');
+      }
     }
     out.push(line);
   }
@@ -642,6 +790,58 @@ function leadingSpaces(line) {
   return count;
 }
 
+function isYamlDocEnd(line) {
+  return leadingSpaces(line) === 0 && line.trim() === '...';
+}
+
+function decodeYamlMappingKey(trimmedLine) {
+  if (trimmedLine.startsWith('"')) {
+    let escaped = false;
+    for (let i = 1; i < trimmedLine.length; i += 1) {
+      const ch = trimmedLine[i];
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        const after = trimmedLine.slice(i + 1);
+        if (after === ':' || after.startsWith(': ')) {
+          try {
+            return JSON.parse(trimmedLine.slice(0, i + 1));
+          } catch {
+            return trimmedLine.slice(1, i);
+          }
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+  if (trimmedLine.startsWith("'")) {
+    for (let i = 1; i < trimmedLine.length; i += 1) {
+      if (trimmedLine[i] === "'") {
+        if (trimmedLine[i + 1] === "'") {
+          i += 1;
+          continue;
+        }
+        const after = trimmedLine.slice(i + 1);
+        if (after === ':' || after.startsWith(': ')) {
+          return trimmedLine.slice(1, i).replaceAll("''", "'");
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+  const colonIdx = trimmedLine.indexOf(':');
+  if (colonIdx <= 0) return null;
+  const after = trimmedLine.slice(colonIdx);
+  if (after === ':' || after.startsWith(': ')) {
+    return trimmedLine.slice(0, colonIdx).trim();
+  }
+  return null;
+}
+
 function stripYamlEntry(raw, rootKey, slug) {
   const startMarker = `# character-kit:begin ${slug}`;
   const endMarker = `# character-kit:end ${slug}`;
@@ -651,10 +851,32 @@ function stripYamlEntry(raw, rootKey, slug) {
   let sectionIndent = null;
   let skipping = false;
   let skippingMarkers = false;
+  let pastDocEnd = false;
   const buffered = [];
   const markerBuffered = [];
 
   for (const line of lines) {
+    if (pastDocEnd) {
+      out.push(line);
+      continue;
+    }
+    if (isYamlDocEnd(line)) {
+      if (skipping) {
+        skipping = false;
+        out.push(...buffered);
+        buffered.length = 0;
+      }
+      if (skippingMarkers) {
+        skippingMarkers = false;
+        out.push(...markerBuffered);
+        markerBuffered.length = 0;
+      }
+      inSection = false;
+      sectionIndent = null;
+      pastDocEnd = true;
+      out.push(line);
+      continue;
+    }
     const trimmed = line.trim();
     const indent = leadingSpaces(line);
     if (skippingMarkers) {
@@ -709,15 +931,18 @@ function stripYamlEntry(raw, rootKey, slug) {
         else out.push(line);
         continue;
       }
-      if (indent === childIndent && (trimmed === `${slug}:` || trimmed.startsWith(`${slug}: `))) {
-        buffered.length = 0;
-        skipping = true;
-        continue;
-      }
-      if (indent === childIndent && skipping) {
-        skipping = false;
-        out.push(...buffered);
-        buffered.length = 0;
+      if (indent === childIndent) {
+        const entryKey = decodeYamlMappingKey(trimmed);
+        if (entryKey === slug) {
+          buffered.length = 0;
+          skipping = true;
+          continue;
+        }
+        if (skipping) {
+          skipping = false;
+          out.push(...buffered);
+          buffered.length = 0;
+        }
       }
     }
     if (skipping) {
@@ -737,15 +962,25 @@ function upsertYamlLocal(existingRaw, spec) {
     return `${rootKey}:\n${renderYamlEntryLines(spec, '  ').join('\n')}\n`;
   }
   const cleanLines = stripYamlEntry(existingRaw, rootKey, spec.slug);
-  const rootIdx = cleanLines.findIndex((line) => {
+  const docEndIdx = cleanLines.findIndex((line) => isYamlDocEnd(line));
+  const docLimit = docEndIdx === -1 ? cleanLines.length : docEndIdx;
+  const rootIdx = cleanLines.findIndex((line, idx) => {
+    if (idx >= docLimit) return false;
     const hdr = splitYamlTopHeader(line);
     return hdr && (hdr.key === rootKey || hdr.key === `"${rootKey}"` || hdr.key === `'${rootKey}'`);
   });
   if (rootIdx === -1) {
-    if (cleanLines.length > 0 && cleanLines[cleanLines.length - 1] !== '') {
-      cleanLines.push('');
+    const newSection = [`${rootKey}:`, ...renderYamlEntryLines(spec, '  ')];
+    if (docEndIdx !== -1) {
+      const insertAt = docEndIdx;
+      const prefix = insertAt > 0 && cleanLines[insertAt - 1].trim() !== '' ? [''] : [];
+      cleanLines.splice(insertAt, 0, ...prefix, ...newSection);
+    } else {
+      if (cleanLines.length > 0 && cleanLines[cleanLines.length - 1] !== '') {
+        cleanLines.push('');
+      }
+      cleanLines.push(...newSection);
     }
-    cleanLines.push(`${rootKey}:`, ...renderYamlEntryLines(spec, '  '));
     return `${cleanLines.join('\n').trimEnd()}\n`;
   }
   const hdr = splitYamlTopHeader(cleanLines[rootIdx]);
@@ -753,7 +988,7 @@ function upsertYamlLocal(existingRaw, spec) {
     throw new TypeError(`Unsupported inline YAML value for ${rootKey}: ${hdr.valPart}`);
   }
   let childIndent = '  ';
-  for (let i = rootIdx + 1; i < cleanLines.length; i += 1) {
+  for (let i = rootIdx + 1; i < docLimit; i += 1) {
     if (splitYamlTopHeader(cleanLines[i])) break;
     const t = cleanLines[i].trim();
     if (!t || t.startsWith('#')) continue;
@@ -765,7 +1000,7 @@ function upsertYamlLocal(existingRaw, spec) {
   }
   cleanLines[rootIdx] = hdr.commentPart ? `${rootKey}: ${hdr.commentPart}` : `${rootKey}:`;
   let insertIdx = rootIdx + 1;
-  for (let i = rootIdx + 1; i < cleanLines.length; i += 1) {
+  for (let i = rootIdx + 1; i < docLimit; i += 1) {
     if (splitYamlTopHeader(cleanLines[i])) break;
     if (cleanLines[i].trim() && (leadingSpaces(cleanLines[i]) > 0 || !cleanLines[i].startsWith('#'))) {
       insertIdx = i + 1;

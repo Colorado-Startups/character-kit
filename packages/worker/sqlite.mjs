@@ -51,6 +51,9 @@ export function nodeSql(db) {
     run(query, ...params) {
       db.prepare(query).run(...params);
     },
+    exec(script) {
+      db.exec(script);
+    },
     transaction(fn) {
       if (typeof fn !== 'function') {
         throw new TypeError('sql.transaction expects a callback function');
@@ -109,6 +112,9 @@ export function durableSql(storage) {
     run(query, ...params) {
       storage.sql.exec(query, ...params).toArray();
     },
+    exec(script) {
+      storage.sql.exec(script).toArray();
+    },
     transaction(fn) {
       if (typeof fn !== 'function') {
         throw new TypeError('sql.transaction expects a callback function');
@@ -158,7 +164,11 @@ export function runSqlMigrations(sql, statements) {
       if (!stmt) {
         continue;
       }
-      sql.run(stmt);
+      if (typeof sql.exec === 'function') {
+        sql.exec(stmt);
+      } else {
+        sql.run(stmt);
+      }
       appliedCount += 1;
     }
   });

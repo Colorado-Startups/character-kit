@@ -24,6 +24,10 @@ function createMockDurableStorage() {
   return {
     sql: {
       exec(query, ...bindings) {
+        if (bindings.length === 0 && !/^\s*(SELECT|PRAGMA|WITH)/i.test(query) && !/\bRETURNING\b/i.test(query)) {
+          db.exec(query);
+          return { toArray: () => [] };
+        }
         const stmt = db.prepare(query);
         if (/^\s*(SELECT|PRAGMA|WITH)/i.test(query) || /\bRETURNING\b/i.test(query)) {
           const rows = stmt.all(...bindings);
@@ -89,6 +93,16 @@ test('nodeSql and durableSql run identical migrations and CRUD queries with save
 
       const mig = runSqlMigrations(sql, SHARED_MIGRATIONS);
       assert.equal(mig.appliedCount, 2, `${label} should apply 2 non-empty statements`);
+
+      // Multi-statement DDL script must execute every statement on both backends.
+      const multiRes = runSqlMigrations(sql, [
+        'CREATE TABLE IF NOT EXISTS multi_items (id INTEGER PRIMARY KEY, tag TEXT NOT NULL); CREATE INDEX IF NOT EXISTS idx_multi_items_tag ON multi_items (tag);',
+      ]);
+      assert.equal(multiRes.appliedCount, 1);
+      const indexRows = sql.all(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_multi_items_tag'",
+      );
+      assert.equal(indexRows.length, 1, `${label} must create index from multi-statement migration`);
 
       sql.transaction(() => {
         sql.run('INSERT INTO notes (slug, body) VALUES (?, ?)', 'demo', 'outer-keep');

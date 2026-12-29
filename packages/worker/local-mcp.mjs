@@ -381,6 +381,8 @@ function resolveHandlerConfig(options, sql, dbPath, mcpPath, maxBodyBytes) {
 
 /**
  * Starts a local-first Tier 0 MCP server backed by portable SQLite over strict 127.0.0.1 HTTP or stdio.
+ * Note: `transport: 'stdio'` provides OS-pipe process isolation. When running `transport: 'loopback'`
+ * on shared multi-user machines, pass `auth: { mode: 'bearer', bearerSecret }` to isolate OS users.
  */
 export async function startLocalMcpServer(options) {
   if (!isPlainObject(options)) {
@@ -452,6 +454,7 @@ export async function startLocalMcpServer(options) {
   }
 
   if (transport === 'stdio') {
+    const usesDefaultStdin = options.stdin === undefined;
     let stdioServer;
     let attached;
     try {
@@ -488,6 +491,9 @@ export async function startLocalMcpServer(options) {
       closePromise = (async () => {
         try {
           attached.close();
+          if (usesDefaultStdin) {
+            globalThis.process?.stdin?.pause?.();
+          }
           await attached.done;
         } finally {
           ownedSqlite?.close();
