@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Canonical 5-step first-run skeleton backed strictly by verified result evidence.
+// Canonical setup wizard skeleton backed strictly by verified result evidence.
+// Defaults to the 4-step 1-login Cloudflare flow (requiresGithub: false), with
+// GitHub available as an optional Step 2 when enabled by app config or buyer opt-in.
 
 export const WIZARD_STEPS = Object.freeze([
   'connect-ai',
@@ -8,6 +10,17 @@ export const WIZARD_STEPS = Object.freeze([
   'pairing',
   'play',
 ]);
+
+export const CORE_WIZARD_STEPS = Object.freeze([
+  'connect-ai',
+  'cloudflare',
+  'pairing',
+  'play',
+]);
+
+export const DEFAULT_APP_CONFIG = Object.freeze({
+  requiresGithub: false,
+});
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
@@ -29,11 +42,24 @@ function hasValidHttpsUrl(value) {
   }
 }
 
-export function createWizardState(initial = {}) {
+export function isGithubStepEnabled(state, appConfig = {}) {
+  const cfg = appConfig && typeof appConfig === 'object' ? appConfig : {};
+  const required = (cfg.requiresGithub ?? state?.requiresGithub) === true;
+  return required || state?.githubOptIn === true;
+}
+
+export function getActiveWizardSteps(state, appConfig = {}) {
+  return isGithubStepEnabled(state, appConfig) ? WIZARD_STEPS : CORE_WIZARD_STEPS;
+}
+
+export function createWizardState(initial = {}, appConfig = {}) {
   const src = initial && typeof initial === 'object' ? initial : {};
+  const cfg = appConfig && typeof appConfig === 'object' ? appConfig : {};
   return {
     selectedClients: Array.isArray(src.selectedClients) ? [...src.selectedClients] : [],
     demoMode: Boolean(src.demoMode),
+    requiresGithub: Boolean(cfg.requiresGithub ?? src.requiresGithub ?? DEFAULT_APP_CONFIG.requiresGithub),
+    githubOptIn: Boolean(src.githubOptIn ?? src.github?.optedIn ?? false),
     github: {
       repoFullName: isNonEmptyString(src.github?.repoFullName) ? src.github.repoFullName.trim() : null,
       seededAt: isNonEmptyString(src.github?.seededAt) ? src.github.seededAt.trim() : null,
@@ -79,8 +105,10 @@ export function isStepComplete(state, stepId) {
   }
 }
 
-export function evaluateWizardProgress(state) {
-  const steps = WIZARD_STEPS.map((id, index) => ({
+export function evaluateWizardProgress(state, appConfig = {}) {
+  const githubEnabled = isGithubStepEnabled(state, appConfig);
+  const activeSteps = githubEnabled ? WIZARD_STEPS : CORE_WIZARD_STEPS;
+  const steps = activeSteps.map((id, index) => ({
     id,
     stepNumber: index + 1,
     completed: isStepComplete(state, id),
@@ -91,20 +119,22 @@ export function evaluateWizardProgress(state) {
     steps,
     currentStep: firstIncomplete ? firstIncomplete.id : 'play',
     completedCount,
-    totalSteps: WIZARD_STEPS.length,
-    complete: completedCount === WIZARD_STEPS.length,
+    totalSteps: activeSteps.length,
+    complete: completedCount === activeSteps.length,
+    githubEnabled,
   };
 }
 
-export function canAccessWizardStep(state, stepId) {
-  const idx = WIZARD_STEPS.indexOf(stepId);
+export function canAccessWizardStep(state, stepId, appConfig = {}) {
+  const activeSteps = getActiveWizardSteps(state, appConfig);
+  const idx = activeSteps.indexOf(stepId);
   if (idx === -1) return false;
   if (idx === 0) return true;
   if (stepId === 'play' && state?.demoMode === true) {
     return true;
   }
   for (let i = 0; i < idx; i += 1) {
-    if (!isStepComplete(state, WIZARD_STEPS[i])) {
+    if (!isStepComplete(state, activeSteps[i])) {
       return false;
     }
   }

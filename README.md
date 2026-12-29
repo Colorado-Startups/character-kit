@@ -114,21 +114,24 @@ flowchart TB
 
 ### First run
 
+Apps default to a single-login Cloudflare onboarding flow (`requiresGithub: false`, 4 core steps). GitHub remains available as an optional Step 2 when an app sets `requiresGithub: true` or the buyer opts in (`githubOptIn: true`).
+
 ```mermaid
 stateDiagram-v2
   direction LR
   state "App opens on its own themed screen" as Open
   state "Sample mode, no accounts" as Demo
   state "1 Connect AI" as AI
-  state "2 GitHub" as GH
-  state "3 Cloudflare" as CF
-  state "4 Pairing check" as Pair
-  state "5 Play" as Play
+  state "Optional: GitHub" as GH
+  state "2 Cloudflare" as CF
+  state "3 Pairing check" as Pair
+  state "4 Play" as Play
   [*] --> Open
   Open --> AI: start setup
   Open --> Demo: try it first
   Demo --> AI
-  AI --> GH: AI clients chosen and saved
+  AI --> CF: AI clients chosen (default)
+  AI --> GH: requiresGithub or opt-in
   GH --> CF: repo created and seeded
   CF --> Pair: Worker deployed
   Pair --> Play: first real call from the AI arrives
@@ -138,10 +141,10 @@ stateDiagram-v2
 | Step | The person does | The step completes when |
 |---|---|---|
 | 1 Connect AI | Picks the AI apps they use | The choice is saved |
-| 2 GitHub | Signs in with a short code | Their private repo exists and is seeded |
-| 3 Cloudflare | Signs in and approves the deploy | The Worker answers its health route |
-| 4 Pairing check | Adds the link to each AI app | The Worker sees the first call from that AI app |
-| 5 Play | Plays | Each quest completes on a real result |
+| Optional: GitHub | Signs in with a short code (only when `requiresGithub: true` or buyer opts in) | Their private repo exists and is seeded |
+| 2 Cloudflare | Signs in with PKCE and approves the deploy | The Worker answers its health route |
+| 3 Pairing check | Adds the link to each AI app | The Worker sees the first call from that AI app |
+| 4 Play | Plays | Each quest completes on a real result |
 
 A step never completes on a click alone. Sample mode shows the app working with no accounts.
 
@@ -176,9 +179,24 @@ sequenceDiagram
 | Rule | Detail |
 |---|---|
 | Cloudflare and GitHub tokens | Stay in the native shell and the OS keychain. The web layer never reads them |
-| Sign-in return | A listener on `127.0.0.1`, any port, with PKCE S256. GitHub uses the device code |
+| Sign-in return | A listener on `127.0.0.1`, any port, with PKCE S256. GitHub uses the device code (optional) |
 | Worker code | Only the bundle shipped inside the app is deployed, after its hash matches its manifest |
 | Other providers | Go through one hardened web bridge with a host list fixed at build time |
+
+#### Cloudflare OAuth scopes
+
+Verified against Cloudflare's live `GET /client/v4/oauth/scopes` endpoint on `2026-12-29` (`414` scopes). Self-managed public PKCE clients mark optional scopes in `optional_scopes` at client registration (GA `2026-08-20`); buyers can decline optional scopes under **Edit Permissions** on the consent screen, and `oauth::Token::granted_scopes()` records the granted subset returned by the token endpoint.
+
+| Scope ID | Category | Default | What it allows |
+|---|---|---|---|
+| `account-settings.read` | `account_and_billing` | Required | Read account IDs and settings for deploy target selection |
+| `workers-scripts.admin` | `developer_platform` | Required | Create, deploy, inspect, and remove Workers scripts and secrets |
+| `d1.read` | `developer_platform` | Optional | List D1 databases and query schema or metadata |
+| `d1.write` | `developer_platform` | Optional | Create D1 databases and apply bundled migrations |
+| `artifacts.read` | `other` | Optional | Read Cloudflare Artifacts repositories |
+| `artifacts.write` | `other` | Optional | Create and write Cloudflare Artifacts repositories |
+
+`workers-scripts.read` and `workers-scripts.write` are also exported in `character_kit_core::oauth::cloudflare_scopes` for callers that need narrower Worker permissions. Use `Provider::cloudflare_minimal(client_id, include_d1, include_artifacts)` to omit unused optional scopes.
 
 ### The approval gate
 

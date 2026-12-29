@@ -5,6 +5,8 @@ import type { AppRecipeConfig, RenderedClientRecipe } from '../../registry/index
 export const PLUGIN_PREFIX: string;
 export const COMMAND_NAMES: readonly string[];
 export const WIZARD_STEPS: readonly ['connect-ai', 'github', 'cloudflare', 'pairing', 'play'];
+export const CORE_WIZARD_STEPS: readonly ['connect-ai', 'cloudflare', 'pairing', 'play'];
+export const DEFAULT_APP_CONFIG: Readonly<{ requiresGithub: false }>;
 export const DISTRIBUTIONS: ReadonlySet<'store' | 'linux'>;
 
 export interface CharacterKitIpcOptions {
@@ -204,25 +206,40 @@ export interface CharacterKitIpc {
 
 export function createCharacterKitIpc(opts?: CharacterKitIpcOptions): CharacterKitIpc;
 
+export interface WizardAppConfig {
+  requiresGithub?: boolean;
+}
+
 export interface WizardState {
   selectedClients: string[];
   demoMode: boolean;
+  requiresGithub: boolean;
+  githubOptIn: boolean;
   github: { repoFullName: string | null; seededAt: string | null };
   cloudflare: { accountId: string | null; workerUrl: string | null; healthCheckedAt: string | null };
   pairing: { verifiedClients: string[]; verifiedAt: string | null };
   play: { completedQuestIds: string[]; lastResultAt: string | null };
 }
 
-export function createWizardState(initial?: Partial<WizardState>): WizardState;
+export function isGithubStepEnabled(state: Partial<WizardState> | null | undefined, appConfig?: WizardAppConfig): boolean;
+export function getActiveWizardSteps(
+  state: Partial<WizardState> | null | undefined,
+  appConfig?: WizardAppConfig,
+): readonly string[];
+export function createWizardState(
+  initial?: Partial<WizardState> & { github?: Partial<WizardState['github']> & { optedIn?: boolean } },
+  appConfig?: WizardAppConfig,
+): WizardState;
 export function isStepComplete(state: WizardState, stepId: string): boolean;
-export function evaluateWizardProgress(state: WizardState): {
+export function evaluateWizardProgress(state: WizardState, appConfig?: WizardAppConfig): {
   steps: Array<{ id: string; stepNumber: number; completed: boolean }>;
   currentStep: string;
   completedCount: number;
   totalSteps: number;
   complete: boolean;
+  githubEnabled: boolean;
 };
-export function canAccessWizardStep(state: WizardState, stepId: string): boolean;
+export function canAccessWizardStep(state: WizardState, stepId: string, appConfig?: WizardAppConfig): boolean;
 
 export function computeSha256Hex(payload: string): Promise<string>;
 export function verifyApprovalEnvelope(envelope: { payload: string; digest?: string; digest_sha256?: string }): Promise<{

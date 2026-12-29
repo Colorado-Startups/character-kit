@@ -207,6 +207,22 @@ mod tests {
         bad_approval_path.approval_path = String::from("../approve.html");
         assert!(bad_approval_path.validate().is_err());
 
+        assert!(!cfg.requires_github);
+        let mut needs_gh_missing = cfg.clone();
+        needs_gh_missing.requires_github = true;
+        needs_gh_missing.gh_client_id = None;
+        assert!(needs_gh_missing.validate().is_err());
+
+        let mut needs_gh_blank = cfg.clone();
+        needs_gh_blank.requires_github = true;
+        needs_gh_blank.gh_client_id = Some(String::from("   "));
+        assert!(needs_gh_blank.validate().is_err());
+
+        let mut needs_gh_ok = cfg.clone();
+        needs_gh_ok.requires_github = true;
+        needs_gh_ok.gh_client_id = Some(String::from("Iv23liExampleClientId"));
+        needs_gh_ok.validate().unwrap();
+
         assert!(commands::is_approval_window_label("approve-1"));
         assert!(!commands::is_approval_window_label("main"));
         assert!(!commands::is_approval_window_label("approve-"));

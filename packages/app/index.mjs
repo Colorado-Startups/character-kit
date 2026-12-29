@@ -2,7 +2,17 @@
 // Barrel export for @colorado-startups/character-kit/app (pure Web Standards ESM).
 
 export { COMMAND_NAMES, createCharacterKitIpc, PLUGIN_PREFIX } from './ipc.mjs';
-export { canAccessWizardStep, createWizardState, evaluateWizardProgress, isStepComplete, WIZARD_STEPS } from './wizard.mjs';
+export {
+  canAccessWizardStep,
+  CORE_WIZARD_STEPS,
+  createWizardState,
+  DEFAULT_APP_CONFIG,
+  evaluateWizardProgress,
+  getActiveWizardSteps,
+  isGithubStepEnabled,
+  isStepComplete,
+  WIZARD_STEPS,
+} from './wizard.mjs';
 export { computeSha256Hex, createRecallQueue, reconcileHydratedQueue, verifyApprovalEnvelope } from './approve.mjs';
 export { createQuestEngine, levelFromXp } from './quests.mjs';
 export { createStatePersistence, sanitizePlainData } from './persist.mjs';

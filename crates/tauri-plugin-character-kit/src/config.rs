@@ -19,6 +19,7 @@ pub struct PluginConfig {
     pub writable_secrets: Vec<String>,
     pub readable_secrets: Vec<String>,
     pub cf_provider: Option<oauth::Provider>,
+    pub requires_github: bool,
     pub gh_client_id: Option<String>,
     pub oauth_providers: HashMap<String, oauth::Provider>,
     pub pq_auth: Option<pq_auth::PqAuthConfig>,
@@ -41,6 +42,7 @@ impl fmt::Debug for PluginConfig {
             .field("writable_secrets", &self.writable_secrets)
             .field("readable_secrets", &self.readable_secrets)
             .field("has_cf_provider", &self.cf_provider.is_some())
+            .field("requires_github", &self.requires_github)
             .field("has_gh_client_id", &self.gh_client_id.is_some())
             .field("oauth_provider_count", &self.oauth_providers.len())
             .field("has_pq_auth", &self.pq_auth.is_some())
@@ -66,6 +68,7 @@ impl PluginConfig {
             writable_secrets: Vec::new(),
             readable_secrets: Vec::new(),
             cf_provider: None,
+            requires_github: false,
             gh_client_id: None,
             oauth_providers: HashMap::new(),
             pq_auth: None,
@@ -91,6 +94,13 @@ impl PluginConfig {
         }
         if self.user_agent.trim().is_empty() {
             return Err(String::from("PluginConfig.user_agent cannot be empty"));
+        }
+        if self.requires_github
+            && self.gh_client_id.as_deref().map(str::trim).unwrap_or("").is_empty()
+        {
+            return Err(String::from(
+                "PluginConfig.gh_client_id is required when requires_github is true",
+            ));
         }
         for key in self.writable_secrets.iter().chain(self.readable_secrets.iter()) {
             if key.trim().starts_with(RESERVED_SECRET_PREFIX) {
