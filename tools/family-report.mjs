@@ -163,7 +163,7 @@ export function clientListFiles(hitsByClient, threshold) {
 export function isGeneratedKitRegistryBundle(filePath, content) {
   const header = content.slice(0, 4096);
   const body = header.replace(/^(?:#![^\n]*\n\s*)?(?:\/\/\s*SPDX-License-Identifier:[^\n]*\n\s*)?/, "");
-  if (/(^|\/)character-kit-registry\.m?js$/.test(filePath)) {
+  if (/(^|\/)(?:character-kit-registry\.m?js|aac-registry\.m?js)$/.test(filePath)) {
     return (
       header.includes("Pure portable ESM interface over registry/ai-clients.json") ||
       header.includes("@colorado-startups/character-kit/registry")

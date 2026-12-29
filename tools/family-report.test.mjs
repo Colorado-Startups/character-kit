@@ -709,6 +709,13 @@ test("isGeneratedKitRegistryBundle ignores generated kit bundles and keeps hand-
   );
   assert.equal(
     isGeneratedKitRegistryBundle(
+      "app/src/aac-registry.js",
+      "// SPDX-License-Identifier: Apache-2.0\n// Pure portable ESM interface over registry/ai-clients.json.\n",
+    ),
+    true,
+  );
+  assert.equal(
+    isGeneratedKitRegistryBundle(
       "game/public/harbor-model.mjs",
       "// GENERATED FROM packages/core/ via node packages/core/sync-targets.ts - DO NOT EDIT BY HAND.\n",
     ),
