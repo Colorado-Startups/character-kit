@@ -7,12 +7,20 @@ export {
   CORE_WIZARD_STEPS,
   createWizardState,
   DEFAULT_APP_CONFIG,
+  DEPLOYMENT_TIERS,
   evaluateWizardProgress,
   getActiveWizardSteps,
   isGithubStepEnabled,
   isStepComplete,
+  TIER0_WIZARD_STEPS,
   WIZARD_STEPS,
 } from './wizard.mjs';
+export {
+  buildTierSetupGuidance,
+  isStrictLoopbackMcpUrl,
+  SETUP_TIER_CATALOG,
+  SETUP_TIER_IDS,
+} from './tiers.mjs';
 export { computeSha256Hex, createRecallQueue, reconcileHydratedQueue, verifyApprovalEnvelope } from './approve.mjs';
 export { createQuestEngine, levelFromXp } from './quests.mjs';
 export { createStatePersistence, sanitizePlainData } from './persist.mjs';

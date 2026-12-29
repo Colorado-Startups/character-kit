@@ -159,3 +159,12 @@ export {
   reserveDurableObjectSqlBudget,
   validateAlarmJobId,
 } from './alarm-scheduler.mjs';
+export {
+  createPortableSql,
+  durableSql,
+  isDurableStorage,
+  isNodeDatabaseLike,
+  isPortableSql,
+  nodeSql,
+  runSqlMigrations,
+} from './sqlite.mjs';

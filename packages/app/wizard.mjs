@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Canonical setup wizard skeleton backed strictly by verified result evidence.
 // Defaults to the 4-step 1-login Cloudflare flow (requiresGithub: false), with
-// GitHub available as an optional Step 2 when enabled by app config or buyer opt-in.
+// optional GitHub Step 2 and optional Tier 0 local-first flow (deploymentTier: 'tier0_local').
+
+import { isStrictLoopbackMcpUrl, TIER0_WIZARD_STEPS } from './tiers.mjs';
+
+export { TIER0_WIZARD_STEPS };
+
+export const DEPLOYMENT_TIERS = Object.freeze([
+  'tier0_local',
+  'tier1_cloudflare',
+]);
 
 export const WIZARD_STEPS = Object.freeze([
   'connect-ai',
@@ -49,17 +58,34 @@ export function isGithubStepEnabled(state, appConfig = {}) {
 }
 
 export function getActiveWizardSteps(state, appConfig = {}) {
-  return isGithubStepEnabled(state, appConfig) ? WIZARD_STEPS : CORE_WIZARD_STEPS;
+  const cfg = appConfig && typeof appConfig === 'object' ? appConfig : {};
+  const tier = cfg.deploymentTier ?? state?.deploymentTier ?? 'tier1_cloudflare';
+  if (tier === 'tier0_local') {
+    return TIER0_WIZARD_STEPS;
+  }
+  return isGithubStepEnabled(state, cfg) ? WIZARD_STEPS : CORE_WIZARD_STEPS;
 }
 
 export function createWizardState(initial = {}, appConfig = {}) {
   const src = initial && typeof initial === 'object' ? initial : {};
   const cfg = appConfig && typeof appConfig === 'object' ? appConfig : {};
+  const rawTier = cfg.deploymentTier ?? src.deploymentTier ?? 'tier1_cloudflare';
+  const deploymentTier = DEPLOYMENT_TIERS.includes(rawTier) ? rawTier : 'tier1_cloudflare';
   return {
+    deploymentTier,
     selectedClients: Array.isArray(src.selectedClients) ? [...src.selectedClients] : [],
     demoMode: Boolean(src.demoMode),
     requiresGithub: Boolean(cfg.requiresGithub ?? src.requiresGithub ?? DEFAULT_APP_CONFIG.requiresGithub),
     githubOptIn: Boolean(src.githubOptIn ?? src.github?.optedIn ?? false),
+    localMcp: {
+      transport: src.localMcp?.transport === 'stdio' || src.localMcp?.transport === 'loopback'
+        ? src.localMcp.transport
+        : null,
+      url: isNonEmptyString(src.localMcp?.url) ? src.localMcp.url.trim() : null,
+      command: isNonEmptyString(src.localMcp?.command) ? src.localMcp.command.trim() : null,
+      dbPath: isNonEmptyString(src.localMcp?.dbPath) ? src.localMcp.dbPath.trim() : null,
+      readyAt: isNonEmptyString(src.localMcp?.readyAt) ? src.localMcp.readyAt.trim() : null,
+    },
     github: {
       repoFullName: isNonEmptyString(src.github?.repoFullName) ? src.github.repoFullName.trim() : null,
       seededAt: isNonEmptyString(src.github?.seededAt) ? src.github.seededAt.trim() : null,
@@ -86,6 +112,15 @@ export function isStepComplete(state, stepId) {
     case 'connect-ai':
       return Array.isArray(state.selectedClients)
         && state.selectedClients.some((id) => isNonEmptyString(id));
+    case 'local-mcp':
+      if (!isNonEmptyString(state.localMcp?.readyAt)) return false;
+      if (state.localMcp?.transport === 'stdio') {
+        return isNonEmptyString(state.localMcp?.command);
+      }
+      if (state.localMcp?.transport === 'loopback') {
+        return isStrictLoopbackMcpUrl(state.localMcp?.url);
+      }
+      return false;
     case 'github':
       return hasValidRepoSlug(state.github?.repoFullName) && isNonEmptyString(state.github?.seededAt);
     case 'cloudflare':
@@ -106,8 +141,8 @@ export function isStepComplete(state, stepId) {
 }
 
 export function evaluateWizardProgress(state, appConfig = {}) {
-  const githubEnabled = isGithubStepEnabled(state, appConfig);
-  const activeSteps = githubEnabled ? WIZARD_STEPS : CORE_WIZARD_STEPS;
+  const activeSteps = getActiveWizardSteps(state, appConfig);
+  const githubEnabled = activeSteps === WIZARD_STEPS;
   const steps = activeSteps.map((id, index) => ({
     id,
     stepNumber: index + 1,

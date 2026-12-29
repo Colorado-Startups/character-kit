@@ -510,3 +510,54 @@ export function disconnectAll(
   steps: Array<{ step: string; ok: boolean; error?: string }>;
   errors: Array<{ step: string; error: string }>;
 }>;
+
+export type SetupTierId = 'tier0_local' | 'tier1_cloudflare' | 'tier2_zerogpu';
+export type DeploymentTier = 'tier0_local' | 'tier1_cloudflare';
+
+export const SETUP_TIER_IDS: readonly ['tier0_local', 'tier1_cloudflare', 'tier2_zerogpu'];
+export const TIER0_WIZARD_STEPS: readonly ['connect-ai', 'local-mcp', 'pairing', 'play'];
+export const DEPLOYMENT_TIERS: readonly ['tier0_local', 'tier1_cloudflare'];
+
+export interface SetupTierCatalogEntry {
+  readonly id: SetupTierId;
+  readonly order: number;
+  readonly accountsRequired: number;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly summary: string;
+  readonly transports: readonly string[];
+  readonly bindHost: string | null;
+  readonly storage: string;
+  readonly creativeOnly: boolean;
+  readonly optional: boolean;
+}
+
+export const SETUP_TIER_CATALOG: readonly SetupTierCatalogEntry[];
+
+export interface SetupTierGuidanceItem extends SetupTierCatalogEntry {
+  readonly active: boolean;
+  readonly configured: boolean;
+  readonly endpointUrl: string | null;
+}
+
+export interface BuildTierSetupGuidanceOptions {
+  hasLocalMcp?: boolean;
+  hasCloudflareWorker?: boolean;
+  isCreativeAgent?: boolean;
+  includeTier2?: boolean;
+  localUrl?: string | null;
+  remoteUrl?: string | null;
+}
+
+export interface TierSetupGuidance {
+  readonly tiers: SetupTierGuidanceItem[];
+  readonly activeTier: 'sample' | 'tier0_local' | 'tier1_cloudflare';
+  readonly recommendedNextTier: SetupTierId | null;
+  readonly canUpgradeToTier1: boolean;
+  readonly sameSchemaGuarantee: true;
+  readonly upgradeHeadline: string;
+  readonly upgradeReasons: readonly string[];
+}
+
+export function isStrictLoopbackMcpUrl(rawUrl: string): boolean;
+export function buildTierSetupGuidance(options?: BuildTierSetupGuidanceOptions): TierSetupGuidance;
