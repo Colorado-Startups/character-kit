@@ -84,6 +84,26 @@
       }
     },
     {
+      "id": "knowstor",
+      "name": "Knowstor",
+      "engineRepo": "Colorado-Startups/knowstor",
+      "publicUrl": "https://coloradostartups.org/art/avatars/knowstor.png",
+      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/knowstor-512.png",
+      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/knowstor-1024.png",
+      "files": {
+        "png512": "dist/avatars/knowstor-512.png",
+        "png1024": "dist/avatars/knowstor-1024.png"
+      },
+      "sha256": {
+        "png512": "fad8c981635cc05dad08bc3a3d7fdbe6f8bf9f09b63614bb5b0e3efb607e94fd",
+        "png1024": "efba950fe73259c35a1994a751f1ca4a5e56006a5a191b71deea4c12c4cc4510"
+      },
+      "bytes": {
+        "png512": 523239,
+        "png1024": 1612159
+      }
+    },
+    {
       "id": "leaderbeard",
       "name": "Leaderbeard",
       "engineRepo": "Colorado-Startups/leaderbeard",
@@ -161,26 +181,6 @@
       "bytes": {
         "png512": 455393,
         "png1024": 1394761
-      }
-    },
-    {
-      "id": "resourzeus",
-      "name": "Resourzeus",
-      "engineRepo": "Colorado-Startups/resourzeus",
-      "publicUrl": "https://coloradostartups.org/art/avatars/resourzeus.png",
-      "githubRaw512Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/resourzeus-512.png",
-      "githubRaw1024Url": "https://raw.githubusercontent.com/Colorado-Startups/brand/main/dist/avatars/resourzeus-1024.png",
-      "files": {
-        "png512": "dist/avatars/resourzeus-512.png",
-        "png1024": "dist/avatars/resourzeus-1024.png"
-      },
-      "sha256": {
-        "png512": "fad8c981635cc05dad08bc3a3d7fdbe6f8bf9f09b63614bb5b0e3efb607e94fd",
-        "png1024": "efba950fe73259c35a1994a751f1ca4a5e56006a5a191b71deea4c12c4cc4510"
-      },
-      "bytes": {
-        "png512": 523239,
-        "png1024": 1612159
       }
     },
     {
