@@ -82,14 +82,14 @@ sequenceDiagram
 |---|---|
 | Secrets | `secret_has`, `secret_set`, `secret_delete`, `secret_clear_all`, `secret_get` (readable subset only) |
 | Approval | `approve_ready`, `approve_answer` |
-| Cloudflare | `cf_connect`, `cf_disconnect`, `cf_accounts`, `cf_deploy`, `cf_set_secrets`, `cf_remove` |
+| Cloudflare | `cf_connect`, `cf_disconnect`, `cf_accounts`, `cf_deploy`, `cf_deploy_room`, `cf_set_secrets`, `cf_remove` |
 | GitHub | `gh_device_start`, `gh_device_poll`, `gh_disconnect`, `gh_orgs`, `gh_create_repo` |
 | Other OAuth | `oauth_loopback_start`, `oauth_loopback_wait` |
 | Web & Files | `http_request`, `fetch_public_https`, `save_download` |
 | Progress | `state_load`, `state_save` |
 | Entitlements | `iap_catalog`, `iap_entitlements`, `iap_purchase`, `iap_restore` |
 | Direct Desk | `character_desk_chat` (requires explicit `5.1.2(i)` consent for cloud BYOK; loopback Ollama at `127.0.0.1`) |
-| Post-Quantum Auth & Passkeys | `pq_auth_start_login`, `pq_auth_session_status`, `pq_auth_logout`, `pq_auth_fetch_authenticated`, `pq_passkey_available`, `pq_passkey_register`, `pq_passkey_authenticate` (`pq-auth-native` / `pq-auth-tauri` `v0.2.0`; desktop `127.0.0.1` loopback PKCE; iOS `ASWebAuthenticationSession` + `ASAuthorizationController` + Protected Data Store; allowlisted HTTPS proxy only) |
+| Post-Quantum Auth & Passkeys | `pq_auth_start_login`, `pq_auth_session_status`, `pq_auth_logout`, `pq_auth_fetch_authenticated`, `pq_passkey_available`, `pq_passkey_register`, `pq_passkey_authenticate` (`pq-auth-native` / `pq-auth-tauri` `v0.2.0` behind optional `pq-auth` Cargo feature, `default = ["pq-auth"]`, stubbed under `--no-default-features`; `cf_deploy_room` `pqAuthSeam` native-only wiring; desktop `127.0.0.1` loopback PKCE; iOS `ASWebAuthenticationSession` + `ASAuthorizationController` + Protected Data Store; allowlisted HTTPS proxy only) |
 
 ## Shared Game Base & 8-Domain Non-PRC OSS Creative Stack
 
