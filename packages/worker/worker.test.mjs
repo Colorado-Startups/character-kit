@@ -1845,3 +1845,157 @@ test('createDoAlarmScheduler cancels empty schedule, blocks mid-flight resurrect
     storage.close();
   }
 });
+
+test('createDoAlarmScheduler preserves default idempotency key across retries and respects one-shot admission & reclamation', async () => {
+  let nowMs = Date.parse('2026-12-29T00:00:00.000Z'); // midnight UTC (worst-case 1,440 recurring projection)
+  const storage = createSqliteDoStorageHarness();
+  try {
+    // One-shot near midnight with 60s interval passes requestsPerDay: 100 (single-execution projection).
+    const scheduler = createDoAlarmScheduler(storage, {
+      now: () => nowMs,
+      maxJobs: 2,
+      maxRetries: 2,
+      baseBackoffMs: 60_000,
+      budget: {
+        mode: 'sql',
+        caps: { requestsPerDay: 100 },
+      },
+    });
+    const oneShotOk = await scheduler.scheduleJob({
+      jobId: 'midnight-once',
+      intervalMs: 60_000,
+      oneShot: true,
+      startAtMs: nowMs,
+    });
+    assert.equal(oneShotOk.ok, true);
+    assert.equal(oneShotOk.cadence.projectedAlarmsRemainingToday, 1);
+
+    // Retry keeps the exact same default idempotencyKey and scheduledForMs across backoff.
+    const seenKeys = [];
+    const seenScheduledFor = [];
+    const initialScheduledFor = nowMs;
+    await scheduler.handleAlarm({
+      'midnight-once': async (ctx) => {
+        seenKeys.push(ctx.idempotencyKey);
+        seenScheduledFor.push(ctx.scheduledForMs);
+        throw new Error('transient');
+      },
+    });
+    nowMs += 60_000;
+    await scheduler.handleAlarm({
+      'midnight-once': async (ctx) => {
+        seenKeys.push(ctx.idempotencyKey);
+        seenScheduledFor.push(ctx.scheduledForMs);
+        return 'ok';
+      },
+    });
+    assert.deepEqual(seenKeys, [`midnight-once:${initialScheduledFor}`, `midnight-once:${initialScheduledFor}`]);
+    assert.deepEqual(seenScheduledFor, [initialScheduledFor, initialScheduledFor]);
+
+    // Reclaim completed one-shot rows on admission when maxJobs is full, preserving idempotency key TTL.
+    await scheduler.scheduleJob({
+      jobId: 'once-2',
+      intervalMs: 60_000,
+      oneShot: true,
+      startAtMs: nowMs,
+      idempotencyKey: 'keep-ttl-key',
+    });
+    await scheduler.handleAlarm({ 'once-2': async () => 'done' });
+    const third = await scheduler.scheduleJob({
+      jobId: 'once-3',
+      intervalMs: 60_000,
+      oneShot: true,
+      startAtMs: nowMs,
+    });
+    assert.equal(third.ok, true);
+    assert.equal(scheduler.hasCompletedIdempotencyKey('keep-ttl-key'), true);
+    assert.equal(scheduler.listJobs().length, 2);
+  } finally {
+    storage.close();
+  }
+});
+
+test('createDoAlarmScheduler persists per-job estimates, reserves incrementally, and enforces remaining wall time', async () => {
+  let nowMs = Date.parse('2026-12-29T10:00:00.000Z');
+  const storage = createSqliteDoStorageHarness();
+  try {
+    // Incremental budget reservation: each job takes 20 app writes + ~18 ledger writes = 38 writes.
+    // Two jobs together would need ~58+, so cap=50 runs the first job and defers the second cleanly.
+    const incScheduler = createDoAlarmScheduler(storage, {
+      now: () => nowMs,
+      budget: {
+        mode: 'sql',
+        caps: { sqlRowsWrittenPerDay: 50 },
+      },
+    });
+    await incScheduler.scheduleJob({
+      jobId: 'a-first',
+      intervalMs: 86_400_000,
+      startAtMs: nowMs,
+      estimatedSqlRowsWrittenPerAlarm: 20,
+    });
+    await incScheduler.scheduleJob({
+      jobId: 'b-second',
+      intervalMs: 86_400_000,
+      startAtMs: nowMs,
+      estimatedSqlRowsWrittenPerAlarm: 20,
+    });
+    assert.equal(incScheduler.getJob('a-first').estimatedSqlRowsWritten, 20);
+    assert.equal(incScheduler.getJob('b-second').estimatedSqlRowsWritten, 20);
+
+    const incRes = await incScheduler.handleAlarm({
+      'a-first': async () => 'ran-first',
+      'b-second': async () => 'should-defer',
+    });
+    assert.equal(incRes.executed.length, 1);
+    assert.equal(incRes.executed[0].jobId, 'a-first');
+    assert.equal(incRes.status, 429);
+    assert.equal(incRes.reason, 'budget_exceeded');
+    assert.equal(incRes.skipped[0].jobId, 'b-second');
+    assert.equal(incRes.skipped[0].reason, 'budget_exceeded');
+  } finally {
+    storage.close();
+  }
+
+  // Wall-time remaining check stops starting a second job whose estimatedDurationMs > remainingWallMs.
+  const wallStorage = createSqliteDoStorageHarness();
+  try {
+    let wallNow = Date.parse('2026-12-29T11:00:00.000Z');
+    const wallScheduler = createDoAlarmScheduler(wallStorage, {
+      now: () => wallNow,
+      maxWallTimeMs: 2_000,
+      budget: { mode: 'none' },
+    });
+    await wallScheduler.scheduleJob({
+      jobId: 'w-first',
+      intervalMs: 86_400_000,
+      startAtMs: wallNow,
+      estimatedDurationMsPerAlarm: 1_500,
+    });
+    await wallScheduler.scheduleJob({
+      jobId: 'w-second',
+      intervalMs: 86_400_000,
+      startAtMs: wallNow,
+      estimatedDurationMsPerAlarm: 1_500,
+    });
+
+    const contexts = [];
+    const wallRes = await wallScheduler.handleAlarm({
+      'w-first': async (ctx) => {
+        contexts.push(ctx);
+        wallNow += 1_500;
+        return 'ok';
+      },
+      'w-second': async (ctx) => {
+        contexts.push(ctx);
+        return 'should-wait-next-alarm';
+      },
+    });
+    assert.equal(wallRes.executed.length, 1);
+    assert.equal(wallRes.executed[0].jobId, 'w-first');
+    assert.equal(contexts[0].deadlineAtMs, Date.parse('2026-12-29T11:00:00.000Z') + 2_000);
+    assert.equal(contexts[0].remainingWallMs, 2_000);
+  } finally {
+    wallStorage.close();
+  }
+});

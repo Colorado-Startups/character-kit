@@ -183,117 +183,266 @@ function stripTrailingCommas(jsonText) {
   return jsonText.replace(/,\s*([}\]])/g, '$1');
 }
 
-function hasNonEmptyStringItems(rawList) {
-  return /"[^"]+"|'[^']+'/.test(rawList);
+function skipLeadingWsAndComments(text) {
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    const ch = text[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      i += 2;
+      while (i < len && text[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < len && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    break;
+  }
+  return i;
 }
 
-function countListItems(rawList) {
-  return (rawList.match(/"[^"]*"|'[^']*'/g) ?? []).length;
+function readTomlQuotedString(src, start) {
+  const quote = src[start];
+  let i = start + 1;
+  let value = '';
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '\\' && quote === '"' && i + 1 < src.length) {
+      value += src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { value, next: i + 1 };
+    }
+    value += ch;
+    i += 1;
+  }
+  return { value, next: i };
 }
 
-function extractTomlArrayLists(cleaned, keyNames) {
-  const results = [];
+function readTomlKeyPath(src, start) {
+  const segments = [];
+  let i = start;
+  const len = src.length;
+  while (i < len) {
+    while (i < len && (src[i] === ' ' || src[i] === '\t')) i += 1;
+    if (i >= len) break;
+    const ch = src[i];
+    if (ch === '"' || ch === "'") {
+      const parsed = readTomlQuotedString(src, i);
+      segments.push(parsed.value);
+      i = parsed.next;
+    } else {
+      const segStart = i;
+      while (i < len && /[A-Za-z0-9_-]/.test(src[i])) i += 1;
+      if (i === segStart) break;
+      segments.push(src.slice(segStart, i));
+    }
+    while (i < len && (src[i] === ' ' || src[i] === '\t')) i += 1;
+    if (src[i] === '.') {
+      i += 1;
+      continue;
+    }
+    break;
+  }
+  return { segments, next: i };
+}
+
+function isCronsPath(path) {
+  return (
+    (path.length === 2 && path[0] === 'triggers' && path[1] === 'crons')
+    || (path.length === 4 && path[0] === 'env' && path[2] === 'triggers' && path[3] === 'crons')
+  );
+}
+
+function isSqliteClassesPath(path) {
+  return (
+    (path.length === 2 && path[0] === 'migrations' && path[1] === 'new_sqlite_classes')
+    || (path.length === 4 && path[0] === 'env' && path[2] === 'migrations' && path[3] === 'new_sqlite_classes')
+  );
+}
+
+function isMigrationsPath(path) {
+  return (
+    (path.length === 1 && path[0] === 'migrations')
+    || (path.length === 3 && path[0] === 'env' && path[2] === 'migrations')
+  );
+}
+
+function skipTomlWs(src, start) {
+  let i = start;
+  while (i < src.length && (src[i] === ' ' || src[i] === '\t' || src[i] === '\r' || src[i] === '\n')) {
+    i += 1;
+  }
+  return i;
+}
+
+function inspectTomlWranglerConfig(cleaned) {
+  let cronEntries = 0;
+  let hasSqliteClass = false;
+  let currentTable = [];
   const len = cleaned.length;
   let i = 0;
-  let atBoundary = true;
 
-  while (i < len) {
-    const ch = cleaned[i];
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i += 1;
-      while (i < len) {
-        if (cleaned[i] === '\\' && quote !== "'" && i + 1 < len) {
-          i += 2;
+  function inspectValue(fullPath, start) {
+    let idx = skipTomlWs(cleaned, start);
+    if (idx >= len) return idx;
+    const ch = cleaned[idx];
+
+    if (ch === '[') {
+      idx += 1;
+      const items = [];
+      while (idx < len) {
+        const c = cleaned[idx];
+        if (c === ' ' || c === '\t' || c === '\r' || c === '\n') {
+          idx += 1;
           continue;
         }
-        if (cleaned[i] === quote) {
-          i += 1;
+        if (c === '"' || c === "'") {
+          const parsed = readTomlQuotedString(cleaned, idx);
+          items.push(parsed.value);
+          idx = parsed.next;
+          continue;
+        }
+        if (c === '{' && isMigrationsPath(fullPath)) {
+          idx = inspectInlineTable(fullPath, idx);
+          continue;
+        }
+        if (c === '{') {
+          let depth = 1;
+          idx += 1;
+          while (idx < len && depth > 0) {
+            if (cleaned[idx] === '"' || cleaned[idx] === "'") {
+              idx = readTomlQuotedString(cleaned, idx).next;
+              continue;
+            }
+            if (cleaned[idx] === '{') depth += 1;
+            else if (cleaned[idx] === '}') depth -= 1;
+            idx += 1;
+          }
+          continue;
+        }
+        if (c === '[') {
+          let depth = 1;
+          idx += 1;
+          while (idx < len && depth > 0) {
+            if (cleaned[idx] === '"' || cleaned[idx] === "'") {
+              idx = readTomlQuotedString(cleaned, idx).next;
+              continue;
+            }
+            if (cleaned[idx] === '[') depth += 1;
+            else if (cleaned[idx] === ']') depth -= 1;
+            idx += 1;
+          }
+          continue;
+        }
+        if (c === ']') {
+          idx += 1;
           break;
         }
-        i += 1;
+        idx += 1;
       }
-      atBoundary = false;
+      if (isCronsPath(fullPath)) {
+        cronEntries += items.length;
+      } else if (isSqliteClassesPath(fullPath) && items.some((item) => item.trim().length > 0)) {
+        hasSqliteClass = true;
+      }
+      return idx;
+    }
+
+    if (ch === '{') {
+      return inspectInlineTable(fullPath, idx);
+    }
+
+    if (ch === '"' || ch === "'") {
+      return readTomlQuotedString(cleaned, idx).next;
+    }
+
+    while (idx < len && cleaned[idx] !== '\n' && cleaned[idx] !== ',' && cleaned[idx] !== '}') {
+      idx += 1;
+    }
+    return idx;
+  }
+
+  function inspectInlineTable(basePath, start) {
+    let idx = start + 1; // skip '{'
+    while (idx < len) {
+      idx = skipTomlWs(cleaned, idx);
+      if (idx >= len) break;
+      if (cleaned[idx] === '}') {
+        return idx + 1;
+      }
+      if (cleaned[idx] === ',') {
+        idx += 1;
+        continue;
+      }
+      const key = readTomlKeyPath(cleaned, idx);
+      if (key.segments.length === 0) {
+        idx += 1;
+        continue;
+      }
+      idx = skipTomlWs(cleaned, key.next);
+      if (cleaned[idx] === '=') {
+        idx = inspectValue([...basePath, ...key.segments], idx + 1);
+      }
+    }
+    return idx;
+  }
+
+  while (i < len) {
+    while (i < len && (cleaned[i] === ' ' || cleaned[i] === '\t' || cleaned[i] === '\r' || cleaned[i] === '\n')) {
+      i += 1;
+    }
+    if (i >= len) break;
+
+    if (cleaned[i] === '[') {
+      const isArrayTable = cleaned[i + 1] === '[';
+      const headerStart = i + (isArrayTable ? 2 : 1);
+      const key = readTomlKeyPath(cleaned, headerStart);
+      currentTable = key.segments;
+      i = key.next;
+      while (i < len && cleaned[i] !== '\n') i += 1;
       continue;
     }
 
-    if (atBoundary) {
-      let j = i;
-      while (j < len && (cleaned[j] === ' ' || cleaned[j] === '\t' || cleaned[j] === '\r')) {
-        j += 1;
-      }
-      let matched = false;
-      for (const keyName of keyNames) {
-        if (cleaned.startsWith(keyName, j)) {
-          let k = j + keyName.length;
-          while (k < len && (cleaned[k] === ' ' || cleaned[k] === '\t')) k += 1;
-          if (cleaned[k] === '=') {
-            k += 1;
-            while (k < len && (cleaned[k] === ' ' || cleaned[k] === '\t')) k += 1;
-            if (cleaned[k] === '[') {
-              const listStart = k + 1;
-              k = listStart;
-              while (k < len) {
-                const c = cleaned[k];
-                if (c === '"' || c === "'") {
-                  const q = c;
-                  k += 1;
-                  while (k < len) {
-                    if (cleaned[k] === '\\' && q !== "'" && k + 1 < len) {
-                      k += 2;
-                      continue;
-                    }
-                    if (cleaned[k] === q) {
-                      k += 1;
-                      break;
-                    }
-                    k += 1;
-                  }
-                  continue;
-                }
-                if (c === ']') {
-                  results.push(cleaned.slice(listStart, k));
-                  k += 1;
-                  break;
-                }
-                k += 1;
-              }
-              i = k;
-              atBoundary = false;
-              matched = true;
-              break;
-            }
-          }
-        }
-      }
-      if (matched) continue;
+    const key = readTomlKeyPath(cleaned, i);
+    if (key.segments.length === 0) {
+      while (i < len && cleaned[i] !== '\n') i += 1;
+      continue;
     }
-
-    atBoundary = ch === '\n' || ch === '{' || ch === ',';
-    i += 1;
+    let j = key.next;
+    while (j < len && (cleaned[j] === ' ' || cleaned[j] === '\t')) j += 1;
+    if (cleaned[j] === '=') {
+      i = inspectValue([...currentTable, ...key.segments], j + 1);
+    } else {
+      i = j;
+      while (i < len && cleaned[i] !== '\n') i += 1;
+    }
   }
 
-  return results;
+  return { cronEntries, hasSqliteClass };
 }
 
 function verifyZeroCronWranglerConfig(rawConfig, format) {
   const text = String(rawConfig ?? '');
+  const firstCodeIdx = skipLeadingWsAndComments(text);
   const isToml = format === 'toml'
-    || (format !== 'json' && format !== 'jsonc' && !text.trimStart().startsWith('{'));
+    || (format !== 'json' && format !== 'jsonc' && text[firstCodeIdx] !== '{');
   const cleaned = stripLineAndBlockComments(text, isToml);
 
   let cronEntries = 0;
   let hasSqliteClass = false;
 
   if (isToml) {
-    for (const rawList of extractTomlArrayLists(cleaned, ['triggers.crons', 'crons'])) {
-      cronEntries += countListItems(rawList);
-    }
-    for (const rawList of extractTomlArrayLists(cleaned, ['new_sqlite_classes'])) {
-      if (hasNonEmptyStringItems(rawList)) {
-        hasSqliteClass = true;
-      }
-    }
+    ({ cronEntries, hasSqliteClass } = inspectTomlWranglerConfig(cleaned));
   } else {
     const parsed = JSON.parse(stripTrailingCommas(cleaned));
     assert.ok(parsed && typeof parsed === 'object' && !Array.isArray(parsed), 'wranglerConfig must be an object');

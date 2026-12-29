@@ -79,6 +79,7 @@ export interface DoAlarmJobRecord {
   jobId: string;
   intervalMs: number;
   nextRunAtMs: number;
+  occurrenceScheduledAtMs: number;
   payload: unknown;
   enabled: boolean;
   oneShot: boolean;
@@ -87,6 +88,9 @@ export interface DoAlarmJobRecord {
   maxRetries: number;
   baseBackoffMs: number;
   maxBackoffMs: number;
+  estimatedDurationMs: number | null;
+  estimatedSqlRowsRead: number | null;
+  estimatedSqlRowsWritten: number | null;
   customIdempotencyKey: string | null;
   lastRunAtMs: number | null;
   lastCompletedAtMs: number | null;
@@ -105,6 +109,8 @@ export interface DoAlarmExecutionContext {
   idempotencyKey: string;
   scheduledForMs: number;
   startedAtMs: number;
+  deadlineAtMs: number;
+  remainingWallMs: number;
   attempt: number;
   maxRetries: number;
   alarmInfo: DoAlarmInfoLike | null;

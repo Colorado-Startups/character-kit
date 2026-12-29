@@ -50,6 +50,7 @@ export const DO_ALARM_SCHEDULER_MIGRATION_STATEMENTS = Object.freeze([
     job_id TEXT PRIMARY KEY,
     interval_ms INTEGER NOT NULL,
     next_run_at_ms INTEGER NOT NULL,
+    occurrence_scheduled_at_ms INTEGER,
     payload_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1,
     one_shot INTEGER NOT NULL DEFAULT 0,
@@ -58,6 +59,9 @@ export const DO_ALARM_SCHEDULER_MIGRATION_STATEMENTS = Object.freeze([
     max_retries INTEGER NOT NULL DEFAULT 5,
     base_backoff_ms INTEGER NOT NULL DEFAULT 60000,
     max_backoff_ms INTEGER NOT NULL DEFAULT 3600000,
+    estimated_duration_ms INTEGER,
+    estimated_sql_rows_read INTEGER,
+    estimated_sql_rows_written INTEGER,
     custom_idempotency_key TEXT,
     last_run_at_ms INTEGER,
     last_completed_at_ms INTEGER,
@@ -300,6 +304,7 @@ function mapJobRow(row) {
     jobId: row.job_id,
     intervalMs: row.interval_ms,
     nextRunAtMs: row.next_run_at_ms,
+    occurrenceScheduledAtMs: row.occurrence_scheduled_at_ms ?? row.next_run_at_ms,
     payload: parsePayloadJson(row.payload_json),
     enabled: row.enabled === 1,
     oneShot: row.one_shot === 1,
@@ -308,6 +313,9 @@ function mapJobRow(row) {
     maxRetries: row.max_retries,
     baseBackoffMs: row.base_backoff_ms,
     maxBackoffMs: row.max_backoff_ms,
+    estimatedDurationMs: row.estimated_duration_ms ?? null,
+    estimatedSqlRowsRead: row.estimated_sql_rows_read ?? null,
+    estimatedSqlRowsWritten: row.estimated_sql_rows_written ?? null,
     customIdempotencyKey: row.custom_idempotency_key ?? null,
     lastRunAtMs: row.last_run_at_ms ?? null,
     lastCompletedAtMs: row.last_completed_at_ms ?? null,
@@ -592,18 +600,54 @@ export function createDoAlarmScheduler(storage, options = {}) {
       'input.estimatedSqlRowsWrittenPerAlarm',
     );
 
-    const cadence = canScheduleAlarm({
-      intervalMs,
-      activeObjects: jobActiveObjects,
-      estimatedDurationMsPerAlarm: jobDurationMs,
-      estimatedSqlRowsReadPerAlarm: jobRowsRead,
-      estimatedSqlRowsWrittenPerAlarm: jobRowsWritten,
-      ...(memoryMb !== undefined ? { memoryMb } : {}),
-      minIntervalMs,
-      maxWallTimeMs,
-      ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
-      now: new Date(nowMs),
-    });
+    let cadence;
+    if (oneShot) {
+      const daily = evaluateDurableObjectDailyGuard({
+        usedRequests: 0,
+        requestedRequests: 1,
+        usedGbSeconds: 0,
+        requestedGbSeconds: estimateDurableObjectGbSeconds({
+          durationMs: jobDurationMs,
+          ...(memoryMb !== undefined ? { memoryMb } : {}),
+        }),
+        usedSqlRowsRead: 0,
+        requestedSqlRowsRead: jobRowsRead,
+        usedSqlRowsWritten: 0,
+        requestedSqlRowsWritten: jobRowsWritten,
+        ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
+        now: new Date(nowMs),
+      });
+      const breachedMetrics = [];
+      if (jobDurationMs > maxWallTimeMs) breachedMetrics.push('alarm_wall_time');
+      if (intervalMs < minIntervalMs) breachedMetrics.push('alarm_interval');
+      for (const metric of daily.breachedMetrics) {
+        breachedMetrics.push(metric);
+      }
+      const allowed = breachedMetrics.length === 0;
+      cadence = {
+        allowed,
+        status: allowed ? 200 : 429,
+        breachedMetric: breachedMetrics[0] ?? null,
+        breachedMetrics,
+        projectedAlarmsRemainingToday: 1,
+        projectedAlarmsPerDay: 1,
+        remaining: daily.remaining,
+        retryAfterSeconds: allowed ? 0 : daily.retryAfterSeconds,
+      };
+    } else {
+      cadence = canScheduleAlarm({
+        intervalMs,
+        activeObjects: jobActiveObjects,
+        estimatedDurationMsPerAlarm: jobDurationMs,
+        estimatedSqlRowsReadPerAlarm: jobRowsRead,
+        estimatedSqlRowsWrittenPerAlarm: jobRowsWritten,
+        ...(memoryMb !== undefined ? { memoryMb } : {}),
+        minIntervalMs,
+        maxWallTimeMs,
+        ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
+        now: new Date(nowMs),
+      });
+    }
 
     if (!cadence.allowed) {
       return {
@@ -625,7 +669,21 @@ export function createDoAlarmScheduler(storage, options = {}) {
       const existing = normalizeJobRowKeyed(storage.sql, idCheck.jobId);
       if (!existing) {
         const countRows = queryRows(storage.sql, 'SELECT COUNT(*) AS cnt FROM do_alarm_jobs');
-        const currentCount = Number(countRows[0]?.cnt ?? 0);
+        let currentCount = Number(countRows[0]?.cnt ?? 0);
+        if (currentCount >= maxJobs) {
+          const needed = currentCount - maxJobs + 1;
+          storage.sql.exec(
+            `DELETE FROM do_alarm_jobs WHERE job_id IN (
+              SELECT job_id FROM do_alarm_jobs
+              WHERE one_shot = 1 AND enabled = 0 AND status = 'completed'
+              ORDER BY updated_at_ms ASC
+              LIMIT ?1
+            )`,
+            needed,
+          );
+          const recountRows = queryRows(storage.sql, 'SELECT COUNT(*) AS cnt FROM do_alarm_jobs');
+          currentCount = Number(recountRows[0]?.cnt ?? 0);
+        }
         if (currentCount >= maxJobs) {
           return { kind: 'max_jobs' };
         }
@@ -633,15 +691,17 @@ export function createDoAlarmScheduler(storage, options = {}) {
 
       storage.sql.exec(
         `INSERT INTO do_alarm_jobs (
-          job_id, interval_ms, next_run_at_ms, payload_json, enabled, one_shot,
+          job_id, interval_ms, next_run_at_ms, occurrence_scheduled_at_ms, payload_json, enabled, one_shot,
           status, attempts, max_retries, base_backoff_ms, max_backoff_ms,
+          estimated_duration_ms, estimated_sql_rows_read, estimated_sql_rows_written,
           custom_idempotency_key, last_run_at_ms, last_completed_at_ms,
           last_idempotency_key, last_error, active_run_key, active_idempotency_key,
           lease_expires_at_ms, created_at_ms, updated_at_ms
-        ) VALUES (?1, ?2, ?3, ?4, 1, ?5, 'scheduled', 0, ?6, ?7, ?8, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?10, ?10)
+        ) VALUES (?1, ?2, ?3, ?3, ?4, 1, ?5, 'scheduled', 0, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?13, ?13)
         ON CONFLICT(job_id) DO UPDATE SET
           interval_ms = excluded.interval_ms,
           next_run_at_ms = excluded.next_run_at_ms,
+          occurrence_scheduled_at_ms = excluded.occurrence_scheduled_at_ms,
           payload_json = excluded.payload_json,
           enabled = 1,
           one_shot = excluded.one_shot,
@@ -650,6 +710,9 @@ export function createDoAlarmScheduler(storage, options = {}) {
           max_retries = excluded.max_retries,
           base_backoff_ms = excluded.base_backoff_ms,
           max_backoff_ms = excluded.max_backoff_ms,
+          estimated_duration_ms = excluded.estimated_duration_ms,
+          estimated_sql_rows_read = excluded.estimated_sql_rows_read,
+          estimated_sql_rows_written = excluded.estimated_sql_rows_written,
           custom_idempotency_key = excluded.custom_idempotency_key,
           last_error = NULL,
           active_run_key = NULL,
@@ -664,6 +727,9 @@ export function createDoAlarmScheduler(storage, options = {}) {
         maxRetries,
         baseBackoffMs,
         maxBackoffMs,
+        jobDurationMs,
+        jobRowsRead,
+        jobRowsWritten,
         customIdempotencyKey,
         nowMs,
       );
@@ -816,6 +882,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
           attempts = ?3,
           last_error = ?4,
           next_run_at_ms = ?5,
+          occurrence_scheduled_at_ms = ?5,
           active_run_key = NULL,
           active_idempotency_key = NULL,
           lease_expires_at_ms = NULL,
@@ -975,71 +1042,80 @@ export function createDoAlarmScheduler(storage, options = {}) {
       };
     }
 
-    if (budgetMode !== 'none') {
-      const durationMs = safeMultiply(estimatedDurationMsPerAlarm, dueJobs.length, 'durationMs');
-      const sqlRowsRead = safeMultiply(estimatedSqlRowsReadPerAlarm, dueJobs.length, 'sqlRowsRead');
-      const sqlRowsWritten = safeMultiply(estimatedSqlRowsWrittenPerAlarm, dueJobs.length, 'sqlRowsWritten');
-      const budgetDate = new Date(alarmStartedAtMs);
-      let reservation;
-      if (budgetMode === 'sql') {
-        reservation = reserveDurableObjectSqlBudget(storage, {
-          requests: 1,
-          alarms: 1,
-          durationMs,
-          ...(memoryMb !== undefined ? { memoryMb } : {}),
-          sqlRowsRead,
-          sqlRowsWritten,
-          perObjectStorageBytesCap,
-          ...(otherObjectsStoredBytes !== undefined ? { otherObjectsStoredBytes } : {}),
-          ...(ledgerPageHeadroomBytes !== undefined ? { ledgerPageHeadroomBytes } : {}),
-          ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
-          now: budgetDate,
-        });
-      } else {
-        reservation = await reserveDurableObjectD1Budget(budgetInput.db, {
-          requests: 1,
-          alarms: 1,
-          durationMs,
-          ...(memoryMb !== undefined ? { memoryMb } : {}),
-          sqlRowsRead,
-          sqlRowsWritten,
-          ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
-          now: budgetDate,
-        });
-      }
-
-      if (!reservation.allowed) {
-        const retryWaitMs = Math.max(
-          safeMultiply(reservation.retryAfterSeconds ?? 0, 1_000, 'retryAfterMs'),
-          minIntervalMs,
-        );
-        const deferAtMs = safeAdd(alarmStartedAtMs, retryWaitMs, 'deferAtMs');
-        await storage.setAlarm(deferAtMs);
-        return {
-          ok: false,
-          status: 429,
-          reason: 'budget_exceeded',
-          breachedMetric: reservation.breachedMetric ?? null,
-          retryAfterSeconds: reservation.retryAfterSeconds,
-          decision: reservation,
-          executed: [],
-          skipped: dueJobs.map((job) => ({ jobId: job.jobId, reason: 'budget_exceeded' })),
-          failed: [],
-          nextAlarmAtMs: deferAtMs,
-          alarmAction: 'deferred',
-        };
-      }
-    }
-
     const executed = [];
     const skipped = [];
     const failed = [];
     const isRetry = Boolean(alarmInfo?.isRetry);
+    const deadlineAtMs = safeAdd(alarmStartedAtMs, maxWallTimeMs, 'deadlineAtMs');
+    let reservedFirstAlarm = false;
 
-    for (const snapshot of dueJobs) {
+    for (let idx = 0; idx < dueJobs.length; idx += 1) {
+      const snapshot = dueJobs[idx];
       const checkTimeMs = readNowMs();
-      if (checkTimeMs - alarmStartedAtMs >= maxWallTimeMs) {
+      const remainingWallMs = maxWallTimeMs - (checkTimeMs - alarmStartedAtMs);
+      const jobDurationMs = snapshot.estimatedDurationMs ?? estimatedDurationMsPerAlarm;
+      const jobRowsRead = snapshot.estimatedSqlRowsRead ?? estimatedSqlRowsReadPerAlarm;
+      const jobRowsWritten = snapshot.estimatedSqlRowsWritten ?? estimatedSqlRowsWrittenPerAlarm;
+
+      if (remainingWallMs <= 0 || (executed.length + failed.length > 0 && jobDurationMs > remainingWallMs)) {
         break;
+      }
+
+      if (budgetMode !== 'none') {
+        const budgetDate = new Date(checkTimeMs);
+        let reservation;
+        if (budgetMode === 'sql') {
+          reservation = reserveDurableObjectSqlBudget(storage, {
+            requests: reservedFirstAlarm ? 0 : 1,
+            alarms: reservedFirstAlarm ? 0 : 1,
+            durationMs: jobDurationMs,
+            ...(memoryMb !== undefined ? { memoryMb } : {}),
+            sqlRowsRead: jobRowsRead,
+            sqlRowsWritten: jobRowsWritten,
+            perObjectStorageBytesCap,
+            ...(otherObjectsStoredBytes !== undefined ? { otherObjectsStoredBytes } : {}),
+            ...(ledgerPageHeadroomBytes !== undefined ? { ledgerPageHeadroomBytes } : {}),
+            ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
+            now: budgetDate,
+          });
+        } else {
+          reservation = await reserveDurableObjectD1Budget(budgetInput.db, {
+            requests: reservedFirstAlarm ? 0 : 1,
+            alarms: reservedFirstAlarm ? 0 : 1,
+            durationMs: jobDurationMs,
+            ...(memoryMb !== undefined ? { memoryMb } : {}),
+            sqlRowsRead: jobRowsRead,
+            sqlRowsWritten: jobRowsWritten,
+            ...(budgetCaps !== undefined ? { caps: budgetCaps } : {}),
+            now: budgetDate,
+          });
+        }
+
+        if (!reservation.allowed) {
+          for (let rem = idx; rem < dueJobs.length; rem += 1) {
+            skipped.push({ jobId: dueJobs[rem].jobId, reason: 'budget_exceeded' });
+          }
+          const retryWaitMs = Math.max(
+            safeMultiply(reservation.retryAfterSeconds ?? 0, 1_000, 'retryAfterMs'),
+            minIntervalMs,
+          );
+          const deferAtMs = safeAdd(alarmStartedAtMs, retryWaitMs, 'deferAtMs');
+          await storage.setAlarm(deferAtMs);
+          return {
+            ok: false,
+            status: 429,
+            reason: 'budget_exceeded',
+            breachedMetric: reservation.breachedMetric ?? null,
+            retryAfterSeconds: reservation.retryAfterSeconds,
+            decision: reservation,
+            executed,
+            skipped,
+            failed,
+            nextAlarmAtMs: deferAtMs,
+            alarmAction: 'deferred',
+          };
+        }
+        reservedFirstAlarm = true;
       }
 
       const claimOutcome = storage.transactionSync(() => {
@@ -1048,9 +1124,10 @@ export function createDoAlarmScheduler(storage, options = {}) {
         if (!row || !row.enabled || row.status === 'dead_letter' || row.nextRunAtMs > checkTimeMs) {
           return { claim: 'gone' };
         }
+        const occurrenceScheduledAtMs = row.occurrenceScheduledAtMs ?? row.nextRunAtMs;
         const idempotencyKey = buildAlarmIdempotencyKey(
           row.jobId,
-          row.nextRunAtMs,
+          occurrenceScheduledAtMs,
           row.customIdempotencyKey ?? undefined,
         );
         if (hasActiveIdempotency(storage.sql, idempotencyKey, checkTimeMs)) {
@@ -1064,13 +1141,15 @@ export function createDoAlarmScheduler(storage, options = {}) {
               checkTimeMs,
             );
           } else {
+            const nextAdvanceMs = safeAdd(checkTimeMs, row.intervalMs, 'checkTimeMs + intervalMs');
             storage.sql.exec(
               `UPDATE do_alarm_jobs SET
-                next_run_at_ms = ?2, status = 'scheduled', custom_idempotency_key = NULL,
-                active_run_key = NULL, active_idempotency_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?3
+                next_run_at_ms = ?2, occurrence_scheduled_at_ms = ?2, status = 'scheduled',
+                custom_idempotency_key = NULL, active_run_key = NULL,
+                active_idempotency_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?3
               WHERE job_id = ?1`,
               row.jobId,
-              safeAdd(checkTimeMs, row.intervalMs, 'checkTimeMs + intervalMs'),
+              nextAdvanceMs,
               checkTimeMs,
             );
           }
@@ -1102,7 +1181,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
           safeAdd(checkTimeMs, leaseMs, 'checkTimeMs + leaseMs'),
           checkTimeMs,
         );
-        return { claim: 'claimed', job: row, idempotencyKey, leaseToken };
+        return { claim: 'claimed', job: row, idempotencyKey, leaseToken, occurrenceScheduledAtMs };
       });
 
       if (claimOutcome.claim === 'gone') {
@@ -1125,7 +1204,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
         continue;
       }
 
-      const { job, idempotencyKey, leaseToken } = claimOutcome;
+      const { job, idempotencyKey, leaseToken, occurrenceScheduledAtMs } = claimOutcome;
       const handler = resolveHandler(handlersOrCallback, job.jobId);
       const startedAtMs = readNowMs();
 
@@ -1137,8 +1216,10 @@ export function createDoAlarmScheduler(storage, options = {}) {
           jobId: job.jobId,
           payload: job.payload,
           idempotencyKey,
-          scheduledForMs: job.nextRunAtMs,
+          scheduledForMs: occurrenceScheduledAtMs,
           startedAtMs,
+          deadlineAtMs,
+          remainingWallMs: Math.max(0, deadlineAtMs - startedAtMs),
           attempt: job.attempts + 1,
           maxRetries: job.maxRetries,
           alarmInfo: alarmInfo ?? null,
@@ -1179,6 +1260,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
                   status = 'scheduled',
                   attempts = 0,
                   next_run_at_ms = ?4,
+                  occurrence_scheduled_at_ms = ?4,
                   custom_idempotency_key = NULL,
                   last_completed_at_ms = ?2,
                   last_idempotency_key = ?3,
@@ -1207,7 +1289,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
                 expires_at_ms = excluded.expires_at_ms`,
               idempotencyKey,
               job.jobId,
-              job.nextRunAtMs,
+              occurrenceScheduledAtMs,
               completedAtMs,
               expiresAtMs,
             );
@@ -1242,6 +1324,8 @@ export function createDoAlarmScheduler(storage, options = {}) {
         let nextRunAtMs;
         let backoffMs = null;
 
+        let nextOccurrenceScheduledAtMs = occurrenceScheduledAtMs;
+
         if (nextAttempts > job.maxRetries) {
           if (onMaxRetries === 'reschedule' && !job.oneShot) {
             deadLettered = false;
@@ -1249,6 +1333,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
             nextEnabled = 1;
             nextAttemptsToStore = 0;
             nextRunAtMs = safeAdd(failedAtMs, job.intervalMs, 'failedAtMs + intervalMs');
+            nextOccurrenceScheduledAtMs = nextRunAtMs;
           } else {
             deadLettered = true;
             nextStatus = 'dead_letter';
@@ -1277,6 +1362,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
               status = ?3,
               attempts = ?4,
               next_run_at_ms = ?5,
+              occurrence_scheduled_at_ms = ?9,
               last_error = ?6,
               active_run_key = NULL,
               active_idempotency_key = NULL,
@@ -1292,6 +1378,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
             safeError,
             failedAtMs,
             leaseToken,
+            nextOccurrenceScheduledAtMs,
           );
           return updated.length > 0;
         });

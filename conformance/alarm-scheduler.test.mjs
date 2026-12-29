@@ -77,6 +77,62 @@ new_sqlite_classes = ["HeroAlarmScheduler"]
   );
 });
 
+test('runAlarmSchedulerConformance handles leading JSONC comments and table-scoped TOML keys', async () => {
+  const leadingLineCommentJsonc = `// Leading line comment
+{
+  "name": "commented-jsonc",
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HeroAlarmScheduler"] }],
+  "triggers": { "crons": [] }
+}`;
+  const leadingBlockCommentJsonc = `/* Leading block comment */
+{
+  "name": "block-commented-jsonc",
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HeroAlarmScheduler"] }],
+  "triggers": { "crons": [] }
+}`;
+  assert.equal((await runAlarmSchedulerConformance({ wranglerConfig: leadingLineCommentJsonc })).passed, true);
+  assert.equal((await runAlarmSchedulerConformance({ wranglerConfig: leadingBlockCommentJsonc })).passed, true);
+
+  // Quoted "crons" under [triggers] must be rejected.
+  const quotedCronToml = `
+name = "quoted-cron-worker"
+[triggers]
+"crons" = ["0 * * * *"]
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HeroAlarmScheduler"]
+`;
+  await assert.rejects(
+    () => runAlarmSchedulerConformance({ wranglerConfig: quotedCronToml, wranglerFormat: 'toml' }),
+    /0 triggers\.crons/,
+  );
+
+  // Bare crons under [vars] is NOT a Cron Trigger and must be accepted.
+  const varsCronToml = `
+name = "vars-cron-worker"
+[vars]
+crons = ["not-a-cron"]
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HeroAlarmScheduler"]
+`;
+  assert.equal(
+    (await runAlarmSchedulerConformance({ wranglerConfig: varsCronToml, wranglerFormat: 'toml' })).passed,
+    true,
+  );
+
+  // new_sqlite_classes under [vars] without [[migrations]] must be rejected.
+  const varsFakeMigrationToml = `
+name = "vars-fake-migration"
+[vars]
+new_sqlite_classes = ["FakeClass"]
+`;
+  await assert.rejects(
+    () => runAlarmSchedulerConformance({ wranglerConfig: varsFakeMigrationToml, wranglerFormat: 'toml' }),
+    /new_sqlite_classes/,
+  );
+});
+
 test('createSqliteDoStorageHarness rolls back nested SAVEPOINT transactions on error', () => {
   const storage = createSqliteDoStorageHarness();
   try {
