@@ -227,6 +227,46 @@ test('rendered agent bundle passes --dry-run with no extra env vars and enforces
   assert.throws(() => renderSpaceTemplate({ sdkVersion: '5.10.0' }), /sdkVersion/i);
 });
 
+test('requirements enable gradio[mcp], licence acceptance persists, and unbounded downloads fail closed', () => {
+  const gatePath = join(HF_DIR, '..', 'crusoe', 'licence_gate.py');
+  const rendered = renderSpaceTemplate({
+    agent: CREATIVE_HERO_AGENTS[3],
+    allowPatterns: ['*.json', 'model-fp16.safetensors'],
+  });
+  const reqTxt = rendered.files.find((f) => f.path === 'requirements.txt').content;
+  assert.match(reqTxt, /^gradio\[mcp\]>=5\.31\.0,<6\.0\.0$/m);
+  const appSrc = rendered.files.find((f) => f.path === 'app.py').content;
+  assert.match(appSrc, /DEFAULT_ALLOW_PATTERNS: tuple\[str, \.\.\.\] = \("\*\.json", "model-fp16\.safetensors",\)/);
+
+  const py = [
+    'import importlib.util, json, os, pathlib, shutil, tempfile',
+    `spec = importlib.util.spec_from_file_location("hf_app", ${JSON.stringify(APP_PY)})`,
+    'mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)',
+    'with tempfile.TemporaryDirectory() as td:',
+    '    p = pathlib.Path(td) / "pkg"; p.mkdir()',
+    '    s = pathlib.Path(td) / "state"',
+    `    shutil.copy(${JSON.stringify(gatePath)}, p / "licence_gate.py")`,
+    '    m = {"schema":"licences/1","package":"pkg-persist","licences":[{"id":"mit","name":"MIT","class":"unrestricted","url":"https://opensource.org/license/mit","source_read":"2026-12-29","commercial_model_use":True,"commercial_outputs":True,"files":["org/demo"]}]}',
+    '    (p / "licences.json").write_text(json.dumps(m))',
+    '    os.environ["CHARACTER_KIT_STATE_DIR"] = str(s)',
+    '    os.environ["ACCEPT_LICENCES"] = "mit"',
+    '    mod.enforce_licence_gate(pkg_dir=p, pkg_id="pkg-persist", mode="install", model_id="org/demo")',
+    '    assert (s / "licences.accepted").is_file()',
+    '    del os.environ["ACCEPT_LICENCES"]',
+    '    # Second startup without ACCEPT_LICENCES reuses persisted acceptance record.',
+    '    mod.enforce_licence_gate(pkg_dir=p, pkg_id="pkg-persist", mode="install", model_id="org/demo")',
+    '    # Unbounded snapshot_download is refused when allow_patterns is empty.',
+    '    try:',
+    '        mod.ensure_model_cached("org/demo", allow_patterns=())',
+    '        raise AssertionError("expected unbounded download refusal")',
+    '    except RuntimeError as e:',
+    '        assert "allow_patterns" in str(e)',
+    'print("OK")',
+  ].join('\n');
+  const out = execFileSync('python3', ['-c', py], { encoding: 'utf8' });
+  assert.equal(out.trim(), 'OK');
+});
+
 test('runtime/crusoe remains intact as secondary dedicated-VM option', () => {
   assert.equal(existsSync(join(HF_DIR, '..', 'crusoe', 'index.mjs')), true);
   assert.equal(existsSync(join(HF_DIR, '..', 'crusoe', 'licence_gate.py')), true);

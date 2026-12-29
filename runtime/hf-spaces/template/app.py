@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Gradio 5 ZeroGPU base template for Colorado Startups Creative Hero Agents.
 
-Enforces fail-closed licence checks (licence_gate.py) before any weight download, caches model
-weights on CPU outside @spaces.GPU, redacts HF_TOKEN / hf_... secrets from logs and error text,
-and optionally exposes Gradio 5 mcp_server=True when CHARACTER_KIT_MCP_SERVER=1.
+Enforces fail-closed licence checks (licence_gate.py) before any weight download, caches bounded
+model snapshots (via allow_patterns) on CPU outside @spaces.GPU, redacts HF_TOKEN / hf_... secrets
+from logs and error text, and optionally exposes Gradio 5 mcp_server=True when
+CHARACTER_KIT_MCP_SERVER=1.
+
+Credential boundary: hosted Spaces read a dedicated read-only HF_TOKEN Space Secret for gated
+weight downloads and never receive the desktop app's write/manage OAuth token (OS keychain only).
 
 Run local dry-run verification without GPU or third-party dependencies:
     python3 app.py --dry-run
@@ -26,6 +30,7 @@ DEFAULT_PACKAGE_ID = "character-kit-hf-base"
 DEFAULT_MODEL_ID = ""
 DEFAULT_GPU_DURATION_SECONDS = 60
 DEFAULT_MCP_SERVER_ENABLED = False
+DEFAULT_ALLOW_PATTERNS: tuple[str, ...] = ()
 
 PKG_ID = os.environ.get("CHARACTER_KIT_PACKAGE_ID", DEFAULT_PACKAGE_ID)
 MODEL_ID = os.environ.get("CHARACTER_KIT_MODEL_ID", DEFAULT_MODEL_ID)
@@ -38,6 +43,13 @@ MCP_SERVER_ENABLED = (
     if _MCP_RAW is None
     else _MCP_RAW.strip().lower() in ("1", "true", "yes")
 )
+_PATTERNS_RAW = os.environ.get("CHARACTER_KIT_ALLOW_PATTERNS")
+ALLOW_PATTERNS: tuple[str, ...] = (
+    DEFAULT_ALLOW_PATTERNS
+    if _PATTERNS_RAW is None
+    else tuple(p.strip() for p in _PATTERNS_RAW.split(",") if p.strip())
+)
+ALLOW_FULL_SNAPSHOT = os.environ.get("CHARACTER_KIT_ALLOW_FULL_SNAPSHOT", "0").strip() == "1"
 
 HF_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{8,}")
 
@@ -170,6 +182,21 @@ def build_model_rows(
     return rows
 
 
+def resolve_state_dir() -> Path:
+    """Returns persistent licence-acceptance state directory for non-dry-run starts.
+
+    Uses CHARACTER_KIT_STATE_DIR when set, else /data/character-kit-state when Hugging Face
+    persistent storage is mounted and writable, else APP_DIR/.character-kit-state.
+    """
+    configured = os.environ.get("CHARACTER_KIT_STATE_DIR", "").strip()
+    if configured:
+        return Path(configured)
+    data_root = Path("/data")
+    if data_root.is_dir() and os.access(data_root, os.W_OK):
+        return data_root / "character-kit-state"
+    return APP_DIR / ".character-kit-state"
+
+
 def enforce_licence_gate(
     pkg_dir: Path = APP_DIR,
     pkg_id: str = PKG_ID,
@@ -197,12 +224,15 @@ def enforce_licence_gate(
         )
 
     with contextlib.ExitStack() as stack:
-        if state_dir is None:
+        if state_dir is not None:
+            state_dir.mkdir(parents=True, exist_ok=True)
+            state_path = state_dir
+        elif mode == "--check":
             tmp_dir = stack.enter_context(tempfile.TemporaryDirectory(prefix="ck-hf-state-"))
             state_path = Path(tmp_dir)
         else:
-            state_dir.mkdir(parents=True, exist_ok=True)
-            state_path = state_dir
+            state_path = resolve_state_dir()
+            state_path.mkdir(parents=True, exist_ok=True)
 
         cmd = [sys.executable, "-I", str(gate_path), str(pkg_dir), pkg_id, str(state_path), mode, "--"]
         cmd.extend(model_rows)
@@ -222,15 +252,35 @@ def enforce_licence_gate(
     return combined.strip()
 
 
-def ensure_model_cached(model_id: str, cache_dir: Optional[str] = None) -> Optional[str]:
-    """Downloads model weights on CPU outside @spaces.GPU after licence verification.
+def ensure_model_cached(
+    model_id: str,
+    cache_dir: Optional[str] = None,
+    allow_patterns: Optional[Sequence[str]] = None,
+    state_dir: Optional[Path] = None,
+) -> Optional[str]:
+    """Downloads bounded model weights on CPU outside @spaces.GPU after licence verification.
 
-    Reads HF_TOKEN directly from the Space secret environment and never prints or returns it.
+    Requires allow_patterns (or CHARACTER_KIT_ALLOW_PATTERNS) unless
+    CHARACTER_KIT_ALLOW_FULL_SNAPSHOT=1 is explicitly set, so multi-variant Hub repositories do not
+    exhaust the 50 GB Space disk limit. Reads only a dedicated read-only HF_TOKEN Space Secret.
     """
     clean_id = model_id.strip()
     if not clean_id:
         return None
-    enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="install", model_id=clean_id)
+    patterns = tuple(allow_patterns) if allow_patterns is not None else ALLOW_PATTERNS
+    if not patterns and not ALLOW_FULL_SNAPSHOT:
+        raise RuntimeError(
+            "Specify allow_patterns (or CHARACTER_KIT_ALLOW_PATTERNS) before downloading weights "
+            "so multi-variant repos do not exceed the 50 GB Space disk limit; set "
+            "CHARACTER_KIT_ALLOW_FULL_SNAPSHOT=1 only for single-variant repos."
+        )
+    enforce_licence_gate(
+        pkg_dir=APP_DIR,
+        pkg_id=PKG_ID,
+        state_dir=state_dir,
+        mode="install",
+        model_id=clean_id,
+    )
     from huggingface_hub import snapshot_download  # type: ignore[import-not-found]
 
     token = os.environ.get("HF_TOKEN") or None
@@ -238,6 +288,7 @@ def ensure_model_cached(model_id: str, cache_dir: Optional[str] = None) -> Optio
         repo_id=clean_id,
         cache_dir=cache_dir,
         token=token,
+        allow_patterns=list(patterns) if patterns else None,
     )
     return str(local_path)
 
@@ -318,10 +369,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(redact_secrets(json.dumps(report, indent=2)))
         return 0
 
-    enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, mode="install")
+    state_dir = resolve_state_dir()
     if MODEL_ID.strip():
-        # Cache weights on CPU outside @spaces.GPU so GPU quota is only consumed during inference.
-        ensure_model_cached(MODEL_ID)
+        # Cache bounded weights on CPU outside @spaces.GPU after licence verification.
+        ensure_model_cached(MODEL_ID, state_dir=state_dir)
+    else:
+        enforce_licence_gate(pkg_dir=APP_DIR, pkg_id=PKG_ID, state_dir=state_dir, mode="install")
 
     demo = build_app()
     demo.launch(mcp_server=MCP_SERVER_ENABLED)

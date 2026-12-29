@@ -44,6 +44,7 @@ export interface RenderSpaceTemplateOptions {
   private?: boolean;
   mcpServer?: boolean;
   gpuDurationSeconds?: number;
+  allowPatterns?: string[];
   agent?: CreativeHeroAgentSpec;
   extraFiles?: SpaceBundleFile[];
 }

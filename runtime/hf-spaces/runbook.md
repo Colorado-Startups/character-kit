@@ -25,6 +25,14 @@ Hugging Face Spaces ZeroGPU (`runtime/hf-spaces/`) is the default second-system 
 | `hf_create_space` | Creates private Gradio ZeroGPU Space (`POST /api/repos/create`) | Gated by Wax Seal approval digest before network call |
 | `hf_upload_space` | Atomic NDJSON commit (`POST /api/spaces/{id}/commit/{rev}`) | Wax Seal digest, `dry_run` mode, 15 blocked weight extensions, `hf_` token scan |
 
+## Space Secret & Persistent State
+
+| Setting | Purpose | Boundary |
+| --- | --- | --- |
+| `HF_TOKEN` Space Secret | Optional read-only token for gated weight downloads inside hosted Space Python | Dedicated read-only token only; never copy the desktop app's write/manage OAuth token (stored in OS keychain `__character_kit_hf_token`) into a Space Secret |
+| `CHARACTER_KIT_STATE_DIR` | Persistent directory storing `licences.accepted` across Space restarts | Defaults to `/data/character-kit-state` when persistent storage is mounted, else `.character-kit-state` |
+| `CHARACTER_KIT_ALLOW_PATTERNS` | Comma-separated `snapshot_download` globs for required checkpoint files | Required unless `CHARACTER_KIT_ALLOW_FULL_SNAPSHOT=1` is explicitly set, preventing multi-variant repos from exhausting the 50 GB Space disk |
+
 ## Local Verification
 
 ```bash

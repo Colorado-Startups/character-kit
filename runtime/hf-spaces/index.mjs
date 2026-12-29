@@ -273,11 +273,23 @@ export function renderSpaceTemplate(opts = {}) {
     mcpServer,
     gpuDurationSeconds,
   });
+  let allowPatterns = [];
+  if (opts.allowPatterns !== undefined) {
+    if (!Array.isArray(opts.allowPatterns) || !opts.allowPatterns.every((p) => typeof p === 'string' && p.trim() && !/[\x00-\x1f\x7f]/.test(p))) {
+      throw new TypeError('allowPatterns must be an array of non-empty glob strings');
+    }
+    allowPatterns = opts.allowPatterns.map((p) => p.trim());
+  }
+  const pyAllowPatterns = allowPatterns.length === 0
+    ? '()'
+    : `(${allowPatterns.map((p) => JSON.stringify(p)).join(', ')},)`;
+
   const appPy = readFileSync(join(TEMPLATE_DIR, 'app.py'), 'utf8')
     .replace(/^DEFAULT_PACKAGE_ID = .*$/m, () => `DEFAULT_PACKAGE_ID = ${JSON.stringify(packageId)}`)
     .replace(/^DEFAULT_MODEL_ID = .*$/m, () => `DEFAULT_MODEL_ID = ${JSON.stringify(modelId)}`)
     .replace(/^DEFAULT_GPU_DURATION_SECONDS = .*$/m, () => `DEFAULT_GPU_DURATION_SECONDS = ${gpuDurationSeconds}`)
-    .replace(/^DEFAULT_MCP_SERVER_ENABLED = .*$/m, () => `DEFAULT_MCP_SERVER_ENABLED = ${mcpServer ? 'True' : 'False'}`);
+    .replace(/^DEFAULT_MCP_SERVER_ENABLED = .*$/m, () => `DEFAULT_MCP_SERVER_ENABLED = ${mcpServer ? 'True' : 'False'}`)
+    .replace(/^DEFAULT_ALLOW_PATTERNS: tuple\[str, \.\.\.\] = .*$/m, () => `DEFAULT_ALLOW_PATTERNS: tuple[str, ...] = ${pyAllowPatterns}`);
   const requirementsTxt = readFileSync(join(TEMPLATE_DIR, 'requirements.txt'), 'utf8');
   const licenceGatePy = readFileSync(CANONICAL_LICENCE_GATE_PATH, 'utf8');
 
