@@ -1925,6 +1925,14 @@ pub async fn hf_upload_space<R: Runtime>(
     state.request_approval(&app, "Approve Hugging Face Space Upload", &summary).await?;
     let fresh_bearer = state.hf_bearer()?;
     let api = huggingface::HfApi::new(&state.hf_http, &fresh_bearer);
+    if space_private == Some(true) {
+        let current = api.space_info(&req.repo_id).await.map_err(|e| e.to_string())?;
+        if !current.private {
+            return Err(String::from(
+                "Target Space became public during approval; upload cancelled so files are not published unexpectedly",
+            ));
+        }
+    }
     api.upload_space(&req).await.map_err(|e| e.to_string())
 }
 
