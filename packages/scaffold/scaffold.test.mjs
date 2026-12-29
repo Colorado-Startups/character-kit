@@ -1512,3 +1512,71 @@ test('stage-gl.mjs handles multi-node hierarchy transforms, multi-primitives, an
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('artifacts opt-in emits Wrangler binding, blueprint YAML, and guards invalid configs', () => {
+  const defaultRes = scaffoldCharacterApp({
+    id: 'default-no-art',
+    name: 'Default No Artifacts',
+    tagline: 'Omits artifacts binding unless enabled.',
+    disclosure: 'Default No Artifacts is powered by AI.',
+  });
+  assert.deepEqual(defaultRes.blueprint.artifacts, {
+    enabled: false,
+    binding: 'ARTIFACTS',
+    namespace: 'default',
+  });
+  assert.equal(defaultRes.engineFiles['blueprints/default-no-art.yaml'].includes('artifacts:'), false);
+  const defaultWrangler = JSON.parse(defaultRes.engineFiles['worker/wrangler.jsonc']);
+  assert.equal('artifacts' in defaultWrangler, false);
+  assert.equal(defaultRes.engineFiles['worker/src/index.mjs'].includes('ARTIFACTS_CONFIG'), false);
+
+  const optedIn = scaffoldCharacterApp({
+    id: 'art-vault-app',
+    name: 'Artifacts Vault App',
+    tagline: 'Stores versioned data in Cloudflare Artifacts.',
+    disclosure: 'Artifacts Vault App is powered by AI.',
+    artifacts: {
+      enabled: true,
+      binding: 'MY_ARTIFACTS',
+      namespace: 'hero-vault',
+    },
+  });
+  assert.deepEqual(optedIn.blueprint.artifacts, {
+    enabled: true,
+    binding: 'MY_ARTIFACTS',
+    namespace: 'hero-vault',
+  });
+  assert.ok(optedIn.engineFiles['blueprints/art-vault-app.yaml'].includes('artifacts:'));
+  assert.ok(optedIn.engineFiles['blueprints/art-vault-app.yaml'].includes('namespace: "hero-vault"'));
+  const wrangler = JSON.parse(optedIn.engineFiles['worker/wrangler.jsonc']);
+  assert.deepEqual(wrangler.artifacts, [{ binding: 'MY_ARTIFACTS', namespace: 'hero-vault' }]);
+  assert.ok(optedIn.engineFiles['worker/src/index.mjs'].includes('export const ARTIFACTS_CONFIG ='));
+
+  for (const badArtifacts of [
+    { enabled: true, namespace: 'a' },
+    { enabled: true, namespace: '-bad' },
+    { enabled: true, namespace: 'bad space' },
+    { enabled: true, namespace: 'bad/ns' },
+    { enabled: true, binding: '123BAD' },
+    { enabled: true, binding: 'bad-bind' },
+  ]) {
+    const check = validateBlueprint({
+      id: 'bad-art',
+      name: 'Bad Artifacts',
+      tagline: 'Rejects invalid artifacts config.',
+      disclosure: 'Bad Artifacts is powered by AI.',
+      artifacts: badArtifacts,
+    });
+    assert.equal(check.ok, false, `Expected failure for ${JSON.stringify(badArtifacts)}`);
+  }
+
+  const collision = validateBlueprint({
+    id: 'collide-art',
+    name: 'Collide Artifacts',
+    tagline: 'Rejects binding collision with workersAi.',
+    disclosure: 'Collide Artifacts is powered by AI.',
+    workersAi: { enabled: true, binding: 'SHARED_BIND' },
+    artifacts: { enabled: true, binding: 'SHARED_BIND', namespace: 'hero-vault' },
+  });
+  assert.equal(collision.ok, false);
+});

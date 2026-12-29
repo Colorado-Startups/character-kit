@@ -43,6 +43,18 @@ export interface WorkersAiBlueprintConfig {
   asrModel: string;
 }
 
+export interface ArtifactsBlueprintInput {
+  enabled?: boolean;
+  binding?: string;
+  namespace?: string;
+}
+
+export interface ArtifactsBlueprintConfig {
+  enabled: boolean;
+  binding: string;
+  namespace: string;
+}
+
 export interface CharacterAppBlueprintInput {
   id: string;
   name: string;
@@ -74,6 +86,7 @@ export interface CharacterAppBlueprintInput {
     };
   };
   workersAi?: WorkersAiBlueprintInput;
+  artifacts?: ArtifactsBlueprintInput;
   quests?: BlueprintQuest[];
   bossAudits?: BlueprintBossAudit[];
   domainTools?: string[];
@@ -111,6 +124,7 @@ export interface CharacterAppBlueprint {
     };
   };
   workersAi: WorkersAiBlueprintConfig;
+  artifacts: ArtifactsBlueprintConfig;
   quests: readonly BlueprintQuest[];
   bossAudits: readonly BlueprintBossAudit[];
   domainTools: readonly string[];

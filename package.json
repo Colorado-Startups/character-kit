@@ -17,6 +17,10 @@
       "types": "./packages/worker/federation.d.ts",
       "default": "./packages/worker/federation.mjs"
     },
+    "./worker/artifacts": {
+      "types": "./packages/worker/artifacts.d.ts",
+      "default": "./packages/worker/artifacts.mjs"
+    },
     "./pack": {
       "types": "./packages/pack/index.d.ts",
       "default": "./packages/pack/index.mjs"
