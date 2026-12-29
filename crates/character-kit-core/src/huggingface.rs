@@ -560,6 +560,15 @@ pub struct CreatedSpace {
     pub already_existed: bool,
 }
 
+/// Live metadata for an existing Hugging Face Space (`GET /api/spaces/{id}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpaceInfo {
+    pub repo_id: String,
+    pub private: bool,
+    pub sdk: Option<String>,
+}
+
 /// One text file committed to a Hugging Face Space repository.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -720,20 +729,34 @@ pub fn approval_summary_create_space(req: &CreateSpaceRequest) -> Value {
 
 /// Builds a web-safe Wax Seal approval JSON summary for uploading files to a Hugging Face Space.
 pub fn approval_summary_upload_space(req: &UploadSpaceRequest) -> Value {
+    approval_summary_upload_space_with_visibility(req, None)
+}
+
+/// Builds a Wax Seal approval JSON summary including live target Space visibility when known.
+pub fn approval_summary_upload_space_with_visibility(
+    req: &UploadSpaceRequest,
+    space_private: Option<bool>,
+) -> Value {
     let mut file_paths: Vec<String> = req.files.iter().map(|f| f.path.trim().to_owned()).collect();
     file_paths.sort();
     let total_bytes: usize = req.files.iter().map(|f| f.content.len()).sum();
     let files_sha256 = files_manifest_sha256(&req.files);
+    let mut warnings: Vec<&str> = Vec::new();
+    if space_private == Some(false) {
+        warnings.push("Target Space is public: uploaded files will be publicly visible.");
+    }
     json!({
         "action": "hf_upload_space",
         "repoId": req.repo_id.trim(),
         "revision": req.revision.trim(),
+        "private": space_private,
         "commitMessage": req.commit_message.trim(),
         "fileCount": file_paths.len(),
         "filePaths": file_paths,
         "totalBytes": total_bytes,
         "filesSha256": files_sha256,
         "dryRun": req.dry_run,
+        "warnings": warnings,
     })
 }
 
@@ -1018,6 +1041,87 @@ impl<'a> HfApi<'a> {
         Ok(404)
     }
 
+    /// Follows up to 3 bounded same-origin redirects on GET requests without leaking Bearer tokens
+    /// to external origins. Returns `(final_url, status, body)`.
+    async fn get_same_origin(&self, initial_url: &str) -> Result<(url::Url, u16, String), HfError> {
+        const MAX_REDIRECTS: usize = 3;
+        let base_url = url::Url::parse(self.base)
+            .map_err(|_| HfError::InvalidInput(String::from("Invalid Hugging Face base URL")))?;
+        let base_origin = base_url.origin();
+        let mut current = url::Url::parse(initial_url)
+            .map_err(|_| HfError::InvalidInput(String::from("Invalid Hugging Face request URL")))?;
+        if current.origin() != base_origin {
+            return Err(HfError::Refused(String::from("Cross-origin request blocked")));
+        }
+
+        for hop in 0..=MAX_REDIRECTS {
+            let resp = self
+                .http
+                .get(current.as_str())
+                .header("user-agent", USER_AGENT)
+                .bearer_auth(self.bearer)
+                .send()
+                .await
+                .map_err(|e| HfError::Network(self.clean_text(&e.without_url().to_string())))?;
+            let status = resp.status().as_u16();
+            if matches!(status, 301 | 302 | 307 | 308) {
+                if hop == MAX_REDIRECTS {
+                    return Err(HfError::Network(String::from("Too many same-origin redirects")));
+                }
+                let loc = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| {
+                        HfError::Network(format!("Redirect HTTP {status} missing Location header"))
+                    })?;
+                let next = base_url.join(loc).map_err(|_| {
+                    HfError::Network(format!("Redirect HTTP {status} had invalid Location"))
+                })?;
+                if next.origin() != base_origin {
+                    return Err(HfError::Refused(String::from("Cross-origin redirect blocked")));
+                }
+                current = next;
+                continue;
+            }
+            let body = read_bounded_body(resp, self.bearer).await?;
+            return Ok((current, status, body));
+        }
+        Err(HfError::Network(String::from("Too many same-origin redirects")))
+    }
+
+    /// Reads live Space metadata (`GET /api/spaces/{owner}/{repo}`) including actual visibility.
+    pub async fn space_info(&self, repo_id: &str) -> Result<SpaceInfo, HfError> {
+        let (owner, repo) = validate_repo_id(repo_id)?;
+        let url = format!("{}/api/spaces/{owner}/{repo}", self.base);
+        let (_, status, body) = self.get_same_origin(&url).await?;
+        if !(200..300).contains(&status) {
+            return Err(self.map_http_error(status, &body));
+        }
+        let val: Value = serde_json::from_str(&body).map_err(|_| {
+            HfError::Network(format!(
+                "Unreadable Space metadata for {owner}/{repo} (HTTP {status})"
+            ))
+        })?;
+        let private = val.get("private").and_then(Value::as_bool).ok_or_else(|| {
+            HfError::Network(format!("Space metadata for {owner}/{repo} omitted visibility field"))
+        })?;
+        let resolved_id = val
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("{owner}/{repo}"));
+        let sdk = val
+            .get("sdk")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        Ok(SpaceInfo { repo_id: resolved_id, private, sdk })
+    }
+
     /// Checks whether the authenticated account can read each model repo, including gated repos.
     pub async fn check_gated_models(
         &self,
@@ -1042,16 +1146,12 @@ impl<'a> HfApi<'a> {
         for (owner, repo) in parsed {
             let model_id = format!("{owner}/{repo}");
             let meta_url = format!("{}/api/models/{owner}/{repo}", self.base);
-            let resp = self
-                .http
-                .get(&meta_url)
-                .header("user-agent", USER_AGENT)
-                .bearer_auth(self.bearer)
-                .send()
-                .await
-                .map_err(|e| HfError::Network(self.clean_text(&e.without_url().to_string())))?;
-            let status = resp.status().as_u16();
-            let body = read_bounded_body(resp, self.bearer).await?;
+            let (final_url, status, body) = self.get_same_origin(&meta_url).await?;
+            let (probe_owner, probe_repo) = final_url
+                .path()
+                .strip_prefix("/api/models/")
+                .and_then(|rest| validate_repo_id(rest).ok())
+                .unwrap_or_else(|| (owner.clone(), repo.clone()));
 
             match status {
                 404 => {
@@ -1074,7 +1174,7 @@ impl<'a> HfApi<'a> {
                 }
                 403 => {
                     results.push(GatedModelCheck {
-                        accept_url: Some(format!("{HUB_BASE}/{owner}/{repo}")),
+                        accept_url: Some(format!("{HUB_BASE}/{probe_owner}/{probe_repo}")),
                         model_id,
                         gated: true,
                         access_granted: false,
@@ -1097,7 +1197,7 @@ impl<'a> HfApi<'a> {
                         });
                         continue;
                     }
-                    let probe_status = self.probe_gated_access(&owner, &repo).await?;
+                    let probe_status = self.probe_gated_access(&probe_owner, &probe_repo).await?;
                     match probe_status {
                         200 | 301 | 302 | 307 | 308 => {
                             results.push(GatedModelCheck {
@@ -1114,7 +1214,7 @@ impl<'a> HfApi<'a> {
                                 gated: true,
                                 access_granted: false,
                                 status: GatedModelStatus::Unauthorized,
-                                accept_url: Some(format!("{HUB_BASE}/{owner}/{repo}")),
+                                accept_url: Some(format!("{HUB_BASE}/{probe_owner}/{probe_repo}")),
                             });
                         }
                         403 => {
@@ -1123,7 +1223,7 @@ impl<'a> HfApi<'a> {
                                 gated: true,
                                 access_granted: false,
                                 status: GatedModelStatus::GatedApprovalRequired,
-                                accept_url: Some(format!("{HUB_BASE}/{owner}/{repo}")),
+                                accept_url: Some(format!("{HUB_BASE}/{probe_owner}/{probe_repo}")),
                             });
                         }
                         _ => {
@@ -1132,7 +1232,7 @@ impl<'a> HfApi<'a> {
                                 gated: true,
                                 access_granted: false,
                                 status: GatedModelStatus::NotFound,
-                                accept_url: Some(format!("{HUB_BASE}/{owner}/{repo}")),
+                                accept_url: Some(format!("{HUB_BASE}/{probe_owner}/{probe_repo}")),
                             });
                         }
                     }
@@ -1178,12 +1278,19 @@ impl<'a> HfApi<'a> {
                 None => self.whoami().await?.username,
             };
             let repo_id = format!("{owner}/{name}");
-            let space_url = format!("{HUB_BASE}/spaces/{repo_id}");
+            let info = self.space_info(&repo_id).await?;
+            if req.private && !info.private {
+                return Err(HfError::AlreadyExists(format!(
+                    "Existing Space {} is public, but private: true was requested",
+                    info.repo_id
+                )));
+            }
+            let space_url = format!("{HUB_BASE}/spaces/{}", info.repo_id);
             return Ok(CreatedSpace {
-                repo_id,
+                repo_id: info.repo_id,
                 url: space_url,
-                private: req.private,
-                sdk,
+                private: info.private,
+                sdk: info.sdk.unwrap_or(sdk),
                 hardware: req.hardware,
                 already_existed: true,
             });
@@ -1278,7 +1385,8 @@ impl<'a> HfApi<'a> {
         }
 
         let ndjson = build_upload_ndjson(&commit_message, &cleaned)?;
-        let url = format!("{}/api/spaces/{repo_id}/commit/{revision}", self.base);
+        let encoded_revision = revision.replace('/', "%2F");
+        let url = format!("{}/api/spaces/{repo_id}/commit/{encoded_revision}", self.base);
         let resp = self
             .http
             .post(&url)
@@ -1410,22 +1518,29 @@ mod tests {
         (first_line, head, body)
     }
 
-    async fn spawn_sequence_server(
-        responses: Vec<(&'static str, String)>,
-    ) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<Vec<(String, String, String)>>) {
+    type MockResponse = (&'static str, Vec<(&'static str, String)>, String);
+    type RecordedRequests = Vec<(String, String, String)>;
+
+    async fn spawn_sequence_server_with_headers(
+        responses: Vec<MockResponse>,
+    ) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<RecordedRequests>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let count = Arc::new(AtomicUsize::new(0));
         let count_bg = Arc::clone(&count);
         let handle = tokio::spawn(async move {
             let mut recorded = Vec::new();
-            for (status, body) in responses {
+            for (status, extra_headers, body) in responses {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 count_bg.fetch_add(1, Ordering::SeqCst);
                 let req = read_http_request(&mut sock).await;
                 recorded.push(req);
+                let mut hdr_block = String::new();
+                for (k, v) in extra_headers {
+                    hdr_block.push_str(&format!("{k}: {v}\r\n"));
+                }
                 let resp = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{hdr_block}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = sock.write_all(resp.as_bytes()).await;
@@ -1433,6 +1548,13 @@ mod tests {
             recorded
         });
         (format!("http://127.0.0.1:{port}"), count, handle)
+    }
+
+    async fn spawn_sequence_server(
+        responses: Vec<(&'static str, String)>,
+    ) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<RecordedRequests>) {
+        let wrapped = responses.into_iter().map(|(s, b)| (s, Vec::new(), b)).collect();
+        spawn_sequence_server_with_headers(wrapped).await
     }
 
     #[test]
@@ -1673,6 +1795,19 @@ mod tests {
                     "200 OK",
                     r#"{"id":"60a12345bc6789de012345f6","name":"alice","emailVerified":true,"isPro":true}"#.to_owned(),
                 ),
+                (
+                    "200 OK",
+                    r#"{"id":"alice/my-space","private":true,"sdk":"gradio"}"#.to_owned(),
+                ),
+                ("409 Conflict", r#"{"error":"You already created this space"}"#.to_owned()),
+                (
+                    "200 OK",
+                    r#"{"id":"60a12345bc6789de012345f6","name":"alice","emailVerified":true,"isPro":true}"#.to_owned(),
+                ),
+                (
+                    "200 OK",
+                    r#"{"id":"alice/my-space","private":false,"sdk":"gradio"}"#.to_owned(),
+                ),
             ])
             .await;
 
@@ -1739,19 +1874,26 @@ mod tests {
             assert_eq!(created.hardware, SpaceHardware::ZeroGpu);
             assert!(!created.already_existed);
 
-            // 409 with exist_ok: true resolves owner via whoami when org is None.
+            // 409 with exist_ok: true resolves owner and verifies actual private visibility.
             let existing_req = CreateSpaceRequest { exist_ok: true, ..req };
             let existing = api.create_space(&existing_req).await.unwrap();
             assert!(existing.already_existed);
+            assert!(existing.private);
             assert_eq!(existing.repo_id, "alice/my-space");
             assert_eq!(existing.url, "https://huggingface.co/spaces/alice/my-space");
+
+            // 409 with exist_ok: true fails closed when existing Space is public and private: true was requested.
+            let public_conflict = api.create_space(&existing_req).await.unwrap_err();
+            assert!(matches!(public_conflict, HfError::AlreadyExists(_)));
+            assert!(public_conflict.to_string().contains("public"));
 
             // Multibyte UTF-8 timestamps must return None instead of panicking.
             assert_eq!(parse_rfc3339_unix_secs("éééé-01-01T00:00:00Z"), None);
 
             let recorded = server.await.unwrap();
-            assert_eq!(recorded.len(), 3);
+            assert_eq!(recorded.len(), 7);
             assert!(recorded[2].0.starts_with("GET /api/whoami-v2 "));
+            assert!(recorded[3].0.starts_with("GET /api/spaces/alice/my-space "));
             let body: Value = serde_json::from_str(&recorded[0].2).unwrap();
             assert_eq!(body["type"], "space");
             assert_eq!(body["private"], true);
@@ -1865,6 +2007,83 @@ mod tests {
             assert_eq!(lines[1]["value"]["encoding"], "base64");
             let decoded = STANDARD.decode(lines[1]["value"]["content"].as_str().unwrap()).unwrap();
             assert_eq!(String::from_utf8(decoded).unwrap(), "print('hi')\n");
+
+            // Public visibility warning surfaces in Wax Seal upload approval summary.
+            let pub_summary = approval_summary_upload_space_with_visibility(&live_req, Some(false));
+            assert_eq!(pub_summary["private"], false);
+            assert!(pub_summary["warnings"].as_array().is_some_and(|w| !w.is_empty()));
+        });
+    }
+
+    #[test]
+    fn check_gated_models_follows_same_origin_redirects_and_blocks_cross_origin() {
+        run(async {
+            let (base, _hits, server) = spawn_sequence_server_with_headers(vec![
+                (
+                    "307 Temporary Redirect",
+                    vec![("Location", String::from("/api/models/ACE-Music/Ace-Step1.5"))],
+                    String::new(),
+                ),
+                ("200 OK", vec![], r#"{"id":"ACE-Music/Ace-Step1.5","gated":false}"#.to_owned()),
+                ("200 OK", vec![], r#"{"id":"org/other","gated":false}"#.to_owned()),
+                (
+                    "307 Temporary Redirect",
+                    vec![("Location", String::from("https://evil.example/api/models/a/b"))],
+                    String::new(),
+                ),
+            ])
+            .await;
+
+            let client = no_redirect_client();
+            let api = HfApi::with_base(&client, &base, "hf_testRedirectToken123456");
+
+            let batch = api
+                .check_gated_models(&[
+                    String::from("ACE-Step/Ace-Step1.5"),
+                    String::from("org/other"),
+                ])
+                .await
+                .unwrap();
+            assert_eq!(batch.len(), 2);
+            assert_eq!(batch[0].status, GatedModelStatus::Accessible);
+            assert_eq!(batch[1].status, GatedModelStatus::Accessible);
+
+            let err = api.check_gated_models(&[String::from("org/evil-redir")]).await.unwrap_err();
+            assert!(matches!(err, HfError::Refused(_)));
+
+            let recorded = server.await.unwrap();
+            assert_eq!(recorded.len(), 4);
+            assert!(recorded[1].0.starts_with("GET /api/models/ACE-Music/Ace-Step1.5 "));
+        });
+    }
+
+    #[test]
+    fn upload_space_encodes_slash_revision_in_commit_url() {
+        run(async {
+            let (base, _hits, server) =
+                spawn_sequence_server(vec![("200 OK", r#"{"commitOid":"def456"}"#.to_owned())])
+                    .await;
+
+            let client = no_redirect_client();
+            let api = HfApi::with_base(&client, &base, "hf_testSlashBranch123456");
+            let req = UploadSpaceRequest {
+                repo_id: String::from("alice/my-space"),
+                revision: String::from("feature/setup"),
+                commit_message: String::from("Branch upload"),
+                files: vec![SpaceFile {
+                    path: String::from("app.py"),
+                    content: String::from("print(1)\n"),
+                }],
+                dry_run: false,
+            };
+            let res = api.upload_space(&req).await.unwrap();
+            assert_eq!(res.commit_oid.as_deref(), Some("def456"));
+            let recorded = server.await.unwrap();
+            assert!(
+                recorded[0]
+                    .0
+                    .starts_with("POST /api/spaces/alice/my-space/commit/feature%2Fsetup ")
+            );
         });
     }
 }

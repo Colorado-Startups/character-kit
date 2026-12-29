@@ -1915,7 +1915,13 @@ pub async fn hf_upload_space<R: Runtime>(
 ) -> Result<huggingface::UploadedSpaceCommit, String> {
     let bearer = state.hf_bearer()?;
     huggingface::validate_upload_space_request(&req, &bearer).map_err(|e| e.to_string())?;
-    let summary = huggingface::approval_summary_upload_space(&req);
+    let space_private = if req.dry_run {
+        None
+    } else {
+        let api = huggingface::HfApi::new(&state.hf_http, &bearer);
+        Some(api.space_info(&req.repo_id).await.map_err(|e| e.to_string())?.private)
+    };
+    let summary = huggingface::approval_summary_upload_space_with_visibility(&req, space_private);
     state.request_approval(&app, "Approve Hugging Face Space Upload", &summary).await?;
     let fresh_bearer = state.hf_bearer()?;
     let api = huggingface::HfApi::new(&state.hf_http, &fresh_bearer);
