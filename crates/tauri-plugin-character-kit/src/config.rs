@@ -134,6 +134,14 @@ impl PluginConfig {
         }
         entitlements::validate_catalog(&self.iap_catalog).map_err(|e| e.to_string())?;
         if let Some(ref pq_cfg) = self.pq_auth {
+            #[cfg(not(feature = "pq-auth"))]
+            {
+                let _ = pq_cfg;
+                return Err(String::from(
+                    "PluginConfig.pq_auth requires the pq-auth feature on tauri-plugin-character-kit",
+                ));
+            }
+            #[cfg(feature = "pq-auth")]
             pq_cfg.validate()?;
         }
         Ok(())

@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "cf_disconnect",
     "cf_accounts",
     "cf_deploy",
+    "cf_deploy_room",
     "cf_set_secrets",
     "cf_remove",
     "gh_device_start",
