@@ -102,6 +102,10 @@
     "./crusoe": {
       "types": "./runtime/crusoe/index.d.ts",
       "default": "./runtime/crusoe/index.mjs"
+    },
+    "./hf-spaces": {
+      "types": "./runtime/hf-spaces/index.d.ts",
+      "default": "./runtime/hf-spaces/index.mjs"
     }
   },
   "files": [
