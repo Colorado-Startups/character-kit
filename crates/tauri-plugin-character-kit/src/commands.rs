@@ -1,7 +1,12 @@
-//! Shared 37-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
+//! Shared 38-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
 
 use std::time::Duration;
 
+#[cfg(feature = "pq-auth")]
+use character_kit_core::pq_auth::{
+    AuthenticationResponseJson, PublicKeyCredentialCreationOptionsJson,
+    PublicKeyCredentialRequestOptionsJson, RegistrationResponseJson, SessionSummary,
+};
 use character_kit_core::{
     approval::ApprovalView,
     bundle::{self, Bundle},
@@ -12,12 +17,9 @@ use character_kit_core::{
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
     oauth::{self, Flow},
-    pq_auth::{
-        AuthenticationResponseJson, PublicKeyCredentialCreationOptionsJson,
-        PublicKeyCredentialRequestOptionsJson, RegistrationResponseJson, SessionSummary,
-    },
     state::StateStore,
 };
+#[cfg(feature = "pq-auth")]
 use pq_auth_tauri::{
     AuthenticatedFetchRequest, AuthenticatedFetchResponse, IpcError, LogoutResponse,
 };
@@ -27,6 +29,7 @@ use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 #[cfg(desktop)]
 use tauri_plugin_dialog::{Dialog, DialogExt};
 use tauri_plugin_opener::{Opener, OpenerExt};
+use zeroize::Zeroizing;
 
 use crate::state::PluginState;
 
@@ -68,6 +71,10 @@ pub struct CfDeployRequest {
     #[serde(default)]
     pub d1_name: Option<String>,
     #[serde(default)]
+    pub kv_namespaces: Vec<cloudflare::RoomKvSpec>,
+    #[serde(default)]
+    pub attachment: Option<cloudflare::WorkerAttachment>,
+    #[serde(default)]
     pub workers_ai_binding: Option<String>,
     #[serde(default)]
     pub artifacts_bindings: Vec<bundle::ArtifactsBinding>,
@@ -89,9 +96,108 @@ pub struct CfDeployResult {
     pub script_name: String,
     pub worker_url: String,
     pub d1_id: Option<String>,
+    #[serde(default)]
+    pub kv_namespaces: Vec<cloudflare::ProvisionedKv>,
+    #[serde(default)]
+    pub attachment: Option<cloudflare::AttachedTarget>,
     pub workers_ai_binding: Option<String>,
     pub artifacts_bindings: Vec<bundle::ArtifactsBinding>,
     pub applied_secrets: Vec<String>,
+}
+
+/// Per-worker request payload inside [`CfRoomDeployRequest`].
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfRoomWorkerRequest {
+    pub script_name: String,
+    #[serde(default)]
+    pub bundle_key: Option<String>,
+    #[serde(default)]
+    pub bind_d1: bool,
+    #[serde(default)]
+    pub kv_binding_names: Vec<String>,
+    #[serde(default)]
+    pub workers_ai_binding: Option<String>,
+    #[serde(default)]
+    pub artifacts_bindings: Vec<bundle::ArtifactsBinding>,
+    #[serde(default)]
+    pub attachment: Option<cloudflare::WorkerAttachment>,
+    #[serde(default)]
+    pub enable_workers_dev: bool,
+    #[serde(default)]
+    pub health_path: Option<String>,
+    #[serde(default)]
+    pub skip_health_check: bool,
+    #[serde(default)]
+    pub secret_keys: Vec<String>,
+    #[serde(default)]
+    pub generated_secrets: Option<Vec<cloudflare::RoomSecretKind>>,
+    #[serde(default)]
+    pub adding_crons: usize,
+}
+
+/// Optional `pq-auth-tauri v0.2.0` seam configured natively from minted room keys.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomPqAuthSeamRequest {
+    pub client_id: String,
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub authorize_url: Option<String>,
+    #[serde(default)]
+    pub token_url: Option<String>,
+    #[serde(default)]
+    pub audience: Option<String>,
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    #[serde(default)]
+    pub mobile_callback: Option<character_kit_core::pq_auth::MobileAuthCallback>,
+    #[serde(default)]
+    pub prefers_ephemeral_session: bool,
+    #[serde(default)]
+    pub passkey_rp_id: Option<String>,
+}
+
+/// Request payload for `cf_deploy_room` (`web` + `mcp` + optional `backup`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfRoomDeployRequest {
+    pub account_id: Option<String>,
+    pub subdomain: Option<String>,
+    #[serde(default)]
+    pub d1_name: Option<String>,
+    #[serde(default)]
+    pub kv_namespaces: Vec<cloudflare::RoomKvSpec>,
+    #[serde(default)]
+    pub r2_buckets: Vec<String>,
+    pub web: CfRoomWorkerRequest,
+    pub mcp: CfRoomWorkerRequest,
+    #[serde(default)]
+    pub backup: Option<CfRoomWorkerRequest>,
+    #[serde(default = "default_true")]
+    pub mint_pq_secrets: bool,
+    #[serde(default)]
+    pub rotate_pq_secrets: bool,
+    #[serde(default)]
+    pub signing_kid: Option<String>,
+    #[serde(default)]
+    pub kem_kid: Option<String>,
+    #[serde(default)]
+    pub pq_auth_seam: Option<RoomPqAuthSeamRequest>,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Web-safe result returned by `cf_deploy_room` (contains zero secret values).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfRoomDeployResult {
+    #[serde(flatten)]
+    pub outcome: cloudflare::RoomDeployOutcome,
+    pub pq_auth_configured: bool,
 }
 
 const WORKERS_AI_BILLING_WARNING: &str = "Workers AI binding attached: 10,000 Neurons/day free; Paid Cloudflare accounts bill $0.011/1,000 Neurons past free allocation";
@@ -137,6 +243,9 @@ struct CfDeploySummaryArgs<'a> {
     replaces_existing_worker: bool,
     d1_database_name: Option<&'a str>,
     reuses_existing_d1: bool,
+    kv_namespaces: &'a [cloudflare::RoomKvSpec],
+    attachment: Option<&'a cloudflare::WorkerAttachment>,
+    enables_workers_dev: bool,
     workers_ai_binding: Option<&'a str>,
     artifacts_bindings: &'a [bundle::ArtifactsBinding],
     health_path: &'a str,
@@ -159,6 +268,9 @@ fn build_cf_deploy_summary(
         "d1DatabaseName": args.d1_database_name,
         "d1BindingName": args.d1_database_name.map(|_| args.bundle.d1_binding_name()),
         "reusesExistingD1": args.reuses_existing_d1,
+        "kvNamespaces": args.kv_namespaces,
+        "attachment": args.attachment,
+        "enablesWorkersDev": args.enables_workers_dev,
         "workersAiBinding": args.workers_ai_binding,
         "artifactsBindings": args.artifacts_bindings,
         "migrationCount": args.bundle.migrations.len(),
@@ -377,13 +489,59 @@ pub async fn cf_deploy<R: Runtime>(
         .map(cloudflare::validate_d1_name)
         .transpose()
         .map_err(|e| e.to_string())?;
-    // Pre-validate upload metadata and multipart body before requesting approval or creating D1.
+    let mut validated_kvs = Vec::with_capacity(req.kv_namespaces.len());
+    let mut placeholder_kvs = Vec::with_capacity(req.kv_namespaces.len());
+    for spec in &req.kv_namespaces {
+        let binding = bundle::validate_worker_binding_name(&spec.binding)
+            .map_err(|e| e.to_string())?
+            .to_owned();
+        let title =
+            cloudflare::validate_kv_namespace_title(&spec.title).map_err(|e| e.to_string())?;
+        if validated_kvs.iter().any(|k: &cloudflare::RoomKvSpec| k.binding == binding) {
+            return Err(format!("Duplicate KV namespace binding: {binding}"));
+        }
+        placeholder_kvs.push(bundle::KvBinding {
+            name: binding.clone(),
+            namespace_id: String::from("00000000000000000000000000000000"),
+        });
+        validated_kvs.push(cloudflare::RoomKvSpec { binding, title });
+    }
+    let (validated_attachment, host_for_zone) =
+        cloudflare::normalize_attachment(req.attachment.as_ref()).map_err(|e| e.to_string())?;
+    let explicit_zone = match validated_attachment.as_ref() {
+        Some(cloudflare::WorkerAttachment::CustomDomain { zone_id, .. })
+        | Some(cloudflare::WorkerAttachment::Route { zone_id, .. }) => zone_id.clone(),
+        None => None,
+    };
+    let resolved_zone_id = match (explicit_zone, host_for_zone) {
+        (Some(z), _) => Some(z),
+        (None, Some(host)) => Some(
+            api.find_zone_for_hostname(&acct, &host)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("No Cloudflare zone matched hostname {host}"))?
+                .id,
+        ),
+        (None, None) => None,
+    };
+    let needs_workers_dev = match validated_attachment.as_ref() {
+        Some(cloudflare::WorkerAttachment::CustomDomain { .. }) => false,
+        Some(cloudflare::WorkerAttachment::Route { pattern, .. }) => {
+            !cloudflare::route_covers_path(pattern, &health_path)
+        }
+        None => true,
+    };
+    if needs_workers_dev {
+        api.workers_subdomain(&acct).await.map_err(|e| e.to_string())?;
+    }
+    // Pre-validate upload metadata and multipart body before requesting approval or creating D1/KV.
     bundle
-        .form_with_all_bindings(
-            clean_d1_name.as_ref().map(|_| "00000000-0000-4000-8000-000000000000"),
-            effective_ai_binding.as_deref(),
-            &effective_artifacts_bindings,
-        )
+        .form_with(&bundle::UploadBindings {
+            database_id: clean_d1_name.as_ref().map(|_| "00000000-0000-4000-8000-000000000000"),
+            ai_binding: effective_ai_binding.as_deref(),
+            artifacts_bindings: &effective_artifacts_bindings,
+            kv_bindings: &placeholder_kvs,
+        })
         .map_err(|e| e.to_string())?;
     let exists = api.script_exists(&acct, &clean_script).await.map_err(|e| e.to_string())?;
     let existing_d1 = match clean_d1_name.as_deref() {
@@ -405,6 +563,9 @@ pub async fn cf_deploy<R: Runtime>(
             replaces_existing_worker: exists,
             d1_database_name: clean_d1_name.as_deref(),
             reuses_existing_d1: existing_d1.is_some(),
+            kv_namespaces: &validated_kvs,
+            attachment: validated_attachment.as_ref(),
+            enables_workers_dev: needs_workers_dev,
             workers_ai_binding: effective_ai_binding.as_deref(),
             artifacts_bindings: &effective_artifacts_bindings,
             health_path: &health_path,
@@ -425,12 +586,26 @@ pub async fn cf_deploy<R: Runtime>(
         None => (None, Vec::new()),
     };
 
+    let mut provisioned_kvs = Vec::with_capacity(validated_kvs.len());
+    let mut kv_bindings = Vec::with_capacity(validated_kvs.len());
+    for spec in &validated_kvs {
+        let ns = api.ensure_kv_namespace(&acct, &spec.title).await.map_err(|e| e.to_string())?;
+        kv_bindings
+            .push(bundle::KvBinding { name: spec.binding.clone(), namespace_id: ns.id.clone() });
+        provisioned_kvs.push(cloudflare::ProvisionedKv {
+            binding: spec.binding.clone(),
+            title: ns.title,
+            id: ns.id,
+        });
+    }
+
     let (content_type, body) = bundle
-        .form_with_all_bindings(
-            d1_id.as_deref(),
-            effective_ai_binding.as_deref(),
-            &effective_artifacts_bindings,
-        )
+        .form_with(&bundle::UploadBindings {
+            database_id: d1_id.as_deref(),
+            ai_binding: effective_ai_binding.as_deref(),
+            artifacts_bindings: &effective_artifacts_bindings,
+            kv_bindings: &kv_bindings,
+        })
         .map_err(|e| e.to_string())?;
     if let Some(ref uuid) = d1_id
         && !d1_plan.is_empty()
@@ -451,14 +626,68 @@ pub async fn cf_deploy<R: Runtime>(
             .map_err(|e| cloudflare::half_done("app-secret")(e).to_string())?
     };
 
-    let worker_url = api
-        .enable_subdomain(&acct, &clean_script)
-        .await
-        .map_err(|e| cloudflare::half_done("address")(e).to_string())?;
+    let attached = match validated_attachment {
+        Some(cloudflare::WorkerAttachment::CustomDomain { hostname, environment, .. }) => {
+            let dom = api
+                .attach_custom_domain(
+                    &acct,
+                    &clean_script,
+                    &hostname,
+                    resolved_zone_id.as_deref(),
+                    environment.as_deref(),
+                )
+                .await
+                .map_err(|e| cloudflare::half_done("custom-domain")(e).to_string())?;
+            Some(cloudflare::AttachedTarget::CustomDomain(dom))
+        }
+        Some(cloudflare::WorkerAttachment::Route { pattern, .. }) => {
+            let route = api
+                .ensure_worker_route(&acct, resolved_zone_id.as_deref(), &pattern, &clean_script)
+                .await
+                .map_err(|e| cloudflare::half_done("route")(e).to_string())?;
+            Some(cloudflare::AttachedTarget::Route(route))
+        }
+        None => None,
+    };
+
+    let (worker_url, health_origin) = match attached.as_ref() {
+        Some(cloudflare::AttachedTarget::CustomDomain(dom)) => {
+            let url = format!("https://{}", dom.hostname);
+            (url.clone(), url)
+        }
+        Some(cloudflare::AttachedTarget::Route(rt)) => {
+            let public_url = cloudflare::route_url_if_non_wildcard(&rt.pattern);
+            let probe_origin = if cloudflare::route_covers_path(&rt.pattern, &health_path) {
+                cloudflare::route_origin_if_non_wildcard(&rt.pattern)
+            } else {
+                None
+            };
+            if let (Some(pub_u), Some(origin)) = (public_url, probe_origin) {
+                (pub_u, origin)
+            } else {
+                let fallback = api
+                    .enable_subdomain(&acct, &clean_script)
+                    .await
+                    .map_err(|e| cloudflare::half_done("address")(e).to_string())?;
+                (
+                    cloudflare::route_url_if_non_wildcard(&rt.pattern)
+                        .unwrap_or_else(|| fallback.clone()),
+                    fallback,
+                )
+            }
+        }
+        None => {
+            let url = api
+                .enable_subdomain(&acct, &clean_script)
+                .await
+                .map_err(|e| cloudflare::half_done("address")(e).to_string())?;
+            (url.clone(), url)
+        }
+    };
 
     cloudflare::wait_for_health(
         &state.http,
-        &worker_url,
+        &health_origin,
         &health_path,
         None,
         HEALTH_WAIT_TRIES,
@@ -471,10 +700,425 @@ pub async fn cf_deploy<R: Runtime>(
         script_name: clean_script,
         worker_url,
         d1_id,
+        kv_namespaces: provisioned_kvs,
+        attachment: attached,
         workers_ai_binding: effective_ai_binding,
         artifacts_bindings: effective_artifacts_bindings,
         applied_secrets,
     })
+}
+
+fn worker_has_https_url(req: &CfRoomWorkerRequest) -> bool {
+    if req.enable_workers_dev {
+        return true;
+    }
+    match req.attachment.as_ref() {
+        Some(cloudflare::WorkerAttachment::CustomDomain { .. }) => true,
+        Some(cloudflare::WorkerAttachment::Route { pattern, .. }) => {
+            cloudflare::route_url_if_non_wildcard(pattern).is_some()
+        }
+        None => false,
+    }
+}
+
+fn validate_pq_auth_seam_preflight(
+    seam: &RoomPqAuthSeamRequest,
+    mint_pq_secrets: bool,
+    web_has_url: bool,
+    require_ios_mobile_callback: bool,
+) -> Result<(), String> {
+    #[cfg(not(feature = "pq-auth"))]
+    {
+        let _ = (seam, mint_pq_secrets, web_has_url, require_ios_mobile_callback);
+        Err(String::from(
+            "Enable the pq-auth feature on tauri-plugin-character-kit to configure pq-auth-tauri",
+        ))
+    }
+    #[cfg(feature = "pq-auth")]
+    {
+        if !mint_pq_secrets {
+            return Err(String::from(
+                "pqAuthSeam requires mintPqSecrets to be true so ML-DSA-65 verification keys are minted natively",
+            ));
+        }
+        if seam.client_id.trim().is_empty() {
+            return Err(String::from("pqAuthSeam.clientId cannot be empty"));
+        }
+        if seam.issuer.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none() && !web_has_url
+        {
+            return Err(String::from(
+                "pqAuthSeam requires an explicit issuer URL or a web worker with a reachable HTTPS URL",
+            ));
+        }
+        if require_ios_mobile_callback && seam.mobile_callback.is_none() {
+            return Err(String::from(
+                "pqAuthSeam.mobileCallback is required on iOS for ASWebAuthenticationSession",
+            ));
+        }
+        if let Some(ref callback) = seam.mobile_callback {
+            callback.validate()?;
+        }
+        if let Some(ref rp_id) = seam.passkey_rp_id {
+            character_kit_core::pq_auth::validate_rp_id(rp_id.trim()).map_err(|e| e.to_string())?;
+        }
+        let dummy_issuer = seam
+            .issuer
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://placeholder.example.invalid");
+        let dummy_auth = seam
+            .authorize_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://placeholder.example.invalid/authorize");
+        let dummy_token = seam
+            .token_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://placeholder.example.invalid/token");
+        let dummy_aud = seam
+            .audience
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://placeholder.example.invalid");
+        character_kit_core::pq_auth::SessionConfig::new(
+            dummy_issuer,
+            dummy_auth,
+            dummy_token,
+            seam.client_id.trim(),
+            dummy_aud,
+        )
+        .validate()
+        .map_err(|e| e.to_string())?;
+        for (label, maybe_url) in [
+            ("issuer", seam.issuer.as_deref()),
+            ("authorizeUrl", seam.authorize_url.as_deref()),
+            ("tokenUrl", seam.token_url.as_deref()),
+        ] {
+            if let Some(raw) = maybe_url {
+                let parsed = url::Url::parse(raw.trim())
+                    .map_err(|_| format!("pqAuthSeam.{label} is malformed"))?;
+                if parsed.scheme() != "https"
+                    || parsed.host_str().is_none_or(str::is_empty)
+                    || !parsed.username().is_empty()
+                    || parsed.password().is_some()
+                    || parsed.fragment().is_some()
+                {
+                    return Err(format!(
+                        "pqAuthSeam.{label} must be an https:// URL without credentials or fragments"
+                    ));
+                }
+            }
+        }
+        for origin in &seam.allowed_origins {
+            let parsed = url::Url::parse(origin.trim())
+                .map_err(|_| format!("invalid pqAuthSeam.allowedOrigins entry: {origin}"))?;
+            if parsed.scheme() != "https"
+                || parsed.host_str().is_none_or(str::is_empty)
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+                || (parsed.path() != "/" && !parsed.path().is_empty())
+                || parsed.query().is_some()
+                || parsed.fragment().is_some()
+                || origin.contains('*')
+            {
+                return Err(format!(
+                    "pqAuthSeam.allowedOrigins entry must be a bare https:// origin: {origin}"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "pq-auth")]
+fn bare_https_origin(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    Some(parsed.origin().ascii_serialization())
+}
+
+#[cfg(feature = "pq-auth")]
+fn build_pq_auth_config_from_room(
+    seam: &RoomPqAuthSeamRequest,
+    minted: &cloudflare::RoomSecretBundle,
+    outcome: &cloudflare::RoomDeployOutcome,
+) -> Result<character_kit_core::pq_auth::PqAuthConfig, String> {
+    let issuer = seam
+        .issuer
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(outcome.web.worker_url.as_deref())
+        .ok_or_else(|| String::from("Web worker has no HTTPS URL for pqAuthSeam"))?
+        .trim_end_matches('/');
+    let authorize_url = seam
+        .authorize_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| format!("{issuer}/authorize"));
+    let token_url = seam
+        .token_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| format!("{issuer}/token"));
+    let audience = seam
+        .audience
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(outcome.mcp.worker_url.as_deref())
+        .unwrap_or(issuer);
+
+    let mut allowed_origins = seam.allowed_origins.clone();
+    if allowed_origins.is_empty() {
+        if let Some(origin) = outcome.web.worker_url.as_deref().and_then(bare_https_origin) {
+            allowed_origins.push(origin);
+        } else if let Some(origin) = bare_https_origin(issuer) {
+            allowed_origins.push(origin);
+        }
+        if let Some(mcp_url) = outcome.mcp.worker_url.as_deref()
+            && let Some(origin) = bare_https_origin(mcp_url)
+            && !allowed_origins.contains(&origin)
+        {
+            allowed_origins.push(origin);
+        }
+    }
+
+    let session = character_kit_core::pq_auth::SessionConfig::new(
+        issuer,
+        authorize_url,
+        token_url,
+        seam.client_id.trim(),
+        audience,
+    );
+    minted
+        .build_pq_auth_config(
+            session,
+            allowed_origins,
+            seam.mobile_callback.clone(),
+            seam.prefers_ephemeral_session,
+            seam.passkey_rp_id.clone(),
+        )
+        .map_err(|e| e.to_string())
+}
+
+fn load_room_worker_secrets(
+    state: &PluginState,
+    secret_keys: &[String],
+) -> Result<Vec<(String, Zeroizing<String>)>, String> {
+    let mut pairs = Vec::with_capacity(secret_keys.len());
+    for key in secret_keys {
+        cloudflare::validate_secret_name(key).map_err(|e| e.to_string())?;
+        let val = state
+            .secrets
+            .get(&state.config.service_id, key)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Secret {key} is not set yet"))?;
+        pairs.push((key.clone(), Zeroizing::new(val)));
+    }
+    Ok(pairs)
+}
+
+#[tauri::command]
+pub async fn cf_deploy_room<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PluginState>,
+    req: CfRoomDeployRequest,
+) -> Result<CfRoomDeployResult, String> {
+    if let Some(ref seam) = req.pq_auth_seam {
+        validate_pq_auth_seam_preflight(
+            seam,
+            req.mint_pq_secrets,
+            worker_has_https_url(&req.web),
+            cfg!(target_os = "ios"),
+        )?;
+        #[cfg(all(target_os = "ios", feature = "pq-auth"))]
+        if state.ios_channel().is_none() {
+            return Err(String::from(
+                "iOS pqAuthSeam requires the pq-auth-tauri Swift plugin channel",
+            ));
+        }
+    }
+
+    let web_bundle =
+        Bundle::from_json(resolve_bundle_raw(&state.config, req.web.bundle_key.as_deref())?)
+            .map_err(|e| e.to_string())?;
+    let mcp_bundle =
+        Bundle::from_json(resolve_bundle_raw(&state.config, req.mcp.bundle_key.as_deref())?)
+            .map_err(|e| e.to_string())?;
+    let backup_bundle = match req.backup.as_ref() {
+        Some(b) => Some(
+            Bundle::from_json(resolve_bundle_raw(&state.config, b.bundle_key.as_deref())?)
+                .map_err(|e| e.to_string())?,
+        ),
+        None => None,
+    };
+
+    let web_secrets = load_room_worker_secrets(&state, &req.web.secret_keys)?;
+    let mcp_secrets = load_room_worker_secrets(&state, &req.mcp.secret_keys)?;
+    let backup_secrets = match req.backup.as_ref() {
+        Some(b) => load_room_worker_secrets(&state, &b.secret_keys)?,
+        None => Vec::new(),
+    };
+
+    let bearer = state.cf_bearer()?;
+    let api = cloudflare::Api::new(&state.http, &bearer);
+    let acct = match req.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => cloudflare::validate_account_id(id).map_err(|e| e.to_string())?.to_owned(),
+        None => {
+            api.account_for_subdomain(req.subdomain.as_deref()).await.map_err(|e| e.to_string())?
+        }
+    };
+
+    let backup_plan = match (req.backup.as_ref(), backup_bundle.as_ref()) {
+        (Some(b), Some(bundle)) => Some(cloudflare::RoomWorkerPlan {
+            role: cloudflare::RoomWorkerRole::Backup,
+            script_name: b.script_name.clone(),
+            bundle,
+            bind_d1: b.bind_d1,
+            kv_binding_names: b.kv_binding_names.clone(),
+            workers_ai_binding: b.workers_ai_binding.clone(),
+            artifacts_bindings: b.artifacts_bindings.clone(),
+            attachment: b.attachment.clone(),
+            enable_workers_dev: b.enable_workers_dev,
+            health_path: b.health_path.clone(),
+            skip_health_check: b.skip_health_check,
+            extra_secrets: backup_secrets,
+            generated_secrets: b.generated_secrets.clone(),
+            adding_crons: b.adding_crons,
+        }),
+        _ => None,
+    };
+
+    let plan = cloudflare::RoomDeployPlan {
+        account_id: acct,
+        d1_name: req.d1_name,
+        kv_namespaces: req.kv_namespaces,
+        r2_buckets: req.r2_buckets,
+        web: cloudflare::RoomWorkerPlan {
+            role: cloudflare::RoomWorkerRole::Web,
+            script_name: req.web.script_name,
+            bundle: &web_bundle,
+            bind_d1: req.web.bind_d1,
+            kv_binding_names: req.web.kv_binding_names,
+            workers_ai_binding: req.web.workers_ai_binding,
+            artifacts_bindings: req.web.artifacts_bindings,
+            attachment: req.web.attachment,
+            enable_workers_dev: req.web.enable_workers_dev,
+            health_path: req.web.health_path,
+            skip_health_check: req.web.skip_health_check,
+            extra_secrets: web_secrets,
+            generated_secrets: req.web.generated_secrets,
+            adding_crons: req.web.adding_crons,
+        },
+        mcp: cloudflare::RoomWorkerPlan {
+            role: cloudflare::RoomWorkerRole::Mcp,
+            script_name: req.mcp.script_name,
+            bundle: &mcp_bundle,
+            bind_d1: req.mcp.bind_d1,
+            kv_binding_names: req.mcp.kv_binding_names,
+            workers_ai_binding: req.mcp.workers_ai_binding,
+            artifacts_bindings: req.mcp.artifacts_bindings,
+            attachment: req.mcp.attachment,
+            enable_workers_dev: req.mcp.enable_workers_dev,
+            health_path: req.mcp.health_path,
+            skip_health_check: req.mcp.skip_health_check,
+            extra_secrets: mcp_secrets,
+            generated_secrets: req.mcp.generated_secrets,
+            adding_crons: req.mcp.adding_crons,
+        },
+        backup: backup_plan,
+        mint_pq_secrets: req.mint_pq_secrets,
+        rotate_pq_secrets: req.rotate_pq_secrets,
+        signing_kid: req.signing_kid,
+        kem_kid: req.kem_kid,
+        health_tries: HEALTH_WAIT_TRIES,
+        health_gap: HEALTH_WAIT_GAP,
+    };
+
+    let mut prepared =
+        cloudflare::preflight_room_deploy(&api, &plan).await.map_err(|e| e.to_string())?;
+    if req.pq_auth_seam.is_some() && !prepared.will_mint_pq_secrets() {
+        return Err(String::from(
+            "Cannot configure pqAuthSeam while preserving existing room PQ secrets; pass rotatePqSecrets: true to rotate and wire a new runtime",
+        ));
+    }
+    if req.pq_auth_seam.is_some() && !prepared.web_generates_signing_seed() {
+        return Err(String::from(
+            "pqAuthSeam requires web generatedSecrets to include PQ_SIGNING_SEED_V2",
+        ));
+    }
+    if let Some(obj) = prepared.summary.as_object_mut() {
+        let seam_summary = req.pq_auth_seam.as_ref().map(|s| {
+            json!({
+                "clientId": s.client_id.trim(),
+                "issuer": s.issuer.as_deref(),
+                "authorizeUrl": s.authorize_url.as_deref(),
+                "tokenUrl": s.token_url.as_deref(),
+                "audience": s.audience.as_deref(),
+                "allowedOrigins": s.allowed_origins,
+                "prefersEphemeralSession": s.prefers_ephemeral_session,
+                "passkeyRpId": s.passkey_rp_id.as_deref(),
+                "mobileCallback": s.mobile_callback,
+            })
+        });
+        obj.insert(
+            String::from("pqAuthSeamConfigured"),
+            serde_json::Value::Bool(req.pq_auth_seam.is_some()),
+        );
+        obj.insert(String::from("pqAuthSeam"), seam_summary.unwrap_or(serde_json::Value::Null));
+    }
+
+    state.request_approval(&app, "Approve Multi-Worker Room Deploy", &prepared.summary).await?;
+
+    let _room_deploy_guard = state.room_deploy_lock.lock().await;
+    let fresh_bearer = state.cf_bearer()?;
+    let fresh_api = cloudflare::Api::new(&state.http, &fresh_bearer);
+    let execution = cloudflare::execute_room_deploy_approved(&fresh_api, prepared)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let pq_auth_configured = {
+        #[cfg(feature = "pq-auth")]
+        {
+            if let (Some(seam), Some(minted)) =
+                (req.pq_auth_seam.as_ref(), execution.minted_secrets())
+            {
+                let pq_cfg = build_pq_auth_config_from_room(seam, minted, &execution.outcome)?;
+                #[cfg(target_os = "ios")]
+                let runtime = crate::pq_auth::build_runtime_for_app(
+                    &app,
+                    &state.config.service_id,
+                    &pq_cfg,
+                    state.ios_channel(),
+                )?;
+                #[cfg(not(target_os = "ios"))]
+                let runtime =
+                    crate::pq_auth::build_runtime_for_app(&app, &state.config.service_id, &pq_cfg)?;
+                state.set_pq_auth_runtime(runtime);
+                true
+            } else {
+                false
+            }
+        }
+        #[cfg(not(feature = "pq-auth"))]
+        {
+            false
+        }
+    };
+
+    Ok(CfRoomDeployResult { outcome: execution.outcome, pq_auth_configured })
 }
 
 #[tauri::command]
@@ -985,6 +1629,7 @@ pub async fn character_desk_chat(
     execute_character_desk_chat(&state, req).await
 }
 
+#[cfg(feature = "pq-auth")]
 fn require_pq_auth_runtime(
     state: &State<'_, PluginState>,
 ) -> Result<std::sync::Arc<dyn crate::pq_auth::CharacterKitPqAuthApi>, IpcError> {
@@ -996,6 +1641,7 @@ fn require_pq_auth_runtime(
     })
 }
 
+#[cfg(feature = "pq-auth")]
 async fn run_pq_blocking<T, F>(op: F) -> Result<T, IpcError>
 where
     T: Send + 'static,
@@ -1006,6 +1652,7 @@ where
         .map_err(|_| IpcError::new("runtime_error", "post-quantum auth task execution failed"))?
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_auth_start_login(
     state: State<'_, PluginState>,
@@ -1014,6 +1661,7 @@ pub async fn pq_auth_start_login(
     run_pq_blocking(move || runtime.pq_auth_start_login()).await
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_auth_session_status(
     state: State<'_, PluginState>,
@@ -1022,12 +1670,14 @@ pub async fn pq_auth_session_status(
     run_pq_blocking(move || runtime.pq_auth_session_status()).await
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_auth_logout(state: State<'_, PluginState>) -> Result<LogoutResponse, IpcError> {
     let runtime = require_pq_auth_runtime(&state)?;
     run_pq_blocking(move || runtime.pq_auth_logout()).await
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_auth_fetch_authenticated(
     state: State<'_, PluginState>,
@@ -1037,6 +1687,7 @@ pub async fn pq_auth_fetch_authenticated(
     run_pq_blocking(move || runtime.pq_auth_fetch_authenticated(request)).await
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_passkey_available(state: State<'_, PluginState>) -> Result<bool, IpcError> {
     if let Some(runtime) = state.pq_auth_runtime() {
@@ -1049,6 +1700,7 @@ pub async fn pq_passkey_available(state: State<'_, PluginState>) -> Result<bool,
     Ok(false)
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_passkey_register(
     state: State<'_, PluginState>,
@@ -1074,6 +1726,7 @@ pub async fn pq_passkey_register(
     ))
 }
 
+#[cfg(feature = "pq-auth")]
 #[tauri::command]
 pub async fn pq_passkey_authenticate(
     state: State<'_, PluginState>,
@@ -1097,6 +1750,75 @@ pub async fn pq_passkey_authenticate(
         "not_supported",
         "Native passkey provider is not configured on this platform",
     ))
+}
+
+/// Structured error returned by `pq_*` commands when compiled without the `pq-auth` feature.
+#[cfg(not(feature = "pq-auth"))]
+#[derive(Debug, Clone, Serialize)]
+pub struct PqDisabledError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+#[cfg(not(feature = "pq-auth"))]
+fn pq_feature_disabled_err() -> PqDisabledError {
+    PqDisabledError {
+        code: "feature_disabled",
+        message: String::from(
+            "tauri-plugin-character-kit was compiled without the pq-auth feature",
+        ),
+    }
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_auth_start_login() -> Result<serde_json::Value, PqDisabledError> {
+    Err(pq_feature_disabled_err())
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_auth_session_status() -> Result<serde_json::Value, PqDisabledError> {
+    Err(pq_feature_disabled_err())
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_auth_logout() -> Result<serde_json::Value, PqDisabledError> {
+    Err(pq_feature_disabled_err())
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_auth_fetch_authenticated(
+    request: serde_json::Value,
+) -> Result<serde_json::Value, PqDisabledError> {
+    let _ = request;
+    Err(pq_feature_disabled_err())
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_passkey_available() -> Result<bool, PqDisabledError> {
+    Ok(false)
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_passkey_register(
+    options: serde_json::Value,
+) -> Result<serde_json::Value, PqDisabledError> {
+    let _ = options;
+    Err(pq_feature_disabled_err())
+}
+
+#[cfg(not(feature = "pq-auth"))]
+#[tauri::command]
+pub async fn pq_passkey_authenticate(
+    options: serde_json::Value,
+) -> Result<serde_json::Value, PqDisabledError> {
+    let _ = options;
+    Err(pq_feature_disabled_err())
 }
 
 #[cfg(test)]
@@ -1176,6 +1898,9 @@ mod tests {
                 replaces_existing_worker: false,
                 d1_database_name: None,
                 reuses_existing_d1: false,
+                kv_namespaces: &[],
+                attachment: None,
+                enables_workers_dev: true,
                 workers_ai_binding: Some("AI"),
                 artifacts_bindings: &[],
                 health_path: "/api/health",
@@ -1204,6 +1929,9 @@ mod tests {
                 replaces_existing_worker: false,
                 d1_database_name: None,
                 reuses_existing_d1: false,
+                kv_namespaces: &[],
+                attachment: None,
+                enables_workers_dev: true,
                 workers_ai_binding: None,
                 artifacts_bindings: &[],
                 health_path: "/api/health",
@@ -1219,6 +1947,8 @@ mod tests {
             script_name: String::from("my-worker"),
             worker_url: String::from("https://my-worker.example.workers.dev"),
             d1_id: None,
+            kv_namespaces: Vec::new(),
+            attachment: None,
             workers_ai_binding: Some(String::from("AI")),
             artifacts_bindings: Vec::new(),
             applied_secrets: Vec::new(),
@@ -1497,6 +2227,9 @@ mod tests {
                 replaces_existing_worker: false,
                 d1_database_name: None,
                 reuses_existing_d1: false,
+                kv_namespaces: &[],
+                attachment: None,
+                enables_workers_dev: true,
                 workers_ai_binding: None,
                 artifacts_bindings: &resolved,
                 health_path: "/api/health",
@@ -1528,5 +2261,203 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn cf_deploy_room_request_deserializes_validates_seam_and_hides_secrets() {
+        let single: CfDeployRequest = serde_json::from_str(
+            r#"{
+                "scriptName": "room-web",
+                "kvNamespaces": [{ "binding": "OAUTH_KV", "title": "room-oauth" }],
+                "attachment": { "kind": "custom-domain", "hostname": "room.example.org" }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(single.kv_namespaces.len(), 1);
+        assert!(matches!(
+            single.attachment,
+            Some(cloudflare::WorkerAttachment::CustomDomain { .. })
+        ));
+
+        let room: CfRoomDeployRequest = serde_json::from_str(
+            r#"{
+                "d1Name": "room_db",
+                "kvNamespaces": [{ "binding": "OAUTH_KV", "title": "room-oauth" }],
+                "web": { "scriptName": "room-web", "bundleKey": "web", "bindD1": true },
+                "mcp": { "scriptName": "room-mcp", "bundleKey": "mcp", "bindD1": true, "kvBindingNames": ["OAUTH_KV"] },
+                "pqAuthSeam": { "clientId": "org.example.room" }
+            }"#,
+        )
+        .unwrap();
+        assert!(room.mint_pq_secrets);
+        assert!(!room.rotate_pq_secrets);
+        let seam = room.pq_auth_seam.as_ref().unwrap();
+        #[cfg(feature = "pq-auth")]
+        {
+            validate_pq_auth_seam_preflight(seam, true, true, false).unwrap();
+            assert!(validate_pq_auth_seam_preflight(seam, false, true, false).is_err());
+            assert!(validate_pq_auth_seam_preflight(seam, true, false, false).is_err());
+            assert!(validate_pq_auth_seam_preflight(seam, true, true, true).is_err());
+
+            let explicit_issuer_seam = RoomPqAuthSeamRequest {
+                client_id: String::from("org.example.room"),
+                issuer: Some(String::from("https://auth.example.org")),
+                authorize_url: None,
+                token_url: None,
+                audience: None,
+                allowed_origins: Vec::new(),
+                mobile_callback: None,
+                prefers_ephemeral_session: false,
+                passkey_rp_id: None,
+            };
+            validate_pq_auth_seam_preflight(&explicit_issuer_seam, true, false, false).unwrap();
+
+            let userinfo_origin_seam = RoomPqAuthSeamRequest {
+                client_id: String::from("org.example.room"),
+                issuer: Some(String::from("https://auth.example.org")),
+                authorize_url: None,
+                token_url: None,
+                audience: None,
+                allowed_origins: vec![String::from("https://user:pass@mcp.example.org")],
+                mobile_callback: None,
+                prefers_ephemeral_session: false,
+                passkey_rp_id: None,
+            };
+            assert!(
+                validate_pq_auth_seam_preflight(&userinfo_origin_seam, true, true, false).is_err()
+            );
+
+            let bad_seam = RoomPqAuthSeamRequest {
+                client_id: String::from("org.example.room"),
+                issuer: Some(String::from("http://insecure.example.org")),
+                authorize_url: None,
+                token_url: None,
+                audience: None,
+                allowed_origins: Vec::new(),
+                mobile_callback: None,
+                prefers_ephemeral_session: false,
+                passkey_rp_id: None,
+            };
+            assert!(validate_pq_auth_seam_preflight(&bad_seam, true, true, false).is_err());
+
+            for invalid_seam in [
+                RoomPqAuthSeamRequest {
+                    client_id: String::from("org.example.room"),
+                    issuer: Some(String::from("https://auth.example.org/#frag")),
+                    authorize_url: None,
+                    token_url: None,
+                    audience: None,
+                    allowed_origins: Vec::new(),
+                    mobile_callback: None,
+                    prefers_ephemeral_session: false,
+                    passkey_rp_id: None,
+                },
+                RoomPqAuthSeamRequest {
+                    client_id: String::from("org.example.room"),
+                    issuer: Some(String::from("https://auth.example.org")),
+                    authorize_url: Some(String::from("https://auth.example.org/auth#x")),
+                    token_url: None,
+                    audience: None,
+                    allowed_origins: Vec::new(),
+                    mobile_callback: None,
+                    prefers_ephemeral_session: false,
+                    passkey_rp_id: None,
+                },
+                RoomPqAuthSeamRequest {
+                    client_id: String::from("org example room"),
+                    issuer: Some(String::from("https://auth.example.org")),
+                    authorize_url: None,
+                    token_url: None,
+                    audience: None,
+                    allowed_origins: Vec::new(),
+                    mobile_callback: None,
+                    prefers_ephemeral_session: false,
+                    passkey_rp_id: None,
+                },
+                RoomPqAuthSeamRequest {
+                    client_id: String::from("org.example.room"),
+                    issuer: Some(String::from("https://auth.example.org")),
+                    authorize_url: None,
+                    token_url: None,
+                    audience: Some(String::from("bad\naudience")),
+                    allowed_origins: Vec::new(),
+                    mobile_callback: None,
+                    prefers_ephemeral_session: false,
+                    passkey_rp_id: None,
+                },
+            ] {
+                assert!(
+                    validate_pq_auth_seam_preflight(&invalid_seam, true, true, false).is_err(),
+                    "expected seam to fail validation: {invalid_seam:?}"
+                );
+            }
+
+            let minted = cloudflare::RoomSecretBundle::generate(None, None).unwrap();
+            let outcome = cloudflare::RoomDeployOutcome {
+                account_id: String::from("0123456789abcdef0123456789abcdef"),
+                d1_id: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: cloudflare::RoomWorkerOutcome {
+                    role: cloudflare::RoomWorkerRole::Web,
+                    script_name: String::from("room-web"),
+                    worker_url: Some(String::from("https://room.example.org")),
+                    workers_dev_url: None,
+                    attachment: None,
+                    workers_ai_binding: None,
+                    artifacts_bindings: Vec::new(),
+                    kv_bindings: Vec::new(),
+                    applied_secrets: vec![String::from("PQ_SIGNING_SEED_V2")],
+                },
+                mcp: cloudflare::RoomWorkerOutcome {
+                    role: cloudflare::RoomWorkerRole::Mcp,
+                    script_name: String::from("room-mcp"),
+                    worker_url: Some(String::from("https://mcp.example.org")),
+                    workers_dev_url: None,
+                    attachment: None,
+                    workers_ai_binding: None,
+                    artifacts_bindings: Vec::new(),
+                    kv_bindings: Vec::new(),
+                    applied_secrets: vec![String::from("PQ_VERIFY_KEYS_V2")],
+                },
+                backup: None,
+                pq_secrets: Some(minted.metadata()),
+            };
+            let pq_cfg = build_pq_auth_config_from_room(seam, &minted, &outcome).unwrap();
+            assert_eq!(pq_cfg.session.issuer, "https://room.example.org");
+            assert_eq!(pq_cfg.session.audience, "https://mcp.example.org");
+            assert_eq!(
+                pq_cfg.allowed_origins,
+                vec!["https://room.example.org", "https://mcp.example.org"]
+            );
+
+            let mut no_web_url = outcome.clone();
+            no_web_url.web.worker_url = None;
+            let explicit_cfg =
+                build_pq_auth_config_from_room(&explicit_issuer_seam, &minted, &no_web_url)
+                    .unwrap();
+            assert_eq!(explicit_cfg.session.issuer, "https://auth.example.org");
+            assert_eq!(
+                explicit_cfg.allowed_origins,
+                vec!["https://auth.example.org", "https://mcp.example.org"]
+            );
+
+            let res = CfRoomDeployResult { outcome, pq_auth_configured: true };
+            let json_str = serde_json::to_string(&res).unwrap();
+            assert!(json_str.contains("\"pqAuthConfigured\":true"));
+            for (_name, secret) in minted
+                .secrets_for_kinds(&cloudflare::RoomWorkerRole::Web.default_generated_secrets())
+            {
+                assert!(!json_str.contains(secret));
+            }
+        }
+        #[cfg(not(feature = "pq-auth"))]
+        {
+            assert!(
+                validate_pq_auth_seam_preflight(seam, true, true, false)
+                    .unwrap_err()
+                    .contains("pq-auth")
+            );
+        }
     }
 }

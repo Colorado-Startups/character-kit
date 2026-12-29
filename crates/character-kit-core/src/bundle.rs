@@ -179,6 +179,45 @@ pub struct ArtifactsBinding {
     pub namespace: String,
 }
 
+/// One validated Cloudflare KV namespace binding mapped into Worker upload metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvBinding {
+    #[serde(alias = "binding")]
+    pub name: String,
+    pub namespace_id: String,
+}
+
+/// Optional binding overrides applied when serializing Worker upload metadata and multipart forms.
+#[derive(Debug, Clone, Default)]
+pub struct UploadBindings<'a> {
+    pub database_id: Option<&'a str>,
+    pub ai_binding: Option<&'a str>,
+    pub artifacts_bindings: &'a [ArtifactsBinding],
+    pub kv_bindings: &'a [KvBinding],
+}
+
+/// Validates a KV namespace binding name and 32-hex-digit namespace ID fail-closed.
+pub fn validate_kv_binding(name: &str, namespace_id: &str) -> Result<KvBinding, BundleError> {
+    let clean_name = validate_worker_binding_name(name)?;
+    let clean_id = crate::cloudflare::validate_kv_namespace_id(namespace_id)
+        .map_err(|e| BundleError::InvalidMetadata(e.to_string()))?;
+    Ok(KvBinding { name: clean_name.to_owned(), namespace_id: clean_id.to_owned() })
+}
+
+fn push_unique_kv_binding(out: &mut Vec<KvBinding>, entry: KvBinding) -> Result<(), BundleError> {
+    if let Some(existing) = out.iter().find(|b| b.name == entry.name) {
+        if existing.namespace_id != entry.namespace_id {
+            return Err(BundleError::InvalidMetadata(format!(
+                "Conflicting KV binding namespace IDs for {}: {} and {}",
+                entry.name, existing.namespace_id, entry.namespace_id
+            )));
+        }
+        return Ok(());
+    }
+    out.push(entry);
+    Ok(())
+}
+
 /// Validates an Artifacts binding name and namespace identifier fail-closed.
 pub fn validate_artifacts_binding(
     name: &str,
@@ -535,13 +574,17 @@ impl Bundle {
     }
 
     /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
-    /// and optionally binding D1, Workers AI, and Artifacts bindings without mutating `self.metadata`.
-    pub fn upload_metadata_with_all_bindings(
+    /// and optionally binding D1, Workers AI, Artifacts, and KV namespace bindings without mutating
+    /// `self.metadata`.
+    pub fn upload_metadata_with(
         &self,
-        database_id: Option<&str>,
-        ai_binding: Option<&str>,
-        artifacts_bindings: &[ArtifactsBinding],
+        bindings_in: &UploadBindings<'_>,
     ) -> Result<Vec<u8>, BundleError> {
+        let database_id = bindings_in.database_id;
+        let ai_binding = bindings_in.ai_binding;
+        let artifacts_bindings = bindings_in.artifacts_bindings;
+        let kv_bindings = bindings_in.kv_bindings;
+
         let mut obj = match &self.metadata {
             Value::Null => Map::new(),
             Value::Object(map) => map.clone(),
@@ -613,6 +656,60 @@ impl Bundle {
         for extra in artifacts_bindings {
             let valid = validate_artifacts_binding(&extra.name, &extra.namespace)?;
             push_unique_artifacts_binding(&mut resolved_artifacts, valid)?;
+        }
+
+        let mut requested_kv: Vec<KvBinding> = Vec::new();
+        for kv in kv_bindings {
+            let valid = validate_kv_binding(&kv.name, &kv.namespace_id)?;
+            push_unique_kv_binding(&mut requested_kv, valid)?;
+        }
+        let has_wrangler_kv = matches!(obj.get("kv_namespaces"), Some(Value::Array(_)));
+        let mut wrangler_kv: Vec<KvBinding> = Vec::new();
+        if let Some(raw_kv) = obj.get("kv_namespaces")
+            && !raw_kv.is_null()
+        {
+            let Some(arr) = raw_kv.as_array() else {
+                return Err(BundleError::InvalidMetadata(String::from(
+                    "metadata.kv_namespaces must be an array",
+                )));
+            };
+            for item in arr {
+                let raw_name = item
+                    .get("binding")
+                    .or_else(|| item.get("name"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        BundleError::InvalidMetadata(String::from(
+                            "metadata.kv_namespaces entry must include a binding string",
+                        ))
+                    })?;
+                let clean_name = validate_worker_binding_name(raw_name)?;
+                let override_id = requested_kv
+                    .iter()
+                    .find(|k| k.name == clean_name)
+                    .map(|k| k.namespace_id.as_str());
+                let raw_id =
+                    item.get("id").or_else(|| item.get("namespace_id")).and_then(Value::as_str);
+                let resolved_id = match raw_id {
+                    Some(id) if crate::cloudflare::validate_kv_namespace_id(id).is_ok() => {
+                        override_id.unwrap_or(id.trim())
+                    }
+                    _ => override_id.ok_or_else(|| {
+                        BundleError::InvalidMetadata(format!(
+                            "metadata.kv_namespaces entry {clean_name} is missing a valid namespace ID"
+                        ))
+                    })?,
+                };
+                let valid = validate_kv_binding(clean_name, resolved_id)?;
+                push_unique_kv_binding(&mut wrangler_kv, valid)?;
+            }
+        }
+        for kv in &requested_kv {
+            if let Some(existing) = wrangler_kv.iter_mut().find(|w| w.name == kv.name) {
+                existing.namespace_id = kv.namespace_id.clone();
+            } else {
+                wrangler_kv.push(kv.clone());
+            }
         }
 
         if let Some(raw_id) = database_id {
@@ -696,8 +793,67 @@ impl Bundle {
             obj.insert(String::from("bindings"), Value::Array(bindings));
         }
 
+        if !wrangler_kv.is_empty() || has_wrangler_kv {
+            obj.remove("kv_namespaces");
+            let mut bindings = take_bindings_array(&obj)?;
+            // Reject collisions between resolved KV names and any non-KV binding.
+            for kv in &wrangler_kv {
+                if bindings.iter().any(|b| {
+                    b.get("type").and_then(Value::as_str) != Some("kv_namespace")
+                        && b.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| n.trim() == kv.name)
+                }) {
+                    return Err(BundleError::InvalidMetadata(format!(
+                        "KV binding name {} collides with an existing binding",
+                        kv.name
+                    )));
+                }
+            }
+            // Merge/override matching kv_namespace entries while preserving unrelated ones.
+            for kv in &wrangler_kv {
+                if let Some(existing) = bindings.iter_mut().find(|b| {
+                    b.get("type").and_then(Value::as_str) == Some("kv_namespace")
+                        && b.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| n.trim() == kv.name)
+                }) {
+                    if let Some(map) = existing.as_object_mut() {
+                        map.insert(String::from("name"), Value::String(kv.name.clone()));
+                        map.insert(
+                            String::from("namespace_id"),
+                            Value::String(kv.namespace_id.clone()),
+                        );
+                    }
+                } else {
+                    bindings.push(json!({
+                        "type": "kv_namespace",
+                        "name": kv.name,
+                        "namespace_id": kv.namespace_id,
+                    }));
+                }
+            }
+            obj.insert(String::from("bindings"), Value::Array(bindings));
+        }
+
         serde_json::to_vec(&Value::Object(obj))
             .map_err(|e| BundleError::InvalidMetadata(e.to_string()))
+    }
+
+    /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
+    /// and optionally binding D1, Workers AI, and Artifacts bindings without mutating `self.metadata`.
+    pub fn upload_metadata_with_all_bindings(
+        &self,
+        database_id: Option<&str>,
+        ai_binding: Option<&str>,
+        artifacts_bindings: &[ArtifactsBinding],
+    ) -> Result<Vec<u8>, BundleError> {
+        self.upload_metadata_with(&UploadBindings {
+            database_id,
+            ai_binding,
+            artifacts_bindings,
+            kv_bindings: &[],
+        })
     }
 
     /// Builds Worker upload metadata JSON, preserving existing fields, `secret_text` retention,
@@ -763,17 +919,14 @@ impl Bundle {
         Ok((format!("multipart/form-data; boundary={boundary}"), body))
     }
 
-    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1, AI, and
-    /// Artifacts bindings.
-    pub fn form_with_all_bindings(
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1, AI,
+    /// Artifacts, and KV namespace bindings.
+    pub fn form_with(
         &self,
-        database_id: Option<&str>,
-        ai_binding: Option<&str>,
-        artifacts_bindings: &[ArtifactsBinding],
+        bindings: &UploadBindings<'_>,
     ) -> Result<(String, Vec<u8>), BundleError> {
         let decoded = self.decode_and_verify()?;
-        let meta_bytes =
-            self.upload_metadata_with_all_bindings(database_id, ai_binding, artifacts_bindings)?;
+        let meta_bytes = self.upload_metadata_with(bindings)?;
         for _ in 0..8 {
             let boundary = random_boundary()?;
             match self.build_multipart_with_boundary(&boundary, &decoded, &meta_bytes) {
@@ -783,6 +936,22 @@ impl Bundle {
             }
         }
         Err(BundleError::BoundaryCollision)
+    }
+
+    /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1, AI, and
+    /// Artifacts bindings.
+    pub fn form_with_all_bindings(
+        &self,
+        database_id: Option<&str>,
+        ai_binding: Option<&str>,
+        artifacts_bindings: &[ArtifactsBinding],
+    ) -> Result<(String, Vec<u8>), BundleError> {
+        self.form_with(&UploadBindings {
+            database_id,
+            ai_binding,
+            artifacts_bindings,
+            kv_bindings: &[],
+        })
     }
 
     /// Verifies the bundle and builds `(Content-Type, multipart body)` with optional D1 and AI bindings.
@@ -1272,5 +1441,112 @@ mod tests {
             ),
             Err(BundleError::InvalidMetadata(_))
         ));
+    }
+
+    #[test]
+    fn kv_bindings_normalize_fill_placeholders_reject_conflicts_and_collisions() {
+        let kv_id_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let kv_id_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let kv_id_c = "cccccccccccccccccccccccccccccccc";
+        let d1_uuid = "11111111-2222-4333-8444-555555555555";
+
+        let mut bundle = sample_bundle();
+        bundle.metadata = json!({
+            "compatibility_date": "2026-12-01",
+            "kv_namespaces": [
+                { "binding": "OAUTH_KV", "id": "REPLACE_WITH_KV_ID" },
+                { "binding": "CACHE_KV", "id": kv_id_c }
+            ],
+            "bindings": [
+                { "type": "kv_namespace", "name": "LEGACY_KV", "namespace_id": kv_id_b }
+            ]
+        });
+        bundle.manifest_sha256 = bundle.expected_manifest_sha256();
+
+        // Missing replacement for placeholder ID fails closed.
+        assert!(matches!(
+            bundle.upload_metadata_with(&UploadBindings::default()),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Providing override fills placeholder, preserves unrelated existing KV, and removes top-level key.
+        let overrides =
+            [KvBinding { name: String::from("OAUTH_KV"), namespace_id: kv_id_a.to_owned() }];
+        let meta: Value = serde_json::from_slice(
+            &bundle
+                .upload_metadata_with(&UploadBindings {
+                    database_id: Some(d1_uuid),
+                    kv_bindings: &overrides,
+                    ..UploadBindings::default()
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(meta.get("kv_namespaces").is_none());
+        let bindings = meta["bindings"].as_array().unwrap();
+        assert!(bindings.iter().any(|b| b["type"] == "kv_namespace"
+            && b["name"] == "OAUTH_KV"
+            && b["namespace_id"] == kv_id_a));
+        assert!(bindings.iter().any(|b| b["type"] == "kv_namespace"
+            && b["name"] == "CACHE_KV"
+            && b["namespace_id"] == kv_id_c));
+        assert!(bindings.iter().any(|b| b["type"] == "kv_namespace"
+            && b["name"] == "LEGACY_KV"
+            && b["namespace_id"] == kv_id_b));
+
+        // Conflicting duplicate override rejected.
+        assert!(matches!(
+            bundle.upload_metadata_with(&UploadBindings {
+                kv_bindings: &[
+                    KvBinding { name: String::from("OAUTH_KV"), namespace_id: kv_id_a.to_owned() },
+                    KvBinding { name: String::from("OAUTH_KV"), namespace_id: kv_id_b.to_owned() },
+                ],
+                ..UploadBindings::default()
+            }),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Invalid namespace ID rejected.
+        assert!(matches!(
+            validate_kv_binding("OAUTH_KV", "short"),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Collision with D1 binding rejected.
+        assert!(matches!(
+            bundle.upload_metadata_with(&UploadBindings {
+                database_id: Some(d1_uuid),
+                kv_bindings: &[
+                    KvBinding { name: String::from("OAUTH_KV"), namespace_id: kv_id_a.to_owned() },
+                    KvBinding { name: String::from("DB"), namespace_id: kv_id_b.to_owned() },
+                ],
+                ..UploadBindings::default()
+            }),
+            Err(BundleError::InvalidMetadata(_))
+        ));
+
+        // Multipart form encodes normalized KV ID.
+        let (ct, body) = bundle
+            .form_with(&UploadBindings {
+                database_id: Some(d1_uuid),
+                kv_bindings: &overrides,
+                ..UploadBindings::default()
+            })
+            .unwrap();
+        assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));
+        assert!(String::from_utf8_lossy(&body).contains(kv_id_a));
+
+        // JSON null kv_namespaces does not insert an empty bindings array.
+        let mut null_kv = sample_bundle();
+        null_kv.metadata = json!({
+            "compatibility_date": "2026-12-01",
+            "kv_namespaces": null
+        });
+        null_kv.manifest_sha256 = null_kv.expected_manifest_sha256();
+        let null_meta: Value = serde_json::from_slice(
+            &null_kv.upload_metadata_with(&UploadBindings::default()).unwrap(),
+        )
+        .unwrap();
+        assert!(null_meta.get("bindings").is_none());
     }
 }

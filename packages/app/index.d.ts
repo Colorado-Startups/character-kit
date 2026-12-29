@@ -14,11 +14,28 @@ export interface CharacterKitIpcOptions {
   prefix?: string;
 }
 
+export interface RoomKvSpec {
+  binding: string;
+  title: string;
+}
+
+export interface ProvisionedKv {
+  binding: string;
+  title: string;
+  id: string;
+}
+
+export type WorkerAttachment =
+  | { kind: 'custom-domain'; hostname: string; zone_id?: string | null; environment?: string | null }
+  | { kind: 'route'; pattern: string; zone_id?: string | null };
+
 export interface CfDeployRequest {
   accountId?: string | null;
   subdomain?: string | null;
   scriptName: string;
   d1Name?: string | null;
+  kvNamespaces?: RoomKvSpec[];
+  attachment?: WorkerAttachment | null;
   workersAiBinding?: string | null;
   healthPath?: string | null;
   secretKeys?: string[];
@@ -26,13 +43,109 @@ export interface CfDeployRequest {
   bundleKey?: string | null;
 }
 
+export type AttachedTarget =
+  | {
+      kind: 'custom-domain';
+      id: string;
+      zone_id: string;
+      zone_name?: string | null;
+      hostname: string;
+      service: string;
+      environment?: string | null;
+    }
+  | {
+      kind: 'route';
+      id: string;
+      pattern: string;
+      script?: string | null;
+    };
+
+export type MobileAuthCallback =
+  | { mode: 'universal_link'; redirect_uri: string }
+  | { mode: 'custom_scheme'; scheme: string; redirect_uri: string };
+
 export interface CfDeployResult {
   accountId: string;
   scriptName: string;
   workerUrl: string;
   d1Id?: string | null;
+  kvNamespaces?: ProvisionedKv[];
+  attachment?: AttachedTarget | null;
   workersAiBinding?: string | null;
   appliedSecrets: string[];
+}
+
+export interface CfRoomWorkerRequest {
+  scriptName: string;
+  bundleKey?: string | null;
+  bindD1?: boolean;
+  kvBindingNames?: string[];
+  workersAiBinding?: string | null;
+  artifactsBindings?: Array<{ name: string; namespace: string }>;
+  attachment?: WorkerAttachment | null;
+  enableWorkersDev?: boolean;
+  healthPath?: string | null;
+  skipHealthCheck?: boolean;
+  secretKeys?: string[];
+  generatedSecrets?: Array<'PQ_SIGNING_SEED_V2' | 'PQ_KEM_PRIVATE_SEED_V1' | 'PASSWORD_PEPPER' | 'PQ_VERIFY_KEYS_V2'> | null;
+  addingCrons?: number;
+}
+
+export interface RoomPqAuthSeamRequest {
+  clientId: string;
+  issuer?: string | null;
+  authorizeUrl?: string | null;
+  tokenUrl?: string | null;
+  audience?: string | null;
+  allowedOrigins?: string[];
+  mobileCallback?: MobileAuthCallback | null;
+  prefersEphemeralSession?: boolean;
+  passkeyRpId?: string | null;
+}
+
+export interface CfRoomDeployRequest {
+  accountId?: string | null;
+  subdomain?: string | null;
+  d1Name?: string | null;
+  kvNamespaces?: RoomKvSpec[];
+  r2Buckets?: string[];
+  web: CfRoomWorkerRequest;
+  mcp: CfRoomWorkerRequest;
+  backup?: CfRoomWorkerRequest | null;
+  mintPqSecrets?: boolean;
+  rotatePqSecrets?: boolean;
+  signingKid?: string | null;
+  kemKid?: string | null;
+  pqAuthSeam?: RoomPqAuthSeamRequest | null;
+}
+
+export interface RoomWorkerOutcome {
+  role: 'web' | 'mcp' | 'backup';
+  scriptName: string;
+  workerUrl: string | null;
+  workersDevUrl: string | null;
+  attachment: AttachedTarget | null;
+  workersAiBinding: string | null;
+  artifactsBindings: Array<{ name: string; namespace: string }>;
+  kvBindings: Array<{ name: string; namespace_id: string }>;
+  appliedSecrets: string[];
+}
+
+export interface CfRoomDeployResult {
+  accountId: string;
+  d1Id: string | null;
+  kvNamespaces: ProvisionedKv[];
+  r2Buckets: string[];
+  web: RoomWorkerOutcome;
+  mcp: RoomWorkerOutcome;
+  backup: RoomWorkerOutcome | null;
+  pqSecrets: {
+    signingKid: string;
+    kemKid: string;
+    verifyKeySha256: string;
+    generatedSecretNames: string[];
+  } | null;
+  pqAuthConfigured: boolean;
 }
 
 export interface GhCreateRepoRequest {
@@ -176,6 +289,7 @@ export interface CharacterKitIpc {
   cfDisconnect(): Promise<void>;
   cfAccounts(): Promise<Array<Record<string, unknown>>>;
   cfDeploy(req: CfDeployRequest): Promise<CfDeployResult>;
+  cfDeployRoom(req: CfRoomDeployRequest): Promise<CfRoomDeployResult>;
   cfSetSecrets(params: { accountId: string; scriptName: string; secretKeys: string[] }): Promise<unknown>;
   cfRemove(params: { accountId: string; scriptName: string }): Promise<boolean>;
   ghDeviceStart(): Promise<Record<string, unknown>>;

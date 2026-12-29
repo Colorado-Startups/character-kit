@@ -29,7 +29,7 @@ import {
   WIZARD_STEPS,
 } from './index.mjs';
 
-test('createCharacterKitIpc maps all 37 plugin commands with exact camelCase arguments', async () => {
+test('createCharacterKitIpc maps all 38 plugin commands with exact camelCase arguments', async () => {
   const calls = [];
   const ipc = createCharacterKitIpc({
     invoke: async (cmd, args) => {
@@ -38,7 +38,7 @@ test('createCharacterKitIpc maps all 37 plugin commands with exact camelCase arg
     },
   });
 
-  assert.equal(COMMAND_NAMES.length, 37);
+  assert.equal(COMMAND_NAMES.length, 38);
   assert.equal(PLUGIN_PREFIX, 'plugin:character-kit|');
 
   await ipc.secretHas('cf_token');
@@ -52,6 +52,10 @@ test('createCharacterKitIpc maps all 37 plugin commands with exact camelCase arg
   await ipc.cfDisconnect();
   await ipc.cfAccounts();
   await ipc.cfDeploy({ scriptName: 'demo' });
+  await ipc.cfDeployRoom({
+    web: { scriptName: 'room-web', bundleKey: 'web' },
+    mcp: { scriptName: 'room-mcp', bundleKey: 'mcp' },
+  });
   await ipc.cfSetSecrets({ accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
   await ipc.cfRemove({ accountId: 'acct1', scriptName: 'demo' });
   await ipc.ghDeviceStart();
@@ -97,21 +101,28 @@ test('createCharacterKitIpc maps all 37 plugin commands with exact camelCase arg
     userVerification: 'preferred',
   });
 
-  assert.equal(calls.length, 38);
+  assert.equal(calls.length, 39);
   assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
   assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
-  assert.deepEqual(calls[11].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
-  assert.deepEqual(calls[20].args, { req: { method: 'GET', url: 'https://api.example.com', headers: [['accept', 'application/json']] } });
-  assert.deepEqual(calls[21].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
-  assert.deepEqual(calls[23].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
-  assert.equal(calls[30].cmd, 'plugin:character-kit|character_desk_chat');
-  assert.equal(calls[31].cmd, 'plugin:character-kit|pq_auth_start_login');
-  assert.equal(calls[32].cmd, 'plugin:character-kit|pq_auth_session_status');
-  assert.equal(calls[33].cmd, 'plugin:character-kit|pq_auth_logout');
-  assert.deepEqual(calls[34].args, { request: { url: 'https://api.example.org/me', method: 'GET' } });
-  assert.equal(calls[35].cmd, 'plugin:character-kit|pq_passkey_available');
-  assert.equal(calls[36].cmd, 'plugin:character-kit|pq_passkey_register');
-  assert.equal(calls[37].cmd, 'plugin:character-kit|pq_passkey_authenticate');
+  assert.equal(calls[11].cmd, 'plugin:character-kit|cf_deploy_room');
+  assert.deepEqual(calls[11].args, {
+    req: {
+      web: { scriptName: 'room-web', bundleKey: 'web' },
+      mcp: { scriptName: 'room-mcp', bundleKey: 'mcp' },
+    },
+  });
+  assert.deepEqual(calls[12].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
+  assert.deepEqual(calls[21].args, { req: { method: 'GET', url: 'https://api.example.com', headers: [['accept', 'application/json']] } });
+  assert.deepEqual(calls[22].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
+  assert.deepEqual(calls[24].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
+  assert.equal(calls[31].cmd, 'plugin:character-kit|character_desk_chat');
+  assert.equal(calls[32].cmd, 'plugin:character-kit|pq_auth_start_login');
+  assert.equal(calls[33].cmd, 'plugin:character-kit|pq_auth_session_status');
+  assert.equal(calls[34].cmd, 'plugin:character-kit|pq_auth_logout');
+  assert.deepEqual(calls[35].args, { request: { url: 'https://api.example.org/me', method: 'GET' } });
+  assert.equal(calls[36].cmd, 'plugin:character-kit|pq_passkey_available');
+  assert.equal(calls[37].cmd, 'plugin:character-kit|pq_passkey_register');
+  assert.equal(calls[38].cmd, 'plugin:character-kit|pq_passkey_authenticate');
   await assert.rejects(() => ipc.call('not_a_command'), TypeError);
 });
 

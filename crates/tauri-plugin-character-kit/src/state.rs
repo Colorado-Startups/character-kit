@@ -77,12 +77,16 @@ pub struct PluginState {
     pub cf_token: Mutex<Option<Token>>,
     pub gh_auth: GitHubAuth,
     gh_store_lock: Mutex<()>,
+    pub room_deploy_lock: tokio::sync::Mutex<()>,
     pub oauth_pending: Mutex<HashMap<String, PendingOAuth>>,
     pub oauth_tokens: Mutex<HashMap<String, Token>>,
     pub approval: ApprovalGate,
     pub entitlement_backend: Arc<dyn EntitlementBackend>,
+    #[cfg(feature = "pq-auth")]
     pq_auth_runtime: std::sync::RwLock<Option<Arc<dyn crate::pq_auth::CharacterKitPqAuthApi>>>,
-    #[cfg(target_os = "ios")]
+    #[cfg(all(target_os = "ios", feature = "pq-auth"))]
+    ios_channel: std::sync::RwLock<Option<crate::pq_auth::SharedIosChannel>>,
+    #[cfg(all(target_os = "ios", feature = "pq-auth"))]
     ios_passkey_provider: std::sync::RwLock<Option<Arc<dyn pq_auth_native::NativePasskeyProvider>>>,
     #[cfg(all(target_os = "windows", feature = "winrt-store"))]
     pub winrt_backend: Option<Arc<crate::store_backend::WinRtStoreBackend>>,
@@ -153,12 +157,16 @@ impl PluginState {
             cf_token: Mutex::new(None),
             gh_auth: GitHubAuth::new(),
             gh_store_lock: Mutex::new(()),
+            room_deploy_lock: tokio::sync::Mutex::new(()),
             oauth_pending: Mutex::new(HashMap::new()),
             oauth_tokens: Mutex::new(HashMap::new()),
             approval: ApprovalGate::new(),
             entitlement_backend,
+            #[cfg(feature = "pq-auth")]
             pq_auth_runtime: std::sync::RwLock::new(None),
-            #[cfg(target_os = "ios")]
+            #[cfg(all(target_os = "ios", feature = "pq-auth"))]
+            ios_channel: std::sync::RwLock::new(None),
+            #[cfg(all(target_os = "ios", feature = "pq-auth"))]
             ios_passkey_provider: std::sync::RwLock::new(None),
             #[cfg(all(target_os = "windows", feature = "winrt-store"))]
             winrt_backend: None,
@@ -310,17 +318,31 @@ impl PluginState {
     }
 
     /// Installs the active post-quantum auth runtime used by `pq_auth_*` and `pq_passkey_*` commands.
+    #[cfg(feature = "pq-auth")]
     pub fn set_pq_auth_runtime(&self, runtime: Arc<dyn crate::pq_auth::CharacterKitPqAuthApi>) {
         *self.pq_auth_runtime.write().unwrap_or_else(|e| e.into_inner()) = Some(runtime);
     }
 
     /// Returns the active post-quantum auth runtime if configured.
+    #[cfg(feature = "pq-auth")]
     pub fn pq_auth_runtime(&self) -> Option<Arc<dyn crate::pq_auth::CharacterKitPqAuthApi>> {
         self.pq_auth_runtime.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Stores the shared iOS Swift plugin channel registered during setup.
+    #[cfg(all(target_os = "ios", feature = "pq-auth"))]
+    pub fn set_ios_channel(&self, channel: crate::pq_auth::SharedIosChannel) {
+        *self.ios_channel.write().unwrap_or_else(|e| e.into_inner()) = Some(channel);
+    }
+
+    /// Returns the shared iOS Swift plugin channel if registered.
+    #[cfg(all(target_os = "ios", feature = "pq-auth"))]
+    pub fn ios_channel(&self) -> Option<crate::pq_auth::SharedIosChannel> {
+        self.ios_channel.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Stores the standalone iOS `ASAuthorizationController` passkey provider registered during setup.
-    #[cfg(target_os = "ios")]
+    #[cfg(all(target_os = "ios", feature = "pq-auth"))]
     pub fn set_ios_passkey_provider(
         &self,
         provider: Arc<dyn pq_auth_native::NativePasskeyProvider>,
@@ -329,7 +351,7 @@ impl PluginState {
     }
 
     /// Returns the standalone iOS passkey provider if registered.
-    #[cfg(target_os = "ios")]
+    #[cfg(all(target_os = "ios", feature = "pq-auth"))]
     pub fn ios_passkey_provider(&self) -> Option<Arc<dyn pq_auth_native::NativePasskeyProvider>> {
         self.ios_passkey_provider.read().unwrap_or_else(|e| e.into_inner()).clone()
     }

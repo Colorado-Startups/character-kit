@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure Web Standards typed IPC client over the 37 tauri-plugin-character-kit commands.
+// Pure Web Standards typed IPC client over the 38 tauri-plugin-character-kit commands.
 
 export const PLUGIN_PREFIX = 'plugin:character-kit|';
 
@@ -15,6 +15,7 @@ export const COMMAND_NAMES = Object.freeze([
   'cf_disconnect',
   'cf_accounts',
   'cf_deploy',
+  'cf_deploy_room',
   'cf_set_secrets',
   'cf_remove',
   'gh_device_start',
@@ -113,6 +114,12 @@ export function createCharacterKitIpc(opts = {}) {
         throw new TypeError('cfDeploy requires a request object');
       }
       return call('cf_deploy', { req });
+    },
+    cfDeployRoom(req) {
+      if (!req || typeof req !== 'object' || Array.isArray(req)) {
+        throw new TypeError('cfDeployRoom requires a request object');
+      }
+      return call('cf_deploy_room', { req });
     },
     cfSetSecrets(params) {
       if (!params || typeof params !== 'object' || Array.isArray(params)) {

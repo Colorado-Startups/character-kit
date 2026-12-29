@@ -1,4 +1,4 @@
-//! Shared Tauri 2 plugin providing the 37 standard native commands across all Hero Agent apps.
+//! Shared Tauri 2 plugin providing the 38 standard native commands across all Hero Agent apps.
 //!
 //! Host apps must also register companion plugins `tauri_plugin_opener::init()` (used by
 //! `cf_connect`, `oauth_loopback_start`, and desktop `pq_auth_start_login`) and
@@ -7,14 +7,15 @@
 //! Native provider tokens remain isolated outside IPC and are persisted only in OS keychain
 //! entries prefixed with `__character_kit_` (`cf_token` reaches `api.cloudflare.com`, `gh_token`
 //! reaches `api.github.com`, and `oauth_tokens` reach only their configured provider URL).
-//! Post-quantum session tokens (`pq_auth_*`, backed by `pq-auth-native` / `pq-auth-tauri` `v0.2.0`)
-//! stay strictly in OS keychain storage (`iOS` Protected Data Store on iOS; Keychain / Credential
-//! Manager / Secret Service on desktop), are verified with `ML-DSA-65`, and only reach HTTPS
-//! origins listed in `PluginConfig.pq_auth.allowed_origins`.
+//! When the default `pq-auth` feature is enabled, post-quantum session tokens (`pq_auth_*`, backed
+//! by `pq-auth-native` / `pq-auth-tauri` `v0.2.0`) stay strictly in OS keychain storage (`iOS`
+//! Protected Data Store on iOS; Keychain / Credential Manager / Secret Service on desktop), are
+//! verified with `ML-DSA-65`, and only reach HTTPS origins listed in `PluginConfig.pq_auth.allowed_origins`.
 
 pub mod commands;
 pub mod config;
 pub mod keyring_store;
+#[cfg(feature = "pq-auth")]
 pub mod pq_auth;
 pub mod state;
 pub mod store_backend;
@@ -47,6 +48,7 @@ pub fn init<R: Runtime>(config: PluginConfig) -> Result<TauriPlugin<R>, String> 
     build_plugin(plugin_state)
 }
 
+#[cfg(feature = "pq-auth")]
 pub fn init_with_pq_auth_runtime<R: Runtime>(
     config: PluginConfig,
     runtime: Arc<dyn pq_auth::CharacterKitPqAuthApi>,
@@ -66,7 +68,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                 crate::store_backend::start_storekit2_observer();
             }
 
-            #[cfg(target_os = "ios")]
+            #[cfg(all(target_os = "ios", feature = "pq-auth"))]
             {
                 let (ios_channel, ios_plugin_err) =
                     match api.register_ios_plugin(pq_auth_tauri::plugin::ios_plugin_init()) {
@@ -79,6 +81,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                         Err(err) => (None, Some(err.to_string())),
                     };
                 if let Some(ref channel) = ios_channel {
+                    plugin_state.set_ios_channel(channel.clone());
                     let passkey: Arc<dyn character_kit_core::pq_auth::NativePasskeyProvider> =
                         Arc::new(pq_auth_tauri::IosPasskeyProvider::new(channel.clone()));
                     plugin_state.set_ios_passkey_provider(passkey);
@@ -104,7 +107,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                 }
             }
 
-            #[cfg(not(target_os = "ios"))]
+            #[cfg(all(not(target_os = "ios"), feature = "pq-auth"))]
             {
                 let _ = api;
                 if plugin_state.pq_auth_runtime().is_none()
@@ -118,6 +121,9 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
                     plugin_state.set_pq_auth_runtime(runtime);
                 }
             }
+
+            #[cfg(not(feature = "pq-auth"))]
+            let _ = api;
 
             app.manage(plugin_state);
             Ok(())
@@ -142,6 +148,7 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
             commands::cf_disconnect,
             commands::cf_accounts,
             commands::cf_deploy,
+            commands::cf_deploy_room,
             commands::cf_set_secrets,
             commands::cf_remove,
             commands::gh_device_start,

@@ -16,5 +16,6 @@ pub mod oauth;
 pub mod pq_auth;
 pub mod registry;
 mod registry_data;
+pub mod room_deploy;
 pub mod secrets;
 pub mod state;
