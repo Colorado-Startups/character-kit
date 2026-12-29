@@ -276,7 +276,7 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "remoteCliTemplate": "cline mcp add --transport http {slug} {url}",
       "stdioCliTemplate": "cline mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
+      "remoteConfigKind": "clineStreamableHttp",
       "stepsTemplate": [
         "Run cline mcp add or edit mcpServers.{slug} in ~/.cline/data/settings/cline_mcp_settings.json.",
         "Verify the {name} MCP URL uses Streamable HTTP transport.",
@@ -532,7 +532,7 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "remoteCliTemplate": "gemini mcp add -t http {slug} {url}",
       "stdioCliTemplate": "gemini mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
+      "remoteConfigKind": "geminiHttpUrl",
       "stepsTemplate": [
         "Run gemini mcp add or edit mcpServers.{slug} in ~/.gemini/settings.json.",
         "Add your {name} MCP URL as a custom connector in Gemini Desktop or Workspace Enterprise.",

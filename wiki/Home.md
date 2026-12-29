@@ -6,7 +6,7 @@ Shared base of the Colorado Startups Hero Agent apps (`Apache-2.0`). Each app de
 flowchart TB
   K["character-kit (Apache-2.0 · v1.7.0)"]
   K --> N["Native Shell (Rust core + Tauri plugin + desk + env.AI)"]
-  K --> U["Setup UI (TS modules + 20 AI clients Hermes #1 + 15 OAuth/OIDC + 23 PRC domains)"]
+  K --> U["Setup UI (TS modules + 23 AI clients Hermes #1 + 15 OAuth/OIDC + 23 PRC domains)"]
   K --> G["Game, Stage, Scaffold & OSS Stack (/game + /scaffold + /conformance + 10/10 Avatars)"]
   K --> W["Worker Base (/mcp + A2A v1.0 + SEP-1865 + Workers AI env.AI)"]
   K --> B["Build & Store (Mac + Win x64/arm64 MSIX, linux-build, pins)"]
