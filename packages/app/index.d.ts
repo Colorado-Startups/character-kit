@@ -158,6 +158,76 @@ export interface GhCreateRepoRequest {
   enableActionsPr?: boolean;
 }
 
+export interface HfZeroGpuEligibility {
+  eligible: boolean;
+  tier: 'pro' | 'free' | 'ineligible';
+  maxZerogpuSpaces: number;
+  quotaMultiplier: number;
+  accountAgeDays: number | null;
+  reasons: Array<
+    | { kind: 'email-unverified' }
+    | { kind: 'account-too-new'; accountAgeDays: number; requiredDays: number }
+    | { kind: 'account-age-unknown' }
+  >;
+}
+
+export interface HfWhoamiResult {
+  id: string;
+  username: string;
+  fullname: string | null;
+  isPro: boolean;
+  emailVerified: boolean | null;
+  canPay: boolean | null;
+  createdAtUnix: number | null;
+  eligibility: HfZeroGpuEligibility;
+  orgs: Array<{ name: string; fullname: string | null; role: string | null }>;
+}
+
+export interface HfGatedModelCheck {
+  modelId: string;
+  gated: boolean;
+  accessGranted: boolean;
+  status: 'accessible' | 'gated-approval-required' | 'not-found' | 'unauthorized';
+  acceptUrl: string | null;
+}
+
+export interface HfCreateSpaceRequest {
+  name: string;
+  organization?: string | null;
+  private?: boolean;
+  hardware?: 'zero-gpu' | 'cpu-basic';
+  sdk?: string;
+  existOk?: boolean;
+}
+
+export interface HfCreatedSpace {
+  repoId: string;
+  url: string;
+  private: boolean;
+  sdk: string;
+  hardware: 'zero-gpu' | 'cpu-basic';
+  alreadyExisted: boolean;
+}
+
+export interface HfUploadSpaceRequest {
+  repoId: string;
+  revision?: string;
+  commitMessage: string;
+  files: Array<{ path: string; content: string }>;
+  dryRun?: boolean;
+}
+
+export interface HfUploadedSpaceCommit {
+  repoId: string;
+  revision: string;
+  commitOid: string | null;
+  commitUrl: string | null;
+  fileCount: number;
+  filePaths: string[];
+  totalBytes: number;
+  dryRun: boolean;
+}
+
 export interface IapSkuEntry {
   id: string;
   title: string;
@@ -297,6 +367,12 @@ export interface CharacterKitIpc {
   ghDisconnect(): Promise<void>;
   ghOrgs(): Promise<Array<Record<string, unknown>>>;
   ghCreateRepo(req: GhCreateRepoRequest): Promise<Record<string, unknown>>;
+  hfConnect(): Promise<boolean>;
+  hfDisconnect(): Promise<void>;
+  hfWhoami(): Promise<HfWhoamiResult>;
+  hfCheckGatedModels(modelIds: string[]): Promise<HfGatedModelCheck[]>;
+  hfCreateSpace(req: HfCreateSpaceRequest): Promise<HfCreatedSpace>;
+  hfUploadSpace(req: HfUploadSpaceRequest): Promise<HfUploadedSpaceCommit>;
   oauthLoopbackStart(providerId: string): Promise<string>;
   oauthLoopbackWait(providerId: string): Promise<boolean>;
   httpRequest(req: HttpBridgeRequest): Promise<Record<string, unknown>>;

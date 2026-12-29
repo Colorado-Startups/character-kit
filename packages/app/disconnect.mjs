@@ -33,6 +33,9 @@ export async function disconnectAll(ipc, opts = {}) {
   if (typeof ipc.ghDisconnect === 'function') {
     await runStep('gh_disconnect', () => ipc.ghDisconnect());
   }
+  if (typeof ipc.hfDisconnect === 'function') {
+    await runStep('hf_disconnect', () => ipc.hfDisconnect());
+  }
   if (opts.clearSecrets !== false && typeof ipc.secretClearAll === 'function') {
     await runStep('secret_clear_all', () => ipc.secretClearAll());
   }

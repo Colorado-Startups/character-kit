@@ -1,4 +1,4 @@
-//! Shared 38-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
+//! Shared 44-command native Tauri interface enforcing custody, approval digests, IAP gates, and allowlists.
 
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use character_kit_core::{
     entitlements::{EntitlementSnapshot, SkuEntry},
     files,
     github::{self, PollStage, PollStatus, PublicDevicePrompt},
+    huggingface,
     net::{self, AuditFetchResult, HttpBridgeRequest, HttpBridgeResponse},
     oauth::{self, Flow},
     state::StateStore,
@@ -1819,6 +1820,106 @@ pub async fn pq_passkey_authenticate(
 ) -> Result<serde_json::Value, PqDisabledError> {
     let _ = options;
     Err(pq_feature_disabled_err())
+}
+
+#[tauri::command]
+pub async fn hf_connect<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PluginState>,
+) -> Result<bool, String> {
+    if app.try_state::<Opener<R>>().is_none() {
+        return Err(String::from("tauri-plugin-opener must be registered on the host app"));
+    }
+    let provider = state
+        .config
+        .hf_provider
+        .clone()
+        .ok_or_else(|| String::from("Hugging Face OAuth provider is not configured"))?;
+    let (generation, cancel_rx) = state.hf_slot.begin();
+    let flow =
+        huggingface::hf_connect_begin(provider, &state.config.app_name).await.map_err(|e| {
+            state.hf_slot.cancel();
+            connect_err_msg(e)
+        })?;
+    if let Err(err) = app.opener().open_url(&flow.url, None::<&str>) {
+        state.hf_slot.cancel();
+        return Err(err.to_string());
+    }
+    let token = flow
+        .finish(&state.hf_http, OAUTH_WAIT_TIMEOUT, cancel_rx)
+        .await
+        .map_err(connect_err_msg)?;
+    let mut guard = state.hf_token.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.hf_slot.is_current(generation) {
+        return Err(String::from("Hugging Face sign-in was cancelled"));
+    }
+    state.persist_hf_token(&token)?;
+    *guard = Some(token);
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn hf_disconnect(state: State<'_, PluginState>) -> Result<(), String> {
+    state.hf_slot.cancel();
+    let (token, clear_res) = {
+        let mut guard = state.hf_token.lock().unwrap_or_else(|e| e.into_inner());
+        let taken = guard.take();
+        let res = state.clear_hf_token();
+        (taken, res)
+    };
+    if let (Some(tok), Some(provider)) = (token, state.config.hf_provider.clone())
+        && let Some(bearer) = tok.bearer()
+    {
+        let _ = oauth::revoke(&state.hf_http, &provider, bearer).await;
+    }
+    clear_res
+}
+
+#[tauri::command]
+pub async fn hf_whoami(state: State<'_, PluginState>) -> Result<huggingface::HfWhoami, String> {
+    let bearer = state.hf_bearer()?;
+    let api = huggingface::HfApi::new(&state.hf_http, &bearer);
+    api.whoami().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn hf_check_gated_models(
+    state: State<'_, PluginState>,
+    model_ids: Vec<String>,
+) -> Result<Vec<huggingface::GatedModelCheck>, String> {
+    let bearer = state.hf_bearer()?;
+    let api = huggingface::HfApi::new(&state.hf_http, &bearer);
+    api.check_gated_models(&model_ids).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn hf_create_space<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PluginState>,
+    req: huggingface::CreateSpaceRequest,
+) -> Result<huggingface::CreatedSpace, String> {
+    huggingface::validate_create_space_request(&req).map_err(|e| e.to_string())?;
+    let _ = state.hf_bearer()?;
+    let summary = huggingface::approval_summary_create_space(&req);
+    state.request_approval(&app, "Approve Hugging Face Space Setup", &summary).await?;
+    let fresh_bearer = state.hf_bearer()?;
+    let api = huggingface::HfApi::new(&state.hf_http, &fresh_bearer);
+    api.create_space(&req).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn hf_upload_space<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, PluginState>,
+    req: huggingface::UploadSpaceRequest,
+) -> Result<huggingface::UploadedSpaceCommit, String> {
+    let bearer = state.hf_bearer()?;
+    huggingface::validate_upload_space_request(&req, &bearer).map_err(|e| e.to_string())?;
+    let summary = huggingface::approval_summary_upload_space(&req);
+    state.request_approval(&app, "Approve Hugging Face Space Upload", &summary).await?;
+    let fresh_bearer = state.hf_bearer()?;
+    let api = huggingface::HfApi::new(&state.hf_http, &fresh_bearer);
+    api.upload_space(&req).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
