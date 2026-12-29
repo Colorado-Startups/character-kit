@@ -15,7 +15,10 @@ const OS_DESKTOP_HOME_VARIANTS: &[&str] = &[
     "Library/Application Support/Claude/claude_desktop_config.json",
     ".config/Claude/claude_desktop_config.json",
     ".copilot/mcp-config.json",
+    ".cursor/mcp.json",
+    ".gemini/config/mcp_config.json",
     ".gemini/antigravity/mcp_config.json",
+    ".codeium/windsurf/mcp_config.json",
     "Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
     ".config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
 ];
@@ -381,13 +384,19 @@ mod tests {
     #[test]
     fn parses_embedded_registry_and_desktop_config_paths() {
         let reg = ai_clients();
-        assert_eq!(reg.clients.len(), 20);
+        assert_eq!(reg.clients.len(), 23);
         assert!(find_client("boodlebox").is_some());
         assert!(find_client("chatgpt").is_some());
         assert!(find_client("claude-desktop").is_some());
         assert!(find_client("hermes").is_some());
         assert!(find_client("openclaw").is_some());
         assert!(find_client("openhands").is_some());
+        assert!(find_client("mistral-vibe").is_some());
+        assert!(find_client("kilo").is_some());
+        assert!(find_client("cline").is_some());
+        assert!(find_client("kiro").is_some());
+        assert!(find_client("cursor").is_some());
+        assert!(find_client("windsurf").is_some());
         assert!(find_client("jan").is_some());
         assert!(find_client("anythingllm").is_some());
         assert!(find_client("openbot").is_none());
@@ -400,6 +409,7 @@ mod tests {
             ".codex/config.toml",
             ".copilot/mcp-config.json",
             ".gemini/config/mcp_config.json",
+            ".gemini/settings.json",
             ".gemini/antigravity/mcp_config.json",
             ".config/devin/mcp_config.json",
             ".config/opencode/opencode.json",
@@ -407,6 +417,11 @@ mod tests {
             ".config/goose/config.yaml",
             ".hermes/config.yaml",
             ".openclaw/openclaw.json",
+            ".openhands/mcp.json",
+            ".vibe/config.toml",
+            ".config/kilo/kilo.json",
+            ".cline/data/settings/cline_mcp_settings.json",
+            ".kiro/settings/mcp.json",
             "jan/settings/mcp_config.json",
             ".lmstudio/mcp.json",
             "Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
