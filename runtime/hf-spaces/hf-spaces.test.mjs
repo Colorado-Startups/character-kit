@@ -178,6 +178,7 @@ test('rendered agent bundle passes --dry-run with no extra env vars and enforces
     sdkVersion: '5.35.0',
     mcpServer: true,
     gpuDurationSeconds: 90,
+    allowPatterns: ['*.json', 'model.safetensors'],
   });
   const readme = rendered.files.find((f) => f.path === 'README.md').content;
   assert.match(readme, /^title: "Demo: Magelin Space"$/m);
@@ -197,11 +198,27 @@ test('rendered agent bundle passes --dry-run with no extra env vars and enforces
     assert.equal(report.ok, true);
     assert.equal(report.packageId, 'character-kit-magelin');
     assert.equal(report.modelConfigured, true);
+    assert.equal(report.allowPatternsConfigured, true);
     assert.equal(report.mcpServer, true);
     assert.equal(report.gpuDurationSeconds, 90);
     assert.equal(report.licenceGatePassed, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Configured model without allowPatterns must fail --dry-run (parity with startup).
+  const missingPatterns = renderSpaceTemplate({ agent: magelin });
+  const missDir = mkdtempSync(join(tmpdir(), 'ck-hf-nopat-'));
+  try {
+    for (const file of missingPatterns.files) {
+      writeFileSync(join(missDir, file.path), file.content, 'utf8');
+    }
+    assert.throws(
+      () => execFileSync('python3', [join(missDir, 'app.py'), '--dry-run'], { encoding: 'utf8', env: { PATH: process.env.PATH }, stdio: 'pipe' }),
+      /allow_patterns/,
+    );
+  } finally {
+    rmSync(missDir, { recursive: true, force: true });
   }
 
   // Custom base packageId stays synchronized across app.py and licences.json.

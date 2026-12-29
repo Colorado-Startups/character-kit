@@ -252,6 +252,21 @@ def enforce_licence_gate(
     return combined.strip()
 
 
+def validate_download_config(
+    model_id: str,
+    allow_patterns: Optional[Sequence[str]] = None,
+) -> tuple[str, ...]:
+    """Ensures nonempty model IDs specify bounded allow_patterns or explicit full-snapshot opt-in."""
+    patterns = tuple(allow_patterns) if allow_patterns is not None else ALLOW_PATTERNS
+    if model_id.strip() and not patterns and not ALLOW_FULL_SNAPSHOT:
+        raise RuntimeError(
+            "Specify allow_patterns (or CHARACTER_KIT_ALLOW_PATTERNS) before downloading weights "
+            "so multi-variant repos do not exceed the 50 GB Space disk limit; set "
+            "CHARACTER_KIT_ALLOW_FULL_SNAPSHOT=1 only for single-variant repos."
+        )
+    return patterns
+
+
 def ensure_model_cached(
     model_id: str,
     cache_dir: Optional[str] = None,
@@ -267,13 +282,7 @@ def ensure_model_cached(
     clean_id = model_id.strip()
     if not clean_id:
         return None
-    patterns = tuple(allow_patterns) if allow_patterns is not None else ALLOW_PATTERNS
-    if not patterns and not ALLOW_FULL_SNAPSHOT:
-        raise RuntimeError(
-            "Specify allow_patterns (or CHARACTER_KIT_ALLOW_PATTERNS) before downloading weights "
-            "so multi-variant repos do not exceed the 50 GB Space disk limit; set "
-            "CHARACTER_KIT_ALLOW_FULL_SNAPSHOT=1 only for single-variant repos."
-        )
+    patterns = validate_download_config(clean_id, allow_patterns=allow_patterns)
     enforce_licence_gate(
         pkg_dir=APP_DIR,
         pkg_id=PKG_ID,
@@ -337,6 +346,7 @@ def run_dry_run() -> Dict[str, Any]:
         mode="--check",
         allow_template_placeholder=True,
     )
+    patterns = validate_download_config(MODEL_ID)
     probe_token = "hf" + "_" + "DryRunProbeToken1234567890"
     sample_redacted = redact_secrets(
         f"env={os.environ.get('HF_TOKEN', '')} literal={probe_token}"
@@ -354,6 +364,7 @@ def run_dry_run() -> Dict[str, Any]:
         "gpuDurationSeconds": GPU_DURATION_SECONDS,
         "mcpServer": MCP_SERVER_ENABLED,
         "modelConfigured": bool(MODEL_ID.strip()),
+        "allowPatternsConfigured": bool(patterns) or ALLOW_FULL_SNAPSHOT,
         "hfTokenPresent": bool(os.environ.get("HF_TOKEN")),
         "blockedWeightFiles": blocked_weights,
         "licenceGatePassed": True,
