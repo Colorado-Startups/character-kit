@@ -596,3 +596,17 @@ export {
   type DoAlarmStorageLike,
   type DoAlarmSyncAction,
 } from './alarm-scheduler.d.ts';
+
+export {
+  createPortableSql,
+  durableSql,
+  isDurableStorage,
+  isNodeDatabaseLike,
+  isPortableSql,
+  nodeSql,
+  runSqlMigrations,
+  type DurableStorage,
+  type NodeDatabaseLike,
+  type Sql,
+  type SqlValue,
+} from './sqlite.d.ts';

@@ -1,6 +1,6 @@
 {
   "name": "@colorado-startups/character-kit",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Shared native shell, setup UI, Worker runtime, and packaging utilities for Colorado Startups Hero Agent apps.",
   "license": "Apache-2.0",
   "type": "module",
@@ -24,6 +24,14 @@
     "./worker/alarm-scheduler": {
       "types": "./packages/worker/alarm-scheduler.d.ts",
       "default": "./packages/worker/alarm-scheduler.mjs"
+    },
+    "./worker/sqlite": {
+      "types": "./packages/worker/sqlite.d.ts",
+      "default": "./packages/worker/sqlite.mjs"
+    },
+    "./worker/local-mcp": {
+      "types": "./packages/worker/local-mcp.d.ts",
+      "default": "./packages/worker/local-mcp.mjs"
     },
     "./pack": {
       "types": "./packages/pack/index.d.ts",
@@ -54,6 +62,10 @@
     "./connect": {
       "types": "./packages/connect/index.d.ts",
       "default": "./packages/connect/index.mjs"
+    },
+    "./connect/local": {
+      "types": "./packages/connect/local.d.ts",
+      "default": "./packages/connect/local.mjs"
     },
     "./pin": {
       "types": "./pin/index.d.ts",
