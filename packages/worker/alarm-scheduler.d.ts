@@ -93,6 +93,7 @@ export interface DoAlarmJobRecord {
   lastIdempotencyKey: string | null;
   lastError: string | null;
   activeRunKey: string | null;
+  activeIdempotencyKey: string | null;
   leaseExpiresAtMs: number | null;
   createdAtMs: number;
   updatedAtMs: number;

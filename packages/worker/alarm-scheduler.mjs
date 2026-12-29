@@ -64,6 +64,7 @@ export const DO_ALARM_SCHEDULER_MIGRATION_STATEMENTS = Object.freeze([
     last_idempotency_key TEXT,
     last_error TEXT,
     active_run_key TEXT,
+    active_idempotency_key TEXT,
     lease_expires_at_ms INTEGER,
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL
@@ -313,6 +314,7 @@ function mapJobRow(row) {
     lastIdempotencyKey: row.last_idempotency_key ?? null,
     lastError: row.last_error ?? null,
     activeRunKey: row.active_run_key ?? null,
+    activeIdempotencyKey: row.active_idempotency_key ?? null,
     leaseExpiresAtMs: row.lease_expires_at_ms ?? null,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
@@ -335,6 +337,20 @@ function readNextAlarmCandidate(sql) {
   );
   const val = rows[0]?.next_run_at_ms;
   return typeof val === 'number' && Number.isSafeInteger(val) ? val : null;
+}
+
+function hasTable(sql, tableName) {
+  const rows = queryRows(
+    sql,
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+    tableName,
+  );
+  return rows.length > 0;
+}
+
+function readDatabaseSizeBytes(sql) {
+  const size = sql.databaseSize;
+  return typeof size === 'number' && Number.isFinite(size) && size >= 0 ? Math.ceil(size) : 0;
 }
 
 function hasActiveIdempotency(sql, key, nowMs) {
@@ -620,9 +636,9 @@ export function createDoAlarmScheduler(storage, options = {}) {
           job_id, interval_ms, next_run_at_ms, payload_json, enabled, one_shot,
           status, attempts, max_retries, base_backoff_ms, max_backoff_ms,
           custom_idempotency_key, last_run_at_ms, last_completed_at_ms,
-          last_idempotency_key, last_error, active_run_key, lease_expires_at_ms,
-          created_at_ms, updated_at_ms
-        ) VALUES (?1, ?2, ?3, ?4, 1, ?5, 'scheduled', 0, ?6, ?7, ?8, ?9, NULL, NULL, NULL, NULL, NULL, NULL, ?10, ?10)
+          last_idempotency_key, last_error, active_run_key, active_idempotency_key,
+          lease_expires_at_ms, created_at_ms, updated_at_ms
+        ) VALUES (?1, ?2, ?3, ?4, 1, ?5, 'scheduled', 0, ?6, ?7, ?8, ?9, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?10, ?10)
         ON CONFLICT(job_id) DO UPDATE SET
           interval_ms = excluded.interval_ms,
           next_run_at_ms = excluded.next_run_at_ms,
@@ -637,6 +653,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
           custom_idempotency_key = excluded.custom_idempotency_key,
           last_error = NULL,
           active_run_key = NULL,
+          active_idempotency_key = NULL,
           lease_expires_at_ms = NULL,
           updated_at_ms = excluded.updated_at_ms`,
         idCheck.jobId,
@@ -740,7 +757,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
       const existing = normalizeJobRowKeyed(storage.sql, idCheck.jobId);
       if (!existing) return null;
       storage.sql.exec(
-        'UPDATE do_alarm_jobs SET enabled = 0, active_run_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?2 WHERE job_id = ?1',
+        'UPDATE do_alarm_jobs SET enabled = 0, active_run_key = NULL, active_idempotency_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?2 WHERE job_id = ?1',
         idCheck.jobId,
         nowMs,
       );
@@ -800,6 +817,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
           last_error = ?4,
           next_run_at_ms = ?5,
           active_run_key = NULL,
+          active_idempotency_key = NULL,
           lease_expires_at_ms = NULL,
           updated_at_ms = ?6
         WHERE job_id = ?1`,
@@ -866,25 +884,74 @@ export function createDoAlarmScheduler(storage, options = {}) {
       return handlersOrCallback;
     }
     if (handlersOrCallback && typeof handlersOrCallback === 'object') {
-      if (typeof handlersOrCallback[jobId] === 'function') {
+      if (Object.hasOwn(handlersOrCallback, jobId) && typeof handlersOrCallback[jobId] === 'function') {
         return handlersOrCallback[jobId];
       }
     }
-    if (defaultHandlers && typeof defaultHandlers[jobId] === 'function') {
+    if (defaultHandlers && Object.hasOwn(defaultHandlers, jobId) && typeof defaultHandlers[jobId] === 'function') {
       return defaultHandlers[jobId];
     }
-    if (handlersOrCallback && typeof handlersOrCallback === 'object' && typeof handlersOrCallback['*'] === 'function') {
+    if (
+      handlersOrCallback
+      && typeof handlersOrCallback === 'object'
+      && Object.hasOwn(handlersOrCallback, '*')
+      && typeof handlersOrCallback['*'] === 'function'
+    ) {
       return handlersOrCallback['*'];
     }
-    if (defaultHandlers && typeof defaultHandlers['*'] === 'function') {
+    if (defaultHandlers && Object.hasOwn(defaultHandlers, '*') && typeof defaultHandlers['*'] === 'function') {
       return defaultHandlers['*'];
     }
     return null;
   }
 
   async function handleAlarm(handlersOrCallback, alarmInfo) {
-    init();
     const alarmStartedAtMs = readNowMs();
+    if (!hasTable(storage.sql, 'do_alarm_jobs')) {
+      if (budgetMode === 'sql') {
+        const headroomBytes = ledgerPageHeadroomBytes ?? DURABLE_OBJECT_SQL_LEDGER_PAGE_HEADROOM_BYTES;
+        const dbSizeBytes = readDatabaseSizeBytes(storage.sql);
+        const projectedObjectBytes = safeAdd(dbSizeBytes, headroomBytes, 'databaseSizeBytes + ledgerPageHeadroomBytes');
+        const accountGuard = evaluateDurableObjectStorageGuard({
+          accountStoredBytes: safeAdd(otherObjectsStoredBytes ?? 0, dbSizeBytes, 'otherObjectsStoredBytes + databaseSizeBytes'),
+          requestedBytes: headroomBytes,
+          ...(budgetCaps?.storageBytesCap !== undefined ? { storageBytesCap: budgetCaps.storageBytesCap } : {}),
+          now: new Date(alarmStartedAtMs),
+        });
+        if (projectedObjectBytes > perObjectStorageBytesCap || !accountGuard.allowed) {
+          const retryAfterSeconds = accountGuard.allowed ? 86_400 : accountGuard.retryAfterSeconds;
+          const retryWaitMs = Math.max(
+            safeMultiply(retryAfterSeconds, 1_000, 'retryAfterMs'),
+            minIntervalMs,
+          );
+          const deferAtMs = safeAdd(alarmStartedAtMs, retryWaitMs, 'deferAtMs');
+          await storage.setAlarm(deferAtMs);
+          return {
+            ok: false,
+            status: 429,
+            reason: 'budget_exceeded',
+            breachedMetric: 'storage_bytes',
+            retryAfterSeconds,
+            executed: [],
+            skipped: [],
+            failed: [],
+            nextAlarmAtMs: deferAtMs,
+            alarmAction: 'deferred',
+          };
+        }
+      }
+      await storage.deleteAlarm();
+      return {
+        ok: true,
+        status: 200,
+        executed: [],
+        skipped: [],
+        failed: [],
+        nextAlarmAtMs: null,
+        alarmAction: 'deleted',
+      };
+    }
+
     const dueJobs = queryRows(
       storage.sql,
       `SELECT * FROM do_alarm_jobs
@@ -991,7 +1058,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
             storage.sql.exec(
               `UPDATE do_alarm_jobs SET
                 enabled = 0, status = 'completed', custom_idempotency_key = NULL,
-                active_run_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?2
+                active_run_key = NULL, active_idempotency_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?2
               WHERE job_id = ?1`,
               row.jobId,
               checkTimeMs,
@@ -1000,7 +1067,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
             storage.sql.exec(
               `UPDATE do_alarm_jobs SET
                 next_run_at_ms = ?2, status = 'scheduled', custom_idempotency_key = NULL,
-                active_run_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?3
+                active_run_key = NULL, active_idempotency_key = NULL, lease_expires_at_ms = NULL, updated_at_ms = ?3
               WHERE job_id = ?1`,
               row.jobId,
               safeAdd(checkTimeMs, row.intervalMs, 'checkTimeMs + intervalMs'),
@@ -1011,7 +1078,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
         }
         if (
           row.status === 'running'
-          && row.activeRunKey === idempotencyKey
+          && row.activeIdempotencyKey === idempotencyKey
           && row.leaseExpiresAtMs !== null
           && row.leaseExpiresAtMs > checkTimeMs
           && !isRetry
@@ -1019,20 +1086,23 @@ export function createDoAlarmScheduler(storage, options = {}) {
           return { claim: 'in_flight', job: row, idempotencyKey };
         }
 
+        const leaseToken = crypto.randomUUID();
         storage.sql.exec(
           `UPDATE do_alarm_jobs SET
             status = 'running',
             active_run_key = ?2,
-            lease_expires_at_ms = ?3,
-            last_run_at_ms = ?4,
-            updated_at_ms = ?4
+            active_idempotency_key = ?3,
+            lease_expires_at_ms = ?4,
+            last_run_at_ms = ?5,
+            updated_at_ms = ?5
           WHERE job_id = ?1`,
           row.jobId,
+          leaseToken,
           idempotencyKey,
           safeAdd(checkTimeMs, leaseMs, 'checkTimeMs + leaseMs'),
           checkTimeMs,
         );
-        return { claim: 'claimed', job: row, idempotencyKey };
+        return { claim: 'claimed', job: row, idempotencyKey, leaseToken };
       });
 
       if (claimOutcome.claim === 'gone') {
@@ -1055,7 +1125,7 @@ export function createDoAlarmScheduler(storage, options = {}) {
         continue;
       }
 
-      const { job, idempotencyKey } = claimOutcome;
+      const { job, idempotencyKey, leaseToken } = claimOutcome;
       const handler = resolveHandler(handlersOrCallback, job.jobId);
       const startedAtMs = readNowMs();
 
@@ -1080,69 +1150,87 @@ export function createDoAlarmScheduler(storage, options = {}) {
           : safeAdd(completedAtMs, job.intervalMs, 'completedAtMs + intervalMs');
         const expiresAtMs = safeAdd(completedAtMs, idempotencyTtlMs, 'completedAtMs + idempotencyTtlMs');
 
-        storage.transactionSync(() => {
-          storage.sql.exec(
-            `INSERT INTO do_alarm_idempotency (
-              idempotency_key, job_id, scheduled_for_ms, status, completed_at_ms, expires_at_ms
-            ) VALUES (?1, ?2, ?3, 'completed', ?4, ?5)
-            ON CONFLICT(idempotency_key) DO UPDATE SET
-              status = 'completed',
-              completed_at_ms = excluded.completed_at_ms,
-              expires_at_ms = excluded.expires_at_ms`,
-            idempotencyKey,
-            job.jobId,
-            job.nextRunAtMs,
-            completedAtMs,
-            expiresAtMs,
-          );
+        const committed = storage.transactionSync(() => {
+          const updated = job.oneShot
+            ? queryRows(
+                storage.sql,
+                `UPDATE do_alarm_jobs SET
+                  enabled = 0,
+                  status = 'completed',
+                  attempts = 0,
+                  custom_idempotency_key = NULL,
+                  last_completed_at_ms = ?2,
+                  last_idempotency_key = ?3,
+                  last_error = NULL,
+                  active_run_key = NULL,
+                  active_idempotency_key = NULL,
+                  lease_expires_at_ms = NULL,
+                  updated_at_ms = ?2
+                WHERE job_id = ?1 AND active_run_key = ?4
+                RETURNING job_id`,
+                job.jobId,
+                completedAtMs,
+                idempotencyKey,
+                leaseToken,
+              )
+            : queryRows(
+                storage.sql,
+                `UPDATE do_alarm_jobs SET
+                  status = 'scheduled',
+                  attempts = 0,
+                  next_run_at_ms = ?4,
+                  custom_idempotency_key = NULL,
+                  last_completed_at_ms = ?2,
+                  last_idempotency_key = ?3,
+                  last_error = NULL,
+                  active_run_key = NULL,
+                  active_idempotency_key = NULL,
+                  lease_expires_at_ms = NULL,
+                  updated_at_ms = ?2
+                WHERE job_id = ?1 AND active_run_key = ?5
+                RETURNING job_id`,
+                job.jobId,
+                completedAtMs,
+                idempotencyKey,
+                nextRunAtMs,
+                leaseToken,
+              );
 
-          if (job.oneShot) {
+          if (updated.length > 0) {
             storage.sql.exec(
-              `UPDATE do_alarm_jobs SET
-                enabled = 0,
+              `INSERT INTO do_alarm_idempotency (
+                idempotency_key, job_id, scheduled_for_ms, status, completed_at_ms, expires_at_ms
+              ) VALUES (?1, ?2, ?3, 'completed', ?4, ?5)
+              ON CONFLICT(idempotency_key) DO UPDATE SET
                 status = 'completed',
-                attempts = 0,
-                custom_idempotency_key = NULL,
-                last_completed_at_ms = ?2,
-                last_idempotency_key = ?3,
-                last_error = NULL,
-                active_run_key = NULL,
-                lease_expires_at_ms = NULL,
-                updated_at_ms = ?2
-              WHERE job_id = ?1 AND active_run_key = ?3`,
-              job.jobId,
-              completedAtMs,
+                completed_at_ms = excluded.completed_at_ms,
+                expires_at_ms = excluded.expires_at_ms`,
               idempotencyKey,
-            );
-          } else {
-            storage.sql.exec(
-              `UPDATE do_alarm_jobs SET
-                status = 'scheduled',
-                attempts = 0,
-                next_run_at_ms = ?4,
-                custom_idempotency_key = NULL,
-                last_completed_at_ms = ?2,
-                last_idempotency_key = ?3,
-                last_error = NULL,
-                active_run_key = NULL,
-                lease_expires_at_ms = NULL,
-                updated_at_ms = ?2
-              WHERE job_id = ?1 AND active_run_key = ?3`,
               job.jobId,
+              job.nextRunAtMs,
               completedAtMs,
-              idempotencyKey,
-              nextRunAtMs,
+              expiresAtMs,
             );
+            return true;
           }
+          return false;
         });
 
-        executed.push({
-          jobId: job.jobId,
-          idempotencyKey,
-          completedAtMs,
-          nextRunAtMs,
-          result,
-        });
+        if (committed) {
+          executed.push({
+            jobId: job.jobId,
+            idempotencyKey,
+            completedAtMs,
+            nextRunAtMs,
+            result,
+          });
+        } else {
+          skipped.push({
+            jobId: job.jobId,
+            idempotencyKey,
+            reason: 'in_flight_duplicate',
+          });
+        }
       } catch (err) {
         const failedAtMs = readNowMs();
         const nextAttempts = job.attempts + 1;
@@ -1181,8 +1269,9 @@ export function createDoAlarmScheduler(storage, options = {}) {
           nextRunAtMs = safeAdd(failedAtMs, backoffMs, 'failedAtMs + backoffMs');
         }
 
-        storage.transactionSync(() => {
-          storage.sql.exec(
+        const recordedFailure = storage.transactionSync(() => {
+          const updated = queryRows(
+            storage.sql,
             `UPDATE do_alarm_jobs SET
               enabled = ?2,
               status = ?3,
@@ -1190,9 +1279,11 @@ export function createDoAlarmScheduler(storage, options = {}) {
               next_run_at_ms = ?5,
               last_error = ?6,
               active_run_key = NULL,
+              active_idempotency_key = NULL,
               lease_expires_at_ms = NULL,
               updated_at_ms = ?7
-            WHERE job_id = ?1 AND active_run_key = ?8`,
+            WHERE job_id = ?1 AND active_run_key = ?8
+            RETURNING job_id`,
             job.jobId,
             nextEnabled,
             nextStatus,
@@ -1200,28 +1291,37 @@ export function createDoAlarmScheduler(storage, options = {}) {
             nextRunAtMs,
             safeError,
             failedAtMs,
-            idempotencyKey,
+            leaseToken,
           );
+          return updated.length > 0;
         });
 
-        const failureRecord = {
-          jobId: job.jobId,
-          idempotencyKey,
-          attempt: nextAttempts,
-          maxRetries: job.maxRetries,
-          backoffMs,
-          nextRetryAtMs: deadLettered ? null : nextRunAtMs,
-          deadLettered,
-          error: safeError,
-        };
-        failed.push(failureRecord);
+        if (recordedFailure) {
+          const failureRecord = {
+            jobId: job.jobId,
+            idempotencyKey,
+            attempt: nextAttempts,
+            maxRetries: job.maxRetries,
+            backoffMs,
+            nextRetryAtMs: deadLettered ? null : nextRunAtMs,
+            deadLettered,
+            error: safeError,
+          };
+          failed.push(failureRecord);
 
-        if (onJobError) {
-          try {
-            onJobError(err, failureRecord);
-          } catch {
-            // Do not let error observer interrupt remaining scheduled jobs.
+          if (onJobError) {
+            try {
+              onJobError(err, failureRecord);
+            } catch {
+              // Do not let error observer interrupt remaining scheduled jobs.
+            }
           }
+        } else {
+          skipped.push({
+            jobId: job.jobId,
+            idempotencyKey,
+            reason: 'in_flight_duplicate',
+          });
         }
       }
     }

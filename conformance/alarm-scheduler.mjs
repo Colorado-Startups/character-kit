@@ -191,6 +191,91 @@ function countListItems(rawList) {
   return (rawList.match(/"[^"]*"|'[^']*'/g) ?? []).length;
 }
 
+function extractTomlArrayLists(cleaned, keyNames) {
+  const results = [];
+  const len = cleaned.length;
+  let i = 0;
+  let atBoundary = true;
+
+  while (i < len) {
+    const ch = cleaned[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < len) {
+        if (cleaned[i] === '\\' && quote !== "'" && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (cleaned[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      atBoundary = false;
+      continue;
+    }
+
+    if (atBoundary) {
+      let j = i;
+      while (j < len && (cleaned[j] === ' ' || cleaned[j] === '\t' || cleaned[j] === '\r')) {
+        j += 1;
+      }
+      let matched = false;
+      for (const keyName of keyNames) {
+        if (cleaned.startsWith(keyName, j)) {
+          let k = j + keyName.length;
+          while (k < len && (cleaned[k] === ' ' || cleaned[k] === '\t')) k += 1;
+          if (cleaned[k] === '=') {
+            k += 1;
+            while (k < len && (cleaned[k] === ' ' || cleaned[k] === '\t')) k += 1;
+            if (cleaned[k] === '[') {
+              const listStart = k + 1;
+              k = listStart;
+              while (k < len) {
+                const c = cleaned[k];
+                if (c === '"' || c === "'") {
+                  const q = c;
+                  k += 1;
+                  while (k < len) {
+                    if (cleaned[k] === '\\' && q !== "'" && k + 1 < len) {
+                      k += 2;
+                      continue;
+                    }
+                    if (cleaned[k] === q) {
+                      k += 1;
+                      break;
+                    }
+                    k += 1;
+                  }
+                  continue;
+                }
+                if (c === ']') {
+                  results.push(cleaned.slice(listStart, k));
+                  k += 1;
+                  break;
+                }
+                k += 1;
+              }
+              i = k;
+              atBoundary = false;
+              matched = true;
+              break;
+            }
+          }
+        }
+      }
+      if (matched) continue;
+    }
+
+    atBoundary = ch === '\n' || ch === '{' || ch === ',';
+    i += 1;
+  }
+
+  return results;
+}
+
 function verifyZeroCronWranglerConfig(rawConfig, format) {
   const text = String(rawConfig ?? '');
   const isToml = format === 'toml'
@@ -201,11 +286,11 @@ function verifyZeroCronWranglerConfig(rawConfig, format) {
   let hasSqliteClass = false;
 
   if (isToml) {
-    for (const match of cleaned.matchAll(/(?:^|[\n{,])\s*(?:triggers\s*\.\s*)?crons\s*=\s*\[([\s\S]*?)\]/g)) {
-      cronEntries += countListItems(match[1]);
+    for (const rawList of extractTomlArrayLists(cleaned, ['triggers.crons', 'crons'])) {
+      cronEntries += countListItems(rawList);
     }
-    for (const match of cleaned.matchAll(/(?:^|[\n{,])\s*new_sqlite_classes\s*=\s*\[([\s\S]*?)\]/g)) {
-      if (hasNonEmptyStringItems(match[1])) {
+    for (const rawList of extractTomlArrayLists(cleaned, ['new_sqlite_classes'])) {
+      if (hasNonEmptyStringItems(rawList)) {
         hasSqliteClass = true;
       }
     }
@@ -543,7 +628,7 @@ export async function runAlarmSchedulerConformance(options = {}) {
         idempotencyKey: inflightKey,
       });
       storage.sql.exec(
-        "UPDATE do_alarm_jobs SET status = 'running', active_run_key = ?1, lease_expires_at_ms = ?2 WHERE job_id = 'inflight'",
+        "UPDATE do_alarm_jobs SET status = 'running', active_run_key = 'stale-lease-token', active_idempotency_key = ?1, lease_expires_at_ms = ?2 WHERE job_id = 'inflight'",
         inflightKey,
         nowMs + 120_000,
       );

@@ -1678,7 +1678,7 @@ test('createDoAlarmScheduler deduplicates duplicate firings, respects in-flight 
       idempotencyKey: 'crash-key-1',
     });
     storage.sql.exec(
-      "UPDATE do_alarm_jobs SET status = 'running', active_run_key = 'crash-key-1', lease_expires_at_ms = ?1 WHERE job_id = 'crash-job'",
+      "UPDATE do_alarm_jobs SET status = 'running', active_run_key = 'stale-lease-token', active_idempotency_key = 'crash-key-1', lease_expires_at_ms = ?1 WHERE job_id = 'crash-job'",
       nowMs + 180_000,
     );
     const skipInflight = await scheduler.handleAlarm({
@@ -1726,7 +1726,8 @@ test('createDoAlarmScheduler cancels empty schedule, blocks mid-flight resurrect
         return 'cancelled-mid-flight';
       },
     });
-    assert.equal(inflight.executed.length, 1);
+    assert.equal(inflight.executed.length, 0);
+    assert.equal(inflight.skipped[0].reason, 'in_flight_duplicate');
     assert.equal(scheduler.getJob('solo'), null);
     assert.equal(inflight.alarmAction, 'deleted');
     assert.equal(await storage.getAlarm(), null);
@@ -1781,6 +1782,65 @@ test('createDoAlarmScheduler cancels empty schedule, blocks mid-flight resurrect
       () => createDoAlarmScheduler(storage, { budget: { mode: 'd1' } }),
       TypeError,
     );
+
+    // Prototype method names must never resolve as job handlers.
+    await scheduler.scheduleJob({ jobId: 'constructor', intervalMs: 60_000, startAtMs: nowMs });
+    const protoRes = await scheduler.handleAlarm({});
+    assert.equal(protoRes.ok, false);
+    assert.equal(protoRes.failed[0].error.includes('No handler registered'), true);
+
+    // Per-claim lease_token fencing: stale run reclaimed via isRetry cannot clobber reclaimed result.
+    await scheduler.scheduleJob({
+      jobId: 'fenced',
+      intervalMs: 60_000,
+      startAtMs: nowMs,
+      idempotencyKey: 'fenced-key-1',
+    });
+    let releaseStale;
+    const staleGate = new Promise((resolve) => {
+      releaseStale = resolve;
+    });
+    const stalePromise = scheduler.handleAlarm({
+      fenced: async () => {
+        await staleGate;
+        throw new Error('stale-failure');
+      },
+    });
+    // Wait a microtask for stalePromise to claim the job.
+    await Promise.resolve();
+    const reclaimedRun = await scheduler.handleAlarm(
+      { fenced: async () => 'reclaimed-ok' },
+      { isRetry: true, retryCount: 1 },
+    );
+    assert.equal(reclaimedRun.executed.length, 1);
+    releaseStale();
+    const staleResult = await stalePromise;
+    assert.equal(staleResult.failed.length, 0);
+    assert.equal(staleResult.skipped[0].reason, 'in_flight_duplicate');
+    assert.equal(scheduler.getJob('fenced').lastError, null);
+    assert.equal(scheduler.getJob('fenced').status, 'scheduled');
+
+    // Cold near-cap DO handleAlarm() fails closed with zero DDL writes.
+    const coldStorage = createSqliteDoStorageHarness({ databaseSize: 1_000 });
+    try {
+      const coldScheduler = createDoAlarmScheduler(coldStorage, {
+        now: () => nowMs,
+        budget: {
+          mode: 'sql',
+          perObjectStorageBytesCap: 2_000,
+        },
+      });
+      const coldRes = await coldScheduler.handleAlarm({});
+      assert.equal(coldRes.ok, false);
+      assert.equal(coldRes.status, 429);
+      assert.equal(coldRes.breachedMetric, 'storage_bytes');
+      const tables = coldStorage.sql
+        .exec("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .toArray();
+      assert.equal(tables.length, 0);
+    } finally {
+      coldStorage.close();
+    }
   } finally {
     storage.close();
   }
