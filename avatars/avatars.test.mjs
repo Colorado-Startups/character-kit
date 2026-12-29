@@ -16,11 +16,11 @@ const EXPECTED_IDS = [
   "calendriel",
   "gameia",
   "guildalf",
+  "knowstor",
   "leaderbeard",
   "legallas",
   "linken",
   "perkules",
-  "resourzeus",
   "webseidon",
 ];
 
@@ -62,6 +62,11 @@ test("getCharacterAvatar supports case-insensitive lookups and rejects unknown i
   assert.ok(lower);
   assert.equal(mixed, lower);
   assert.equal(lower.name, "Guildalf");
+  const knowstor = getCharacterAvatar("knowstor");
+  assert.ok(knowstor);
+  assert.equal(knowstor.name, "Knowstor");
+  assert.equal(getCharacterAvatar("resourzeus"), knowstor);
+  assert.equal(getCharacterAvatar(" Resourzeus "), knowstor);
   assert.equal(getCharacterAvatar("unknown"), undefined);
   assert.equal(getCharacterAvatar("constructor"), undefined);
   assert.equal(getCharacterAvatar("__proto__"), undefined);

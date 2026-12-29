@@ -28,11 +28,18 @@ export const CHARACTER_AVATAR_BY_ID = Object.freeze(
   ),
 );
 
+const LEGACY_AVATAR_ALIASES = Object.freeze(
+  Object.assign(Object.create(null), {
+    resourzeus: "knowstor",
+  }),
+);
+
 /**
- * Returns the avatar descriptor for a character id (case-insensitive), or undefined.
+ * Returns the avatar descriptor for a character id or legacy alias (case-insensitive), or undefined.
  */
 export function getCharacterAvatar(id) {
   if (typeof id !== "string") return undefined;
-  const key = id.trim().toLowerCase();
+  const rawKey = id.trim().toLowerCase();
+  const key = Object.hasOwn(LEGACY_AVATAR_ALIASES, rawKey) ? LEGACY_AVATAR_ALIASES[rawKey] : rawKey;
   return Object.hasOwn(CHARACTER_AVATAR_BY_ID, key) ? CHARACTER_AVATAR_BY_ID[key] : undefined;
 }
