@@ -49,7 +49,7 @@ const SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const MODEL_URL_RE = /^(?:\.?|https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.glb(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
 const POSTER_SRC_RE = /^(?:\.?|https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.(?:webp|png|avif|jpe?g)(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
-const NON_BLANK_TEXT_RE = /^[^\u0000-\u001f\u007f]*\S[^\u0000-\u001f\u007f]*$/;
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 
 const ALLOWED_KEYS = new Set([
   'schema',
@@ -210,7 +210,7 @@ function validateNpcInternal(input, prefix) {
 
   for (const [field, maxLen] of Object.entries(TEXT_FIELD_LIMITS)) {
     const val = input[field];
-    if (typeof val !== 'string' || !NON_BLANK_TEXT_RE.test(val)) {
+    if (typeof val !== 'string' || val.trim().length === 0 || CONTROL_RE.test(val)) {
       errors.push(`${fieldPrefix}${field} must be a non-empty single-line string up to ${maxLen} characters`);
       continue;
     }
