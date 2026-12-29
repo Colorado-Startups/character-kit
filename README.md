@@ -48,7 +48,7 @@ flowchart TB
 |---|---|---|
 | The standard | The rules on this page | ✅ here |
 | Family report | [`tools/family-report.mjs`](tools/family-report.mjs): the counts the kit is meant to move | ✅ here |
-| Native shell | `crates/character-kit-core` (`86` Rust tests) + `crates/tauri-plugin-character-kit` (`30` commands, `16` tests; `102` workspace Rust tests) + 3-OS `sample-app` | ✅ `v1.7.0` (localized Store price hydration + `Transaction.updates` observer) |
+| Native shell | `crates/character-kit-core` (`106` Rust tests) + `crates/tauri-plugin-character-kit` (`38` commands, `22` tests; `128` workspace Rust tests; `20` `--no-default-features` tests) + 3-OS & iOS `sample-app` | ✅ `v1.7.0+` -> `CK-4` -> `CK-8` (localized Store price hydration + `Transaction.updates`, multi-worker room deploy & PQ seed minting, optional `pq-auth` seam) |
 | Setup UI & Registry | `packages/app/` (`ipc`, `wizard`, `approve`, `quests`, `persist`, `ai-clients`, `roster`, `disconnect`), `packages/connect/` facade (atomic `0600` JSONC/TOML/YAML writer from `@colorado-startups/ai-application-connectors/connect`), `registry/` facade (`23` AI clients with locked Top `7` open / Top `7` closed featured metadata and `15` OAuth/OIDC providers from `@colorado-startups/ai-application-connectors@^0.1.0`, `23` PRC domains, `8`-domain `oss-stack.json`, `workers-ai.{json,mjs}` re-exporting `@colorado-startups/cloudflare-free-tier-guard@^1.0.0`) | ✅ `v1.5.0` -> `AAC-4` -> `CK-5` -> npmjs.org semver (`cloudflare-free-tier-guard@^1.0.0`, `post-quantum-encrypted-logins@^0.2.0`, `ai-application-connectors@^0.1.0`) |
 | Worker & Conformance | `packages/worker/` facade over `@colorado-startups/cloudflare-free-tier-guard` (`/mcp`, `agent-card.mjs`, `server-card.mjs`, gates, headers, zero-retry `createWorkersAiClient`, `artifacts.mjs`, `alarm-scheduler.mjs` `./worker/alarm-scheduler`) and `@colorado-startups/post-quantum-encrypted-logins/federation` (`federation.mjs` PQ-6 verifier `./worker/federation`), alongside Hero Agent `auth.mjs`, `mcp-apps.mjs` adapter, and pure Web Standards `stdio-server.mjs` (`./worker/stdio`), `packages/pack/` (`teammate-pack.mjs`, shared `-app` `prepare-bundle.mjs` CLI `./pack/prepare-bundle`), `conformance/` (`mcp.mjs`, `game.mjs`, `skeleton.mjs`, `federation.mjs`, `alarm-scheduler.mjs`) | ✅ `v1.5.0` -> `CK-5` -> `CK-6` -> `CK-3` -> Zero-Cron (A2A v1.0, SEP-2127 embed/quest-hook metadata, PQ-6 `ML-DSA-65`, SEP-1865 `_meta`, strict `415` JSON gate, stdio JSON-RPC framing, SQLite DO `alarm()` scheduler) |
 | Build and store | Reusable `store-build.yml` (Mac `.pkg` + Windows `x64`/`arm64` MSIX), `linux-build.yml`, `release.yml`, `bump.yml`, `sample-app.yml`, `store/templates/*`, `store/policy-check.mjs`, `tools/bump-plan.mjs` | ✅ `v1.7.0` (opt-in `network.server` policy + `LSApplicationCategoryType` check) |
@@ -65,6 +65,15 @@ flowchart TB
 | Bundle & deploy bindings | `ArtifactsBinding` normalization (`metadata.artifacts` and `metadata.bindings` -> upload API `{ type: "artifacts", name, namespace }`), collision checks, and `cf_deploy` Wax Seal summary support | [`crates/character-kit-core/src/bundle.rs`](crates/character-kit-core/src/bundle.rs), [`crates/tauri-plugin-character-kit/src/commands.rs`](crates/tauri-plugin-character-kit/src/commands.rs) |
 | Worker binding helpers | `@colorado-startups/character-kit/worker/artifacts` facade over `@colorado-startups/cloudflare-free-tier-guard/artifacts` (atomic D1 ops reservation, numeric error codes, `Symbol.dispose` cleanup, dropped `create()` initial token, zero module-scope caching) | [`packages/worker/artifacts.mjs`](packages/worker/artifacts.mjs) |
 | Scaffold opt-in | `artifacts: { enabled, binding, namespace }` blueprint field emitting Wrangler `artifacts` config and `ARTIFACTS_CONFIG` only when enabled | [`packages/scaffold/schema.mjs`](packages/scaffold/schema.mjs), [`packages/scaffold/templates.mjs`](packages/scaffold/templates.mjs) |
+
+### Multi-Worker Room Deploy & PQ Secret Minting (`CK-8`)
+
+| Surface | Details | Where |
+|---|---|---|
+| KV, zone, domain & route primitives | `ensure_kv_namespace()` (`400`/`409` + `10014` race recovery), `find_zone_for_hostname()`, `attach_custom_domain()`, `ensure_worker_route()`, `script_secret_names()`, and `check_free_plan_limits_multi()` | [`crates/character-kit-core/src/cloudflare.rs`](crates/character-kit-core/src/cloudflare.rs) |
+| KV binding normalization | `KvBinding`, `UploadBindings`, and `Bundle::form_with()` placeholder filling with conflict and collision checks | [`crates/character-kit-core/src/bundle.rs`](crates/character-kit-core/src/bundle.rs) |
+| Room orchestration & native PQ minting | `RoomDeployPlan`, `preflight_room_deploy()`, `execute_room_deploy_approved()`, `deploy_room_with_approval()`, and native `Zeroizing` `RoomSecretBundle` (`PQ_SIGNING_SEED_V2`, `PQ_KEM_PRIVATE_SEED_V1`, `PASSWORD_PEPPER`, `PQ_VERIFY_KEYS_V2` never logged or returned to WebView) with stale-approval pre-mutation revalidation | [`crates/character-kit-core/src/room_deploy.rs`](crates/character-kit-core/src/room_deploy.rs) |
+| Tauri command & optional `pq-auth` seam | `cf_deploy_room` (`38` commands total), `PluginState.room_deploy_lock`, optional `pq-auth` Cargo feature (`default = ["pq-auth"]`, stubbed under `--no-default-features`), and `pqAuthSeam` native runtime wiring | [`crates/tauri-plugin-character-kit/src/commands.rs`](crates/tauri-plugin-character-kit/src/commands.rs), [`crates/tauri-plugin-character-kit/src/state.rs`](crates/tauri-plugin-character-kit/src/state.rs), [`packages/app/ipc.mjs`](packages/app/ipc.mjs), [`packages/app/index.d.ts`](packages/app/index.d.ts) |
 
 ### Shared SQLite Durable Object Alarm Scheduler (Zero-Cron Standard)
 
@@ -310,14 +319,14 @@ Every app calls the same native commands.
 |---|---|
 | Secrets | `secret_has` · `secret_set` · `secret_delete` · `secret_clear_all` · `secret_get` (a small readable subset only) |
 | Approval | `approve_ready` returns the payload and its digest · `approve_answer` takes the answer and the digest |
-| Cloudflare | `cf_connect` · `cf_disconnect` · `cf_accounts` · `cf_deploy` · `cf_set_secrets` · `cf_remove` |
+| Cloudflare | `cf_connect` · `cf_disconnect` · `cf_accounts` · `cf_deploy` · `cf_deploy_room` · `cf_set_secrets` · `cf_remove` |
 | GitHub | `gh_device_start` · `gh_device_poll` · `gh_disconnect` · `gh_orgs` · `gh_create_repo` |
 | Other sign-ins | `oauth_loopback_start` · `oauth_loopback_wait` |
 | Web and files | `http_request` (fixed host list) · `fetch_public_https` · `save_download` |
 | Progress | `state_load` · `state_save` |
 | Entitlements | `iap_catalog` · `iap_entitlements` · `iap_purchase` · `iap_restore` |
 | Direct Desk | `character_desk_chat` (requires explicit `5.1.2(i)` consent for cloud BYOK; loopback Ollama at `127.0.0.1`) |
-| Post-Quantum Auth & Passkeys | `pq_auth_start_login` · `pq_auth_session_status` · `pq_auth_logout` · `pq_auth_fetch_authenticated` · `pq_passkey_available` · `pq_passkey_register` · `pq_passkey_authenticate` (`pq-auth-native` / `pq-auth-tauri` `v0.2.0`; desktop loopback PKCE; iOS `ASWebAuthenticationSession` & `ASAuthorizationController` + Protected Data Store) |
+| Post-Quantum Auth & Passkeys | `pq_auth_start_login` · `pq_auth_session_status` · `pq_auth_logout` · `pq_auth_fetch_authenticated` · `pq_passkey_available` · `pq_passkey_register` · `pq_passkey_authenticate` (`pq-auth-native` / `pq-auth-tauri` `v0.2.0` behind optional `pq-auth` Cargo feature, `default = ["pq-auth"]`, stubbed under `--no-default-features`; `cf_deploy_room` `pqAuthSeam` native wiring; desktop loopback PKCE; iOS `ASWebAuthenticationSession` & `ASAuthorizationController` + Protected Data Store) |
 
 ### One AI-client list
 
