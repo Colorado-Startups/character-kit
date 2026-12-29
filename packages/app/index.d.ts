@@ -43,13 +43,34 @@ export interface CfDeployRequest {
   bundleKey?: string | null;
 }
 
+export type AttachedTarget =
+  | {
+      kind: 'custom-domain';
+      id: string;
+      zone_id: string;
+      zone_name?: string | null;
+      hostname: string;
+      service: string;
+      environment?: string | null;
+    }
+  | {
+      kind: 'route';
+      id: string;
+      pattern: string;
+      script?: string | null;
+    };
+
+export type MobileAuthCallback =
+  | { mode: 'universal_link'; redirect_uri: string }
+  | { mode: 'custom_scheme'; scheme: string; redirect_uri: string };
+
 export interface CfDeployResult {
   accountId: string;
   scriptName: string;
   workerUrl: string;
   d1Id?: string | null;
   kvNamespaces?: ProvisionedKv[];
-  attachment?: Record<string, unknown> | null;
+  attachment?: AttachedTarget | null;
   workersAiBinding?: string | null;
   appliedSecrets: string[];
 }
@@ -77,6 +98,7 @@ export interface RoomPqAuthSeamRequest {
   tokenUrl?: string | null;
   audience?: string | null;
   allowedOrigins?: string[];
+  mobileCallback?: MobileAuthCallback | null;
   prefersEphemeralSession?: boolean;
   passkeyRpId?: string | null;
 }
@@ -91,6 +113,7 @@ export interface CfRoomDeployRequest {
   mcp: CfRoomWorkerRequest;
   backup?: CfRoomWorkerRequest | null;
   mintPqSecrets?: boolean;
+  rotatePqSecrets?: boolean;
   signingKid?: string | null;
   kemKid?: string | null;
   pqAuthSeam?: RoomPqAuthSeamRequest | null;
@@ -101,7 +124,7 @@ export interface RoomWorkerOutcome {
   scriptName: string;
   workerUrl: string | null;
   workersDevUrl: string | null;
-  attachment: Record<string, unknown> | null;
+  attachment: AttachedTarget | null;
   workersAiBinding: string | null;
   artifactsBindings: Array<{ name: string; namespace: string }>;
   kvBindings: Array<{ name: string; namespace_id: string }>;

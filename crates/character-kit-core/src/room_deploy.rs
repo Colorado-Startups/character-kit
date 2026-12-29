@@ -162,7 +162,7 @@ impl RoomSecretBundle {
         getrandom::fill(pepper.as_mut()).map_err(|e| DeployError::Local(e.to_string()))?;
         let s_kid = signing_kid.unwrap_or(DEFAULT_SIGNING_KID);
         let k_kid = kem_kid.unwrap_or(DEFAULT_KEM_KID);
-        Self::from_raw_seeds(*signing_seed, *kem_seed, *pepper, s_kid, k_kid)
+        Self::from_zeroizing_seeds(&signing_seed, &kem_seed, &pepper, s_kid, k_kid)
     }
 
     /// Constructs a [`RoomSecretBundle`] deterministically from raw seed bytes (zeroized on drop).
@@ -176,6 +176,16 @@ impl RoomSecretBundle {
         let signing_seed = Zeroizing::new(signing_seed);
         let kem_seed = Zeroizing::new(kem_seed);
         let pepper = Zeroizing::new(pepper);
+        Self::from_zeroizing_seeds(&signing_seed, &kem_seed, &pepper, signing_kid, kem_kid)
+    }
+
+    fn from_zeroizing_seeds(
+        signing_seed: &Zeroizing<[u8; 32]>,
+        kem_seed: &Zeroizing<[u8; 64]>,
+        pepper: &Zeroizing<[u8; 32]>,
+        signing_kid: &str,
+        kem_kid: &str,
+    ) -> Result<Self, DeployError> {
         let clean_signing_kid = validate_pq_kid(signing_kid)?;
         let clean_kem_kid = validate_pq_kid(kem_kid)?;
 
@@ -183,8 +193,8 @@ impl RoomSecretBundle {
         let kem_private_seed_v1 = Zeroizing::new(URL_SAFE_NO_PAD.encode(kem_seed.as_slice()));
         let password_pepper = Zeroizing::new(URL_SAFE_NO_PAD.encode(pepper.as_slice()));
 
-        let seed = Seed::from(*signing_seed);
-        let signing_key = SigningKey::<MlDsa65>::from_seed(&seed);
+        let seed: &Seed = (&**signing_seed).into();
+        let signing_key = SigningKey::<MlDsa65>::from_seed(seed);
         let encoded_pub = signing_key.verifying_key().encode();
         let pub_bytes = encoded_pub.as_slice();
         let verify_key_sha256 = sha256_hex(pub_bytes);
@@ -333,6 +343,7 @@ pub struct RoomDeployPlan<'a> {
     pub mcp: RoomWorkerPlan<'a>,
     pub backup: Option<RoomWorkerPlan<'a>>,
     pub mint_pq_secrets: bool,
+    pub rotate_pq_secrets: bool,
     pub signing_kid: Option<String>,
     pub kem_kid: Option<String>,
     pub health_tries: u32,
@@ -428,6 +439,7 @@ pub struct PreparedRoomDeploy<'a> {
     d1_name: Option<String>,
     kv_namespaces: Vec<RoomKvSpec>,
     r2_buckets: Vec<String>,
+    combined_migrations: Vec<crate::cloudflare::D1Migration>,
     workers: Vec<PreparedWorker<'a>>,
     mint_pq_secrets: bool,
     signing_kid: String,
@@ -436,6 +448,13 @@ pub struct PreparedRoomDeploy<'a> {
     health_gap: Duration,
     /// Web-safe JSON approval summary covered by the SHA-256 [`ApprovalGate`] digest.
     pub summary: Value,
+}
+
+impl PreparedRoomDeploy<'_> {
+    /// Returns whether execution will mint fresh post-quantum secrets (vs preserving existing).
+    pub fn will_mint_pq_secrets(&self) -> bool {
+        self.mint_pq_secrets
+    }
 }
 
 fn resolve_worker_ai(
@@ -473,7 +492,11 @@ fn resolve_worker_artifacts(
     Ok(resolved)
 }
 
-fn route_url_if_non_wildcard(pattern: &str) -> Option<String> {
+/// Derives a reachable HTTPS public URL from a route pattern when the host has no wildcard.
+/// Preserves non-wildcard path prefixes (`mcp.example.org/*` -> `https://mcp.example.org`,
+/// `api.example.org/mcp/*` -> `https://api.example.org/mcp`, `api.example.org/v1` ->
+/// `https://api.example.org/v1`).
+pub fn route_url_if_non_wildcard(pattern: &str) -> Option<String> {
     let trimmed = pattern.trim();
     let (host_part, path_part) = match trimmed.split_once('/') {
         Some((h, p)) => (h, Some(p)),
@@ -482,15 +505,58 @@ fn route_url_if_non_wildcard(pattern: &str) -> Option<String> {
     if host_part.contains('*') {
         return None;
     }
-    if let Some(p) = path_part
-        && p.contains('*')
-    {
-        return Some(format!("https://{host_part}"));
+    if let Some(p) = path_part {
+        let prefix = p.split('*').next().unwrap_or("").trim_end_matches('/');
+        if prefix.is_empty() {
+            Some(format!("https://{host_part}"))
+        } else {
+            Some(format!("https://{host_part}/{prefix}"))
+        }
+    } else {
+        Some(format!("https://{trimmed}"))
     }
-    Some(format!("https://{trimmed}"))
 }
 
-fn normalize_attachment(
+/// Returns `https://{host}` for a route pattern when the host has no wildcard.
+/// Use this as the base origin for [`wait_for_health`] so absolute `health_path` values are not
+/// double-prefixed onto exact route paths.
+pub fn route_origin_if_non_wildcard(pattern: &str) -> Option<String> {
+    let trimmed = pattern.trim();
+    let host_part = trimmed.split('/').next().unwrap_or(trimmed);
+    if host_part.is_empty() || host_part.contains('*') {
+        return None;
+    }
+    Some(format!("https://{host_part}"))
+}
+
+/// Returns whether a validated Worker route `pattern` covers an absolute `health_path`
+/// (starting with `/`). Wildcard-host routes return `false`.
+pub fn route_covers_path(pattern: &str, health_path: &str) -> bool {
+    let trimmed = pattern.trim();
+    let (host_part, path_part) = match trimmed.split_once('/') {
+        Some((h, p)) => (h, Some(p)),
+        None => (trimmed, None),
+    };
+    if host_part.contains('*') {
+        return false;
+    }
+    let Some(raw_path) = path_part else {
+        return true;
+    };
+    let route_path = format!("/{raw_path}");
+    if route_path == "/*" {
+        return true;
+    }
+    if let Some(prefix) = route_path.split_once('*').map(|(p, _)| p) {
+        health_path.starts_with(prefix)
+    } else {
+        health_path == route_path
+    }
+}
+
+/// Validates and normalizes an optional [`WorkerAttachment`], returning the base hostname needed
+/// for Cloudflare zone lookup.
+pub fn normalize_attachment(
     attachment: Option<&WorkerAttachment>,
 ) -> Result<(Option<WorkerAttachment>, Option<String>), DeployError> {
     let Some(att) = attachment else {
@@ -539,12 +605,71 @@ fn normalize_attachment(
     }
 }
 
+fn validate_fixed_d1_uuids(
+    bundle: &Bundle,
+    script_name: &str,
+    expected_uuid: Option<&str>,
+) -> Result<(), DeployError> {
+    let check_value = |val: Option<&Value>| -> Result<(), DeployError> {
+        let Some(raw) = val.and_then(Value::as_str) else {
+            return Ok(());
+        };
+        if let Ok(valid_uuid) = crate::cloudflare::validate_d1_database_id(raw) {
+            match expected_uuid {
+                Some(want) if valid_uuid.eq_ignore_ascii_case(want) => {}
+                Some(want) => {
+                    return Err(DeployError::Local(format!(
+                        "Worker {script_name} bundle hardcodes D1 UUID {valid_uuid}, conflicting with room D1 {want}"
+                    )));
+                }
+                None => {
+                    return Err(DeployError::Local(format!(
+                        "Worker {script_name} bundle hardcodes D1 UUID {valid_uuid}, conflicting with newly provisioned room D1"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    };
+    if let Some(bindings) = bundle.metadata.get("bindings").and_then(Value::as_array) {
+        for item in bindings {
+            if item.get("type").and_then(Value::as_str) == Some("d1") {
+                check_value(item.get("id"))?;
+            }
+        }
+    }
+    if let Some(dbs) = bundle.metadata.get("d1_databases").and_then(Value::as_array) {
+        for db in dbs {
+            check_value(db.get("database_id").or_else(|| db.get("id")))?;
+        }
+    }
+    Ok(())
+}
+
 /// Validates every input, pre-checks bundle upload forms, resolves account/zone/quota state, and
 /// builds a secret-free approval summary before any mutating Cloudflare request runs.
 pub async fn preflight_room_deploy<'a>(
     api: &Api<'_>,
     plan: &'a RoomDeployPlan<'a>,
 ) -> Result<PreparedRoomDeploy<'a>, DeployError> {
+    if plan.web.role != RoomWorkerRole::Web {
+        return Err(DeployError::Local(String::from(
+            "plan.web must have role RoomWorkerRole::Web",
+        )));
+    }
+    if plan.mcp.role != RoomWorkerRole::Mcp {
+        return Err(DeployError::Local(String::from(
+            "plan.mcp must have role RoomWorkerRole::Mcp",
+        )));
+    }
+    if let Some(ref backup) = plan.backup
+        && backup.role != RoomWorkerRole::Backup
+    {
+        return Err(DeployError::Local(String::from(
+            "plan.backup must have role RoomWorkerRole::Backup",
+        )));
+    }
+
     let acct = validate_account_id(&plan.account_id)?.to_owned();
     let d1_name = plan.d1_name.as_deref().map(validate_d1_name).transpose()?;
     let signing_kid = validate_pq_kid(plan.signing_kid.as_deref().unwrap_or(DEFAULT_SIGNING_KID))?;
@@ -580,6 +705,11 @@ pub async fn preflight_room_deploy<'a>(
     }
 
     let mut seen_scripts = HashSet::new();
+    let mut seen_custom_domains = HashSet::new();
+    let mut seen_routes = HashSet::new();
+    let mut seen_migrations: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut combined_migrations = Vec::new();
     let mut prepared_workers = Vec::with_capacity(worker_plans.len());
     let mut total_adding_crons = 0usize;
     let mut any_ai = false;
@@ -591,7 +721,6 @@ pub async fn preflight_room_deploy<'a>(
                 "Duplicate Worker script name in room plan: {script_name}"
             )));
         }
-        wplan.bundle.verify().map_err(|e| DeployError::Local(e.to_string()))?;
         let workers_ai_binding =
             resolve_worker_ai(wplan.bundle, wplan.workers_ai_binding.as_deref())?;
         if workers_ai_binding.is_some() {
@@ -637,7 +766,7 @@ pub async fn preflight_room_deploy<'a>(
             Vec::new()
         };
 
-        // Pre-validate upload metadata and multipart body with placeholder IDs before approval.
+        // Pre-validate upload metadata, module/migration hashes, and multipart body before approval.
         let preflight_d1 =
             if wplan.bind_d1 && d1_name.is_some() { Some(PLACEHOLDER_D1_UUID) } else { None };
         wplan
@@ -650,7 +779,42 @@ pub async fn preflight_room_deploy<'a>(
             })
             .map_err(|e| DeployError::Local(e.to_string()))?;
 
+        // Build validated deduplicated migration plan and reject same-name SQL conflicts.
+        if wplan.bind_d1 && d1_name.is_some() {
+            for mig in &wplan.bundle.migrations {
+                let norm_hash = mig.sha256.to_ascii_lowercase();
+                if let Some(existing_hash) = seen_migrations.get(&mig.name) {
+                    if existing_hash != &norm_hash {
+                        return Err(DeployError::Local(format!(
+                            "Conflicting D1 migration {} across room bundles",
+                            mig.name
+                        )));
+                    }
+                } else {
+                    seen_migrations.insert(mig.name.clone(), norm_hash);
+                    combined_migrations.push(crate::cloudflare::D1Migration {
+                        name: mig.name.clone(),
+                        sql: mig.sql.clone(),
+                    });
+                }
+            }
+        }
+
         let (attachment, host_for_zone) = normalize_attachment(wplan.attachment.as_ref())?;
+        if !wplan.skip_health_check && !wplan.enable_workers_dev {
+            let has_probe_target = match attachment.as_ref() {
+                Some(WorkerAttachment::CustomDomain { .. }) => true,
+                Some(WorkerAttachment::Route { pattern, .. }) => {
+                    route_covers_path(pattern, &health_path)
+                }
+                None => false,
+            };
+            if !has_probe_target {
+                return Err(DeployError::Local(format!(
+                    "Worker {script_name} has no reachable HTTPS URL covering {health_path} for health check"
+                )));
+            }
+        }
         let explicit_zone = match attachment.as_ref() {
             Some(WorkerAttachment::CustomDomain { zone_id, .. })
             | Some(WorkerAttachment::Route { zone_id, .. }) => zone_id.clone(),
@@ -666,6 +830,26 @@ pub async fn preflight_room_deploy<'a>(
             }
             (None, None) => None,
         };
+
+        match attachment.as_ref() {
+            Some(WorkerAttachment::CustomDomain { hostname, .. }) => {
+                if !seen_custom_domains.insert(hostname.clone()) {
+                    return Err(DeployError::Local(format!(
+                        "Duplicate custom domain {hostname} across room workers"
+                    )));
+                }
+            }
+            Some(WorkerAttachment::Route { pattern, .. }) => {
+                if let Some(ref zid) = resolved_zone_id
+                    && !seen_routes.insert((zid.clone(), pattern.clone()))
+                {
+                    return Err(DeployError::Local(format!(
+                        "Duplicate route pattern {pattern} in zone {zid} across room workers"
+                    )));
+                }
+            }
+            None => {}
+        }
 
         let replaces_existing = api.script_exists(&acct, &script_name).await?;
         total_adding_crons = total_adding_crons.saturating_add(wplan.adding_crons);
@@ -683,11 +867,60 @@ pub async fn preflight_room_deploy<'a>(
             generated_kinds,
         });
     }
+    combined_migrations.sort_by(|a, b| a.name.cmp(&b.name));
 
     let existing_d1 = match d1_name.as_deref() {
         Some(name) => api.find_d1(&acct, name).await?,
         None => None,
     };
+    if d1_name.is_some() {
+        let expected_uuid = existing_d1.as_ref().map(|d| d.uuid.as_str());
+        for w in &prepared_workers {
+            if w.plan.bind_d1 {
+                validate_fixed_d1_uuids(w.plan.bundle, &w.script_name, expected_uuid)?;
+            }
+        }
+    }
+
+    // Preserve existing PQ secrets on code-only redeploys unless rotate_pq_secrets is true.
+    let mut preserving_existing_pq_secrets = false;
+    let will_mint_pq_secrets = if plan.mint_pq_secrets {
+        let secret_workers: Vec<&PreparedWorker<'_>> =
+            prepared_workers.iter().filter(|w| !w.generated_kinds.is_empty()).collect();
+        let any_existing = secret_workers.iter().any(|w| w.replaces_existing);
+        let any_new = secret_workers.iter().any(|w| !w.replaces_existing);
+        if !any_existing || plan.rotate_pq_secrets {
+            true
+        } else if any_new {
+            return Err(DeployError::Local(String::from(
+                "Mixed existing and new Workers need PQ secrets; pass rotatePqSecrets: true to rotate all or mintPqSecrets: false to preserve existing secrets",
+            )));
+        } else {
+            preserving_existing_pq_secrets = true;
+            false
+        }
+    } else {
+        false
+    };
+
+    if will_mint_pq_secrets {
+        for w in &prepared_workers {
+            for (name, _) in &w.plan.extra_secrets {
+                let clean = name.trim();
+                if w.generated_kinds.iter().any(|k| k.as_str() == clean) {
+                    return Err(DeployError::Local(format!(
+                        "Worker {} cannot pass extra_secret {clean} when mintPqSecrets generates it",
+                        w.script_name
+                    )));
+                }
+            }
+        }
+    } else {
+        for w in &mut prepared_workers {
+            w.generated_kinds.clear();
+        }
+    }
+
     let adding_d1 = usize::from(d1_name.is_some() && existing_d1.is_none());
     let adding_workers = prepared_workers.iter().filter(|w| !w.replaces_existing).count();
 
@@ -706,6 +939,14 @@ pub async fn preflight_room_deploy<'a>(
         .await?;
     if any_ai {
         limits.warnings.push(String::from(WORKERS_AI_BILLING_NOTE));
+    }
+    if will_mint_pq_secrets
+        && plan.rotate_pq_secrets
+        && prepared_workers.iter().any(|w| w.replaces_existing)
+    {
+        limits.warnings.push(String::from(
+            "Rotating PQ secrets (PASSWORD_PEPPER, ML-DSA-65 seed, ML-KEM-768 seed) will invalidate existing passwords, sessions, and TOTP envelopes",
+        ));
     }
 
     let workers_summary: Vec<Value> = prepared_workers
@@ -748,9 +989,11 @@ pub async fn preflight_room_deploy<'a>(
         "reusesExistingD1": existing_d1.is_some(),
         "kvNamespaces": existing_kvs,
         "r2Buckets": r2_buckets,
-        "mintPqSecrets": plan.mint_pq_secrets,
-        "signingKid": if plan.mint_pq_secrets { Some(&signing_kid) } else { None },
-        "kemKid": if plan.mint_pq_secrets { Some(&kem_kid) } else { None },
+        "mintPqSecrets": will_mint_pq_secrets,
+        "rotatePqSecrets": plan.rotate_pq_secrets,
+        "preservingExistingPqSecrets": preserving_existing_pq_secrets,
+        "signingKid": if will_mint_pq_secrets { Some(&signing_kid) } else { None },
+        "kemKid": if will_mint_pq_secrets { Some(&kem_kid) } else { None },
         "workers": workers_summary,
         "warnings": limits.warnings,
     });
@@ -760,8 +1003,9 @@ pub async fn preflight_room_deploy<'a>(
         d1_name,
         kv_namespaces,
         r2_buckets,
+        combined_migrations,
         workers: prepared_workers,
-        mint_pq_secrets: plan.mint_pq_secrets,
+        mint_pq_secrets: will_mint_pq_secrets,
         signing_kid,
         kem_kid,
         health_tries: plan.health_tries.max(1),
@@ -799,24 +1043,11 @@ pub async fn execute_room_deploy_approved(
         provisioned_r2.push(ensured);
     }
 
-    // Apply deduplicated ordered D1 migrations once across the room.
-    if let Some(ref uuid) = d1_id {
-        let mut combined_migrations = Vec::new();
-        let mut seen_names = HashSet::new();
-        for w in &prepared.workers {
-            if !w.plan.bind_d1 {
-                continue;
-            }
-            for mig in w.plan.bundle.migration_plan() {
-                if seen_names.insert(mig.name.clone()) {
-                    combined_migrations.push(mig);
-                }
-            }
-        }
-        combined_migrations.sort_by(|a, b| a.name.cmp(&b.name));
-        if !combined_migrations.is_empty() {
-            api.apply_d1_migrations(acct, uuid, &combined_migrations).await?;
-        }
+    // Apply pre-validated, deduplicated ordered D1 migrations once across the room.
+    if let Some(ref uuid) = d1_id
+        && !prepared.combined_migrations.is_empty()
+    {
+        api.apply_d1_migrations(acct, uuid, &prepared.combined_migrations).await?;
     }
 
     let minted_secrets = if prepared.mint_pq_secrets {
@@ -828,6 +1059,7 @@ pub async fn execute_room_deploy_approved(
     let mut web_outcome = None;
     let mut mcp_outcome = None;
     let mut backup_outcome = None;
+    let mut uploaded_any = false;
 
     for w in prepared.workers {
         let kv_bindings: Vec<KvBinding> = w
@@ -852,7 +1084,10 @@ pub async fn execute_room_deploy_approved(
             })
             .map_err(|e| DeployError::Local(e.to_string()))?;
 
-        api.upload_script(acct, &w.script_name, &content_type, body).await?;
+        if let Err(err) = api.upload_script(acct, &w.script_name, &content_type, body).await {
+            return Err(if uploaded_any { half_done("worker-upload")(err) } else { err });
+        }
+        uploaded_any = true;
 
         let mut pair_refs: Vec<(&str, &str)> = Vec::new();
         for (k, v) in &w.plan.extra_secrets {
@@ -915,12 +1150,21 @@ pub async fn execute_room_deploy_approved(
         }
         .or_else(|| workers_dev_url.clone());
 
+        let health_base_origin = match attached.as_ref() {
+            Some(AttachedTarget::CustomDomain(d)) => Some(format!("https://{}", d.hostname)),
+            Some(AttachedTarget::Route(r)) if route_covers_path(&r.pattern, &w.health_path) => {
+                route_origin_if_non_wildcard(&r.pattern)
+            }
+            _ => None,
+        }
+        .or_else(|| workers_dev_url.clone());
+
         if !w.plan.skip_health_check
-            && let Some(ref url) = primary_url
+            && let Some(ref origin) = health_base_origin
         {
             wait_for_health(
                 api.http,
-                url,
+                origin,
                 &w.health_path,
                 None,
                 prepared.health_tries,
@@ -1230,6 +1474,285 @@ mod tests {
         let r1 = RoomSecretBundle::generate(None, None).unwrap();
         let r2 = RoomSecretBundle::generate(None, None).unwrap();
         assert_ne!(r1.metadata().verify_key_sha256, r2.metadata().verify_key_sha256);
+
+        // Route URL, origin, and path coverage helpers.
+        assert_eq!(
+            route_url_if_non_wildcard("api.example.org/mcp/*").as_deref(),
+            Some("https://api.example.org/mcp")
+        );
+        assert_eq!(
+            route_url_if_non_wildcard("api.example.org/v1").as_deref(),
+            Some("https://api.example.org/v1")
+        );
+        assert_eq!(
+            route_url_if_non_wildcard("mcp.example.org/*").as_deref(),
+            Some("https://mcp.example.org")
+        );
+        assert_eq!(route_url_if_non_wildcard("*.example.org/*"), None);
+        assert_eq!(
+            route_origin_if_non_wildcard("mcp.example.org/mcp").as_deref(),
+            Some("https://mcp.example.org")
+        );
+        assert!(route_covers_path("mcp.example.org/mcp", "/mcp"));
+        assert!(!route_covers_path("mcp.example.org/mcp", "/api/health"));
+        assert!(route_covers_path("mcp.example.org/api/*", "/api/health"));
+        assert!(!route_covers_path("mcp.example.org/api/*", "/other"));
+        assert!(route_covers_path("mcp.example.org/*", "/anything"));
+        assert!(!route_covers_path("*.example.org/*", "/health"));
+    }
+
+    #[test]
+    fn preflight_rejects_swapped_roles_conflicts_and_preserves_secrets_on_redeploy() {
+        run(async {
+            let mig_a = MigrationFile {
+                name: String::from("0001_init.sql"),
+                sql: String::from("CREATE TABLE a (id INT);"),
+                sha256: sha256_hex(b"CREATE TABLE a (id INT);"),
+            };
+            let mig_b = MigrationFile {
+                name: String::from("0001_init.sql"),
+                sql: String::from("CREATE TABLE b (id INT);"),
+                sha256: sha256_hex(b"CREATE TABLE b (id INT);"),
+            };
+            let b_a = test_bundle("web", vec![mig_a], json!({}));
+            let b_b = test_bundle("mcp", vec![mig_b], json!({}));
+            let empty_b = test_bundle("empty", Vec::new(), json!({}));
+            let fixed_d1_b = test_bundle(
+                "fixed",
+                Vec::new(),
+                json!({ "d1_databases": [{ "binding": "DB", "database_id": "99999999-8888-4777-8666-555555555555" }] }),
+            );
+            let http = reqwest::Client::new();
+            let dead_api = fast_api(&http, "http://127.0.0.1:9");
+
+            let base_worker = |role, name: &str, bundle| RoomWorkerPlan {
+                role,
+                script_name: name.to_owned(),
+                bundle,
+                bind_d1: false,
+                kv_binding_names: Vec::new(),
+                workers_ai_binding: None,
+                artifacts_bindings: Vec::new(),
+                attachment: None,
+                enable_workers_dev: true,
+                health_path: None,
+                skip_health_check: true,
+                extra_secrets: Vec::new(),
+                generated_secrets: None,
+                adding_crons: 0,
+            };
+
+            // 1. Swapped roles rejected before any network call.
+            let swapped = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: base_worker(RoomWorkerRole::Mcp, "room-web", &empty_b),
+                mcp: base_worker(RoomWorkerRole::Web, "room-mcp", &empty_b),
+                backup: None,
+                mint_pq_secrets: true,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            assert!(matches!(
+                preflight_room_deploy(&dead_api, &swapped).await,
+                Err(DeployError::Local(_))
+            ));
+
+            // 2. Conflicting D1 migration SQL rejected before approval.
+            let (base_mig, _, h_mig) = mock_server(vec![MockReply::json(
+                "404 Not Found",
+                r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+            )])
+            .await;
+            let mig_api = fast_api(&http, &base_mig);
+            let mut web_mig = base_worker(RoomWorkerRole::Web, "room-web", &b_a);
+            web_mig.bind_d1 = true;
+            let mut mcp_mig = base_worker(RoomWorkerRole::Mcp, "room-mcp", &b_b);
+            mcp_mig.bind_d1 = true;
+            let mig_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: Some(String::from("room_db")),
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: web_mig,
+                mcp: mcp_mig,
+                backup: None,
+                mint_pq_secrets: false,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            assert!(matches!(
+                preflight_room_deploy(&mig_api, &mig_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("Conflicting D1 migration")
+            ));
+            h_mig.await.unwrap();
+
+            // 3. Duplicate route in same zone rejected before approval.
+            let mut web_rt = base_worker(RoomWorkerRole::Web, "room-web", &empty_b);
+            web_rt.attachment = Some(WorkerAttachment::Route {
+                pattern: String::from("room.example.org/*"),
+                zone_id: Some(ZONE_ID.to_owned()),
+            });
+            let mut mcp_rt = base_worker(RoomWorkerRole::Mcp, "room-mcp", &empty_b);
+            mcp_rt.attachment = Some(WorkerAttachment::Route {
+                pattern: String::from("room.example.org/*"),
+                zone_id: Some(ZONE_ID.to_owned()),
+            });
+            let dup_route_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: web_rt,
+                mcp: mcp_rt,
+                backup: None,
+                mint_pq_secrets: false,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            let (base_dup, _, h_dup) = mock_server(vec![MockReply::json(
+                "200 OK",
+                r#"{"success":true,"result":{"bindings":[]}}"#,
+            )])
+            .await;
+            let dup_api = fast_api(&http, &base_dup);
+            assert!(matches!(
+                preflight_room_deploy(&dup_api, &dup_route_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("Duplicate route pattern")
+            ));
+            h_dup.await.unwrap();
+
+            // 4. Hardcoded conflicting D1 UUID rejected.
+            let mut web_fixed = base_worker(RoomWorkerRole::Web, "room-web", &fixed_d1_b);
+            web_fixed.bind_d1 = true;
+            let fixed_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: Some(String::from("room_db")),
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: web_fixed,
+                mcp: base_worker(RoomWorkerRole::Mcp, "room-mcp", &empty_b),
+                backup: None,
+                mint_pq_secrets: false,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            let (base_d1, _, h_d1) = mock_server(vec![
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json(
+                    "200 OK",
+                    format!(
+                        r#"{{"success":true,"result":[{{"uuid":"{D1_UUID}","name":"room_db"}}]}}"#
+                    ),
+                ),
+            ])
+            .await;
+            let d1_api = fast_api(&http, &base_d1);
+            assert!(matches!(
+                preflight_room_deploy(&d1_api, &fixed_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("hardcodes D1 UUID")
+            ));
+            h_d1.await.unwrap();
+
+            // 5. Existing room redeploy preserves PQ secrets when rotate_pq_secrets == false.
+            let redeploy_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: base_worker(RoomWorkerRole::Web, "room-web", &empty_b),
+                mcp: base_worker(RoomWorkerRole::Mcp, "room-mcp", &empty_b),
+                backup: None,
+                mint_pq_secrets: true,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            let (base_re, _, h_re) = mock_server(vec![
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+                MockReply::json("200 OK", r#"{"success":true,"result":[]}"#),
+            ])
+            .await;
+            let re_api = fast_api(&http, &base_re);
+            let prep_re = preflight_room_deploy(&re_api, &redeploy_plan).await.unwrap();
+            assert!(!prep_re.will_mint_pq_secrets());
+            assert_eq!(prep_re.summary["preservingExistingPqSecrets"], json!(true));
+            h_re.await.unwrap();
+
+            // 6. Mixed existing + new fails closed without rotate_pq_secrets.
+            let (base_mix, _, h_mix) = mock_server(vec![
+                MockReply::json("200 OK", r#"{"success":true,"result":{"bindings":[]}}"#),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+            ])
+            .await;
+            let mix_api = fast_api(&http, &base_mix);
+            assert!(matches!(
+                preflight_room_deploy(&mix_api, &redeploy_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("Mixed existing and new")
+            ));
+            h_mix.await.unwrap();
+
+            // 7. extra_secrets overlapping minted PQ key rejected on fresh room deploy.
+            let mut web_ov = base_worker(RoomWorkerRole::Web, "room-web", &empty_b);
+            web_ov.extra_secrets.push((
+                String::from(SECRET_PQ_SIGNING_SEED_V2),
+                Zeroizing::new(String::from("override")),
+            ));
+            let ov_plan = RoomDeployPlan {
+                account_id: ACCOUNT.to_owned(),
+                d1_name: None,
+                kv_namespaces: Vec::new(),
+                r2_buckets: Vec::new(),
+                web: web_ov,
+                mcp: base_worker(RoomWorkerRole::Mcp, "room-mcp", &empty_b),
+                backup: None,
+                mint_pq_secrets: true,
+                rotate_pq_secrets: false,
+                signing_kid: None,
+                kem_kid: None,
+                health_tries: 1,
+                health_gap: Duration::from_millis(1),
+            };
+            let (base_ov, _, h_ov) = mock_server(vec![
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+                MockReply::json(
+                    "404 Not Found",
+                    r#"{"success":false,"errors":[{"code":10007,"message":"missing"}]}"#,
+                ),
+            ])
+            .await;
+            let ov_api = fast_api(&http, &base_ov);
+            assert!(matches!(
+                preflight_room_deploy(&ov_api, &ov_plan).await,
+                Err(DeployError::Local(ref m)) if m.contains("PQ_SIGNING_SEED_V2")
+            ));
+            h_ov.await.unwrap();
+        });
     }
 
     #[test]
@@ -1295,6 +1818,7 @@ mod tests {
                 },
                 backup: None,
                 mint_pq_secrets: true,
+                rotate_pq_secrets: false,
                 signing_kid: None,
                 kem_kid: None,
                 health_tries: 1,
@@ -1493,6 +2017,7 @@ mod tests {
                     adding_crons: 0,
                 }),
                 mint_pq_secrets: true,
+                rotate_pq_secrets: false,
                 signing_kid: Some(String::from("dsa-test")),
                 kem_kid: Some(String::from("kem-test")),
                 health_tries: 1,

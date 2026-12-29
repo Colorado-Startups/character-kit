@@ -663,7 +663,7 @@ impl Bundle {
             let valid = validate_kv_binding(&kv.name, &kv.namespace_id)?;
             push_unique_kv_binding(&mut requested_kv, valid)?;
         }
-        let has_wrangler_kv = obj.contains_key("kv_namespaces");
+        let has_wrangler_kv = matches!(obj.get("kv_namespaces"), Some(Value::Array(_)));
         let mut wrangler_kv: Vec<KvBinding> = Vec::new();
         if let Some(raw_kv) = obj.get("kv_namespaces")
             && !raw_kv.is_null()
@@ -1535,5 +1535,18 @@ mod tests {
             .unwrap();
         assert!(ct.starts_with("multipart/form-data; boundary=CharacterKitBundle"));
         assert!(String::from_utf8_lossy(&body).contains(kv_id_a));
+
+        // JSON null kv_namespaces does not insert an empty bindings array.
+        let mut null_kv = sample_bundle();
+        null_kv.metadata = json!({
+            "compatibility_date": "2026-12-01",
+            "kv_namespaces": null
+        });
+        null_kv.manifest_sha256 = null_kv.expected_manifest_sha256();
+        let null_meta: Value = serde_json::from_slice(
+            &null_kv.upload_metadata_with(&UploadBindings::default()).unwrap(),
+        )
+        .unwrap();
+        assert!(null_meta.get("bindings").is_none());
     }
 }

@@ -1289,7 +1289,7 @@ impl<'a> Api<'a> {
                     .filter_map(|e| e["message"].as_str())
                     .any(|m| m.to_ascii_lowercase().contains("already exists"))
         };
-        if status == 400 && answer.as_ref().is_some_and(is_already_exists) {
+        if matches!(status, 400 | 409) && answer.as_ref().is_some_and(is_already_exists) {
             return self.find_kv_namespace(acct, &clean_title).await?.ok_or_else(|| {
                 DeployError::Refused(String::from(
                     "KV namespace already exists but could not be listed",
@@ -1316,8 +1316,12 @@ impl<'a> Api<'a> {
             let res = self.call(Method::GET, &path, None, None).await?;
             let zones: Vec<Zone> = serde_json::from_value(res)
                 .map_err(|e| DeployError::Network(self.clean_text(&e.to_string(), None)))?;
-            if let Some(found) = zones.into_iter().find(|z| z.name.eq_ignore_ascii_case(&candidate))
-            {
+            let matching: Vec<Zone> =
+                zones.into_iter().filter(|z| z.name.eq_ignore_ascii_case(&candidate)).collect();
+            if let Some(active) = matching.iter().find(|z| z.status.as_deref() == Some("active")) {
+                return Ok(Some(active.clone()));
+            }
+            if let Some(found) = matching.into_iter().next() {
                 return Ok(Some(found));
             }
         }
@@ -1402,7 +1406,10 @@ impl<'a> Api<'a> {
             }
         };
         let existing = self.list_worker_routes(&resolved_zone).await?;
-        if let Some(found) = existing.into_iter().find(|r| r.pattern == clean_pattern) {
+        let pattern_matches = |raw: &str| {
+            validate_route_pattern(raw).map(|norm| norm == clean_pattern).unwrap_or(false)
+        };
+        if let Some(found) = existing.into_iter().find(|r| pattern_matches(&r.pattern)) {
             if found.script.as_deref() == Some(clean_script.as_str()) {
                 return Ok(found);
             }
@@ -2481,6 +2488,19 @@ mod tests {
                     "200 OK",
                     r#"{"success":true,"result":[{"id":"dddddddddddddddddddddddddddddddd","title":"race-kv"}],"result_info":{"page":1,"total_pages":1}}"#,
                 ),
+                // 4. Race: initial list empty -> POST 409 conflict -> re-list finds it.
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[],"result_info":{"page":1,"total_pages":1}}"#,
+                ),
+                MockReply::json(
+                    "409 Conflict",
+                    r#"{"success":false,"errors":[{"code":10014,"message":"namespace already exists"}]}"#,
+                ),
+                MockReply::json(
+                    "200 OK",
+                    r#"{"success":true,"result":[{"id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","title":"race-409"}],"result_info":{"page":1,"total_pages":1}}"#,
+                ),
             ];
             let (base, seen, handle) = mock_server(replies).await;
             let http = reqwest::Client::new();
@@ -2494,6 +2514,9 @@ mod tests {
 
             let raced = api.ensure_kv_namespace(ACCOUNT, "race-kv").await.unwrap();
             assert_eq!(raced.id, "dddddddddddddddddddddddddddddddd");
+
+            let raced_409 = api.ensure_kv_namespace(ACCOUNT, "race-409").await.unwrap();
+            assert_eq!(raced_409.id, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
 
             handle.await.unwrap();
             let reqs = seen.lock().unwrap();
@@ -2520,7 +2543,7 @@ mod tests {
                 MockReply::json(
                     "200 OK",
                     format!(
-                        r#"{{"success":true,"result":[{{"id":"{zone_id}","name":"example.org","status":"active"}}]}}"#
+                        r#"{{"success":true,"result":[{{"id":"ffffffffffffffffffffffffffffffff","name":"example.org","status":"pending"}},{{"id":"{zone_id}","name":"example.org","status":"active"}}]}}"#
                     ),
                 ),
                 // attach_custom_domain PUT
@@ -2536,10 +2559,10 @@ mod tests {
                     "200 OK",
                     r#"{"success":true,"result":{"id":"rt-1","pattern":"mcp.example.org/*","script":"room-mcp"}}"#,
                 ),
-                // ensure_worker_route: idempotent noop when script matches
+                // ensure_worker_route: idempotent noop when script matches (case-insensitive host)
                 MockReply::json(
                     "200 OK",
-                    r#"{"success":true,"result":[{"id":"rt-1","pattern":"mcp.example.org/*","script":"room-mcp"}]}"#,
+                    r#"{"success":true,"result":[{"id":"rt-1","pattern":"MCP.Example.ORG/*","script":"room-mcp"}]}"#,
                 ),
                 // ensure_worker_route: updates existing pointing to old script
                 MockReply::json(
