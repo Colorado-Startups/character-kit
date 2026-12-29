@@ -1,0 +1,18 @@
+{
+  "schema": "licences/1",
+  "package": "character-kit-hf-base",
+  "licences": [
+    {
+      "id": "apache-2.0",
+      "name": "Apache License 2.0 (Base Template)",
+      "class": "unrestricted",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "source_read": "2026-12-29",
+      "commercial_model_use": true,
+      "commercial_outputs": true,
+      "files": [
+        "template-placeholder.json"
+      ]
+    }
+  ]
+}
