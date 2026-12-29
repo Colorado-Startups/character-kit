@@ -4,21 +4,24 @@ Every Hero Agent app follows the same first-run flow, token custody boundary, di
 
 ## First-Run Skeleton Order
 
+Apps default to a 4-step single-login Cloudflare onboarding flow (`requiresGithub: false`). GitHub remains an optional Step 2 when enabled by `requiresGithub: true` or buyer opt-in (`githubOptIn: true`).
+
 ```mermaid
 stateDiagram-v2
   direction LR
   state "Themed App Entry" as Open
   state "Sample Mode (No Accounts)" as Demo
   state "1 Connect AI" as AI
-  state "2 GitHub" as GH
-  state "3 Cloudflare" as CF
-  state "4 Pairing Check" as Pair
-  state "5 Play" as Play
+  state "Optional: GitHub" as GH
+  state "2 Cloudflare" as CF
+  state "3 Pairing Check" as Pair
+  state "4 Play" as Play
   [*] --> Open
   Open --> AI: start setup
   Open --> Demo: try first
   Demo --> AI
-  AI --> GH: AI clients saved
+  AI --> CF: AI clients saved (default)
+  AI --> GH: requiresGithub or opt-in
   GH --> CF: private repo seeded
   CF --> Pair: Worker deployed
   Pair --> Play: first real AI call received
@@ -26,7 +29,21 @@ stateDiagram-v2
 ```
 
 - Every step completes only on a verified real result, never on a button click alone.
+- When GitHub is skipped, `'github'` is omitted from active steps rather than fabricating completion.
 - Sample mode lets store reviewers and evaluators test the app with zero external accounts.
+
+### Cloudflare OAuth Scopes
+
+Verified against live `GET /client/v4/oauth/scopes` on `2026-12-29` (`414` total scopes). Public PKCE clients register optional scopes in `optional_scopes` (GA `2026-08-20`), allowing buyers to decline them under **Edit Permissions**.
+
+| Scope ID | Category | Default | Purpose |
+|---|---|---|---|
+| `account-settings.read` | `account_and_billing` | Required | Read account IDs and settings for deploy target selection |
+| `workers-scripts.admin` | `developer_platform` | Required | Create, deploy, inspect, and remove Workers scripts and secrets |
+| `d1.read` | `developer_platform` | Optional | List D1 databases and query schema or metadata |
+| `d1.write` | `developer_platform` | Optional | Create D1 databases and apply bundled migrations |
+| `artifacts.read` | `other` | Optional | Read Cloudflare Artifacts repositories |
+| `artifacts.write` | `other` | Optional | Create and write Cloudflare Artifacts repositories |
 
 ## Token Custody & Digest-Bound Approval Gate
 
