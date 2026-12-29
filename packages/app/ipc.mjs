@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure Web Standards typed IPC client over the 38 tauri-plugin-character-kit commands.
+// Pure Web Standards typed IPC client over the 44 tauri-plugin-character-kit commands.
 
 export const PLUGIN_PREFIX = 'plugin:character-kit|';
 
@@ -23,6 +23,12 @@ export const COMMAND_NAMES = Object.freeze([
   'gh_disconnect',
   'gh_orgs',
   'gh_create_repo',
+  'hf_connect',
+  'hf_disconnect',
+  'hf_whoami',
+  'hf_check_gated_models',
+  'hf_create_space',
+  'hf_upload_space',
   'oauth_loopback_start',
   'oauth_loopback_wait',
   'http_request',
@@ -158,6 +164,33 @@ export function createCharacterKitIpc(opts = {}) {
         throw new TypeError('ghCreateRepo requires a request object');
       }
       return call('gh_create_repo', { req });
+    },
+    hfConnect() {
+      return call('hf_connect', {});
+    },
+    hfDisconnect() {
+      return call('hf_disconnect', {});
+    },
+    hfWhoami() {
+      return call('hf_whoami', {});
+    },
+    hfCheckGatedModels(modelIds) {
+      if (!Array.isArray(modelIds) || modelIds.length === 0) {
+        throw new TypeError('hfCheckGatedModels requires a non-empty array of model IDs');
+      }
+      return call('hf_check_gated_models', { modelIds });
+    },
+    hfCreateSpace(req) {
+      if (!req || typeof req !== 'object' || Array.isArray(req)) {
+        throw new TypeError('hfCreateSpace requires a request object');
+      }
+      return call('hf_create_space', { req });
+    },
+    hfUploadSpace(req) {
+      if (!req || typeof req !== 'object' || Array.isArray(req)) {
+        throw new TypeError('hfUploadSpace requires a request object');
+      }
+      return call('hf_upload_space', { req });
     },
     oauthLoopbackStart(providerId) {
       return call('oauth_loopback_start', { providerId: requireNonEmptyString(providerId, 'providerId') });

@@ -1,11 +1,13 @@
-//! Shared Tauri 2 plugin providing the 38 standard native commands across all Hero Agent apps.
+//! Shared Tauri 2 plugin providing the 44 standard native commands across all Hero Agent apps.
 //!
 //! Host apps must also register companion plugins `tauri_plugin_opener::init()` (used by
-//! `cf_connect`, `oauth_loopback_start`, and desktop `pq_auth_start_login`) and
+//! `cf_connect`, `hf_connect`, `oauth_loopback_start`, and desktop `pq_auth_start_login`) and
 //! `tauri_plugin_dialog::init()` (used by desktop `save_download`) before or alongside [`init`].
 //!
 //! Native provider tokens remain isolated outside IPC and are persisted only in OS keychain
-//! entries prefixed with `__character_kit_` (`cf_token` reaches `api.cloudflare.com`, `gh_token`
+//! entries prefixed with `__character_kit_` (`cf_token` reaches `api.cloudflare.com`, `hf_token`
+//! reaches only `huggingface.co/oauth/*`, `huggingface.co/api/*`, and
+//! `huggingface.co/<owner>/<repo>/resolve/main/...` with HTTP redirects disabled, `gh_token`
 //! reaches `api.github.com`, and `oauth_tokens` reach only their configured provider URL).
 //! When the default `pq-auth` feature is enabled, post-quantum session tokens (`pq_auth_*`, backed
 //! by `pq-auth-native` / `pq-auth-tauri` `v0.2.0`) stay strictly in OS keychain storage (`iOS`
@@ -156,6 +158,12 @@ fn build_plugin<R: Runtime>(plugin_state: PluginState) -> Result<TauriPlugin<R>,
             commands::gh_disconnect,
             commands::gh_orgs,
             commands::gh_create_repo,
+            commands::hf_connect,
+            commands::hf_disconnect,
+            commands::hf_whoami,
+            commands::hf_check_gated_models,
+            commands::hf_create_space,
+            commands::hf_upload_space,
             commands::oauth_loopback_start,
             commands::oauth_loopback_wait,
             commands::http_request,
@@ -677,5 +685,44 @@ mod tests {
         assert!(snap.is_unlocked("legallas"));
         assert!(!snap.is_unlocked("linken"));
         assert!(state.current_entitlements().unwrap().is_unlocked("legallas"));
+    }
+
+    #[test]
+    fn hf_token_persists_restores_expires_and_clears_without_ipc_exposure() {
+        let store = Arc::new(MemoryStore::new());
+        let mut cfg = PluginConfig::new("Sample Creative", "org.example.creative");
+        cfg.writable_secrets = vec![String::from("app-secret")];
+
+        let state = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        let hf_tok = Token::with_refresh(
+            String::from("hf_secretValueForKeychain12345"),
+            Some(String::from("hf_ref")),
+            900,
+        );
+        state.persist_hf_token(&hf_tok).unwrap();
+
+        // Allowlist blocks reading internal HF token key via web secret commands.
+        assert!(matches!(
+            state.secrets.get(&cfg.service_id, "__character_kit_hf_token"),
+            Err(SecretError::UnknownKey(_))
+        ));
+
+        let restarted = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        assert_eq!(restarted.hf_bearer().unwrap(), "hf_secretValueForKeychain12345");
+
+        restarted.clear_hf_token().unwrap();
+        let after_clear = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        assert!(after_clear.hf_bearer().is_err());
+
+        store
+            .set(
+                &cfg.service_id,
+                "__character_kit_hf_token",
+                r#"{"secret":"hf_stale","refresh_secret":null,"expires_at_unix":1}"#,
+            )
+            .unwrap();
+        let after_expired = PluginState::with_shared_store(cfg.clone(), store.clone()).unwrap();
+        assert!(after_expired.hf_bearer().is_err());
+        assert_eq!(store.get(&cfg.service_id, "__character_kit_hf_token").unwrap(), None);
     }
 }

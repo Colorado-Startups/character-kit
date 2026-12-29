@@ -19,6 +19,7 @@ pub struct PluginConfig {
     pub writable_secrets: Vec<String>,
     pub readable_secrets: Vec<String>,
     pub cf_provider: Option<oauth::Provider>,
+    pub hf_provider: Option<oauth::Provider>,
     pub requires_github: bool,
     pub gh_client_id: Option<String>,
     pub oauth_providers: HashMap<String, oauth::Provider>,
@@ -42,6 +43,7 @@ impl fmt::Debug for PluginConfig {
             .field("writable_secrets", &self.writable_secrets)
             .field("readable_secrets", &self.readable_secrets)
             .field("has_cf_provider", &self.cf_provider.is_some())
+            .field("has_hf_provider", &self.hf_provider.is_some())
             .field("requires_github", &self.requires_github)
             .field("has_gh_client_id", &self.gh_client_id.is_some())
             .field("oauth_provider_count", &self.oauth_providers.len())
@@ -68,6 +70,7 @@ impl PluginConfig {
             writable_secrets: Vec::new(),
             readable_secrets: Vec::new(),
             cf_provider: None,
+            hf_provider: None,
             requires_github: false,
             gh_client_id: None,
             oauth_providers: HashMap::new(),

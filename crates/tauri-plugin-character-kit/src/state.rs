@@ -24,6 +24,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 const CF_TOKEN_KEY: &str = "__character_kit_cf_token";
 const GH_TOKEN_KEY: &str = "__character_kit_gh_token";
+const HF_TOKEN_KEY: &str = "__character_kit_hf_token";
 
 /// Wrapper allowing shared trait-object backends inside [`AllowlistStore`] and native session storage.
 #[derive(Clone)]
@@ -75,6 +76,8 @@ pub struct PluginState {
     pub readable_secrets: HashSet<String>,
     pub cf_slot: SignInSlot,
     pub cf_token: Mutex<Option<Token>>,
+    pub hf_slot: SignInSlot,
+    pub hf_token: Mutex<Option<Token>>,
     pub gh_auth: GitHubAuth,
     gh_store_lock: Mutex<()>,
     pub room_deploy_lock: tokio::sync::Mutex<()>,
@@ -92,6 +95,7 @@ pub struct PluginState {
     pub winrt_backend: Option<Arc<crate::store_backend::WinRtStoreBackend>>,
     pub http_allowlist: HostAllowlist,
     pub http: reqwest::Client,
+    pub hf_http: reqwest::Client,
     pub desk_http: reqwest::Client,
 }
 
@@ -139,6 +143,11 @@ impl PluginState {
             .timeout(HTTP_TIMEOUT)
             .build()
             .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+        let hf_http = reqwest::Client::builder()
+            .timeout(HTTP_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| format!("Failed to initialize Hugging Face HTTP client: {e}"))?;
         let desk_http = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
@@ -155,6 +164,8 @@ impl PluginState {
             readable_secrets,
             cf_slot: SignInSlot::new(),
             cf_token: Mutex::new(None),
+            hf_slot: SignInSlot::new(),
+            hf_token: Mutex::new(None),
             gh_auth: GitHubAuth::new(),
             gh_store_lock: Mutex::new(()),
             room_deploy_lock: tokio::sync::Mutex::new(()),
@@ -172,10 +183,14 @@ impl PluginState {
             winrt_backend: None,
             http_allowlist,
             http,
+            hf_http,
             desk_http,
         };
         if let Some(cf) = state.load_persisted_token(CF_TOKEN_KEY) {
             *state.cf_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(cf);
+        }
+        if let Some(hf) = state.load_persisted_token(HF_TOKEN_KEY) {
+            *state.hf_token.lock().unwrap_or_else(|e| e.into_inner()) = Some(hf);
         }
         if let Some(gh) = state.load_persisted_token(GH_TOKEN_KEY) {
             state.gh_auth.restore_token(gh);
@@ -235,6 +250,35 @@ impl PluginState {
     /// Clears any persisted Cloudflare OAuth token from native keychain storage.
     pub fn clear_cf_token(&self) -> Result<(), String> {
         self.provider_store.delete(&self.config.service_id, CF_TOKEN_KEY).map_err(|e| e.to_string())
+    }
+
+    /// Persists the active Hugging Face OAuth token under a native-only keychain slot.
+    pub fn persist_hf_token(&self, token: &Token) -> Result<(), String> {
+        let Some(bearer) = token.bearer() else {
+            return self.clear_hf_token();
+        };
+        self.persist_token_fields(
+            HF_TOKEN_KEY,
+            bearer,
+            token.refresh_token(),
+            token.remaining_secs(),
+        )
+    }
+
+    /// Clears any persisted Hugging Face OAuth token from native keychain storage.
+    pub fn clear_hf_token(&self) -> Result<(), String> {
+        self.provider_store.delete(&self.config.service_id, HF_TOKEN_KEY).map_err(|e| e.to_string())
+    }
+
+    /// Returns a current Hugging Face bearer token from memory.
+    pub fn hf_bearer(&self) -> Result<String, String> {
+        let guard = self.hf_token.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(token) = guard.as_ref() else {
+            return Err(String::from("Connect Hugging Face first"));
+        };
+        token.bearer().map(ToOwned::to_owned).ok_or_else(|| {
+            String::from("Hugging Face session expired; reconnect Hugging Face first")
+        })
     }
 
     /// Persists the active GitHub App token under a native-only keychain slot, serialized with disconnect.

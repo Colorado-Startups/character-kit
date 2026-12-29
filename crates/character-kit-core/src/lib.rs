@@ -11,6 +11,7 @@ pub mod desk;
 pub mod entitlements;
 pub mod files;
 pub mod github;
+pub mod huggingface;
 pub mod net;
 pub mod oauth;
 pub mod pq_auth;

@@ -29,7 +29,7 @@ import {
   WIZARD_STEPS,
 } from './index.mjs';
 
-test('createCharacterKitIpc maps all 38 plugin commands with exact camelCase arguments', async () => {
+test('createCharacterKitIpc maps all 44 plugin commands with exact camelCase arguments', async () => {
   const calls = [];
   const ipc = createCharacterKitIpc({
     invoke: async (cmd, args) => {
@@ -38,7 +38,7 @@ test('createCharacterKitIpc maps all 38 plugin commands with exact camelCase arg
     },
   });
 
-  assert.equal(COMMAND_NAMES.length, 38);
+  assert.equal(COMMAND_NAMES.length, 44);
   assert.equal(PLUGIN_PREFIX, 'plugin:character-kit|');
 
   await ipc.secretHas('cf_token');
@@ -63,6 +63,17 @@ test('createCharacterKitIpc maps all 38 plugin commands with exact camelCase arg
   await ipc.ghDisconnect();
   await ipc.ghOrgs();
   await ipc.ghCreateRepo({ name: 'demo', description: 'Demo' });
+  await ipc.hfConnect();
+  await ipc.hfDisconnect();
+  await ipc.hfWhoami();
+  await ipc.hfCheckGatedModels(['org/model']);
+  await ipc.hfCreateSpace({ name: 'demo-space', private: true });
+  await ipc.hfUploadSpace({
+    repoId: 'alice/demo-space',
+    commitMessage: 'Initial commit',
+    files: [{ path: 'app.py', content: 'print(1)' }],
+    dryRun: true,
+  });
   await ipc.oauthLoopbackStart('custom');
   await ipc.oauthLoopbackWait('custom');
   await ipc.httpRequest({ method: 'GET', url: 'https://api.example.com', headers: { accept: 'application/json' } });
@@ -101,7 +112,7 @@ test('createCharacterKitIpc maps all 38 plugin commands with exact camelCase arg
     userVerification: 'preferred',
   });
 
-  assert.equal(calls.length, 39);
+  assert.equal(calls.length, 45);
   assert.equal(calls[6].cmd, 'plugin:character-kit|approve_answer');
   assert.deepEqual(calls[6].args, { approved: true, digest: 'a'.repeat(64) });
   assert.equal(calls[11].cmd, 'plugin:character-kit|cf_deploy_room');
@@ -112,17 +123,23 @@ test('createCharacterKitIpc maps all 38 plugin commands with exact camelCase arg
     },
   });
   assert.deepEqual(calls[12].args, { accountId: 'acct1', scriptName: 'demo', secretKeys: ['K1'] });
-  assert.deepEqual(calls[21].args, { req: { method: 'GET', url: 'https://api.example.com', headers: [['accept', 'application/json']] } });
-  assert.deepEqual(calls[22].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
-  assert.deepEqual(calls[24].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
-  assert.equal(calls[31].cmd, 'plugin:character-kit|character_desk_chat');
-  assert.equal(calls[32].cmd, 'plugin:character-kit|pq_auth_start_login');
-  assert.equal(calls[33].cmd, 'plugin:character-kit|pq_auth_session_status');
-  assert.equal(calls[34].cmd, 'plugin:character-kit|pq_auth_logout');
-  assert.deepEqual(calls[35].args, { request: { url: 'https://api.example.org/me', method: 'GET' } });
-  assert.equal(calls[36].cmd, 'plugin:character-kit|pq_passkey_available');
-  assert.equal(calls[37].cmd, 'plugin:character-kit|pq_passkey_register');
-  assert.equal(calls[38].cmd, 'plugin:character-kit|pq_passkey_authenticate');
+  assert.equal(calls[19].cmd, 'plugin:character-kit|hf_connect');
+  assert.equal(calls[20].cmd, 'plugin:character-kit|hf_disconnect');
+  assert.equal(calls[21].cmd, 'plugin:character-kit|hf_whoami');
+  assert.deepEqual(calls[22].args, { modelIds: ['org/model'] });
+  assert.deepEqual(calls[23].args, { req: { name: 'demo-space', private: true } });
+  assert.equal(calls[24].cmd, 'plugin:character-kit|hf_upload_space');
+  assert.deepEqual(calls[27].args, { req: { method: 'GET', url: 'https://api.example.com', headers: [['accept', 'application/json']] } });
+  assert.deepEqual(calls[28].args, { req: { method: 'POST', url: 'https://api.example.com', headers: [['content-type', 'application/json']] } });
+  assert.deepEqual(calls[30].args, { name: 'pack.zip', bytes: [80, 75, 5, 6] });
+  assert.equal(calls[37].cmd, 'plugin:character-kit|character_desk_chat');
+  assert.equal(calls[38].cmd, 'plugin:character-kit|pq_auth_start_login');
+  assert.equal(calls[39].cmd, 'plugin:character-kit|pq_auth_session_status');
+  assert.equal(calls[40].cmd, 'plugin:character-kit|pq_auth_logout');
+  assert.deepEqual(calls[41].args, { request: { url: 'https://api.example.org/me', method: 'GET' } });
+  assert.equal(calls[42].cmd, 'plugin:character-kit|pq_passkey_available');
+  assert.equal(calls[43].cmd, 'plugin:character-kit|pq_passkey_register');
+  assert.equal(calls[44].cmd, 'plugin:character-kit|pq_passkey_authenticate');
   await assert.rejects(() => ipc.call('not_a_command'), TypeError);
 });
 
@@ -285,12 +302,13 @@ test('quests, persistence, AI client cards, and disconnectAll behave determinist
       cfRemove: async (p) => removed.push(p),
       cfDisconnect: async () => removed.push('cf'),
       ghDisconnect: async () => removed.push('gh'),
+      hfDisconnect: async () => removed.push('hf'),
       secretClearAll: async () => removed.push('secrets'),
     },
     { removeWorker: true, accountId: 'acc', scriptName: 'guildalf-mcp' },
   );
   assert.equal(dc.ok, true);
-  assert.equal(removed.length, 4);
+  assert.equal(removed.length, 5);
   await assert.rejects(() => disconnectAll({ cfRemove: async () => {} }, { removeWorker: true }), TypeError);
 });
 

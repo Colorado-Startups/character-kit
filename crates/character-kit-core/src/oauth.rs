@@ -90,6 +90,30 @@ pub mod cloudflare_scopes {
     pub const DEFAULT_SCOPE: &str = "account-settings.read workers-scripts.admin d1.read d1.write artifacts.read artifacts.write";
 }
 
+/// Verified Hugging Face OAuth 2.0 scope IDs for Space creation, uploads, and gated model checks.
+pub mod huggingface_scopes {
+    /// OpenID Connect identity claim scope.
+    pub const OPENID: &str = "openid";
+    /// Read basic user profile fields (`username`, `fullname`, avatar).
+    pub const PROFILE: &str = "profile";
+    /// Read user and organization repositories.
+    pub const READ_REPOS: &str = "read-repos";
+    /// Create and push commits to repositories and Spaces.
+    pub const WRITE_REPOS: &str = "write-repos";
+    /// Manage repository settings including Space hardware and visibility.
+    pub const MANAGE_REPOS: &str = "manage-repos";
+    /// Read public gated repositories the authenticated user has been granted access to.
+    pub const GATED_REPOS: &str = "gated-repos";
+
+    /// Default scopes required for Hugging Face ZeroGPU Space onboarding.
+    pub const REQUIRED: &[&str] =
+        &[OPENID, PROFILE, READ_REPOS, WRITE_REPOS, MANAGE_REPOS, GATED_REPOS];
+
+    /// Space-separated default scope string combining all [`REQUIRED`] Hugging Face scopes.
+    pub const DEFAULT_SCOPE: &str =
+        "openid profile read-repos write-repos manage-repos gated-repos";
+}
+
 /// Joins required and optional scope lists into a single deduplicated, space-separated string.
 /// Trims whitespace, skips empty tokens, and splits any pre-joined space-delimited inputs safely.
 pub fn join_scopes(required: &[&str], optional: &[&str]) -> String {
@@ -155,6 +179,34 @@ impl Provider {
             optional.push(cloudflare_scopes::ARTIFACTS_WRITE);
         }
         Self::cloudflare_with_scopes(client_id, cloudflare_scopes::REQUIRED, &optional)
+    }
+
+    /// Hugging Face's OAuth 2.0 / OIDC endpoints using [`huggingface_scopes::DEFAULT_SCOPE`].
+    ///
+    /// Uses public PKCE S256 with no client secret. The app supplies its own public client id.
+    pub fn huggingface(client_id: impl Into<String>) -> Self {
+        Self {
+            name: String::from("Hugging Face"),
+            authorize_url: String::from("https://huggingface.co/oauth/authorize"),
+            token_url: String::from("https://huggingface.co/oauth/token"),
+            revoke_url: Some(String::from("https://huggingface.co/oauth/revoke")),
+            client_id: client_id.into(),
+            scope: String::from(huggingface_scopes::DEFAULT_SCOPE),
+            denied_codes: vec![String::from("access_denied")],
+            default_expires_in: 3600,
+        }
+    }
+
+    /// Hugging Face's OAuth endpoints with custom required and optional scope slices, formatted via
+    /// [`join_scopes`].
+    pub fn huggingface_with_scopes(
+        client_id: impl Into<String>,
+        required: &[&str],
+        optional: &[&str],
+    ) -> Self {
+        let mut provider = Self::huggingface(client_id);
+        provider.scope = join_scopes(required, optional);
+        provider
     }
 }
 
@@ -1436,5 +1488,44 @@ mod tests {
             let cancelled = lb_c.wait_for_code(Duration::from_secs(30), rx_c).await;
             assert_eq!(cancelled, Err(ConnectError::Cancelled));
         });
+    }
+
+    #[test]
+    fn huggingface_provider_uses_pkce_s256_and_expected_scopes() {
+        let hf = Provider::huggingface(CLIENT);
+        assert_eq!(hf.name, "Hugging Face");
+        assert_eq!(hf.authorize_url, "https://huggingface.co/oauth/authorize");
+        assert_eq!(hf.token_url, "https://huggingface.co/oauth/token");
+        assert_eq!(hf.revoke_url.as_deref(), Some("https://huggingface.co/oauth/revoke"));
+        assert_eq!(hf.client_id, CLIENT);
+        assert_eq!(hf.scope, "openid profile read-repos write-repos manage-repos gated-repos");
+        assert_eq!(hf.default_expires_in, 3600);
+        assert_eq!(hf.denied_codes, vec![String::from("access_denied")]);
+
+        let custom = Provider::huggingface_with_scopes(
+            CLIENT,
+            &[huggingface_scopes::OPENID, huggingface_scopes::PROFILE],
+            &[huggingface_scopes::GATED_REPOS, huggingface_scopes::PROFILE],
+        );
+        assert_eq!(custom.scope, "openid profile gated-repos");
+
+        let verifier = "test-pkce-verifier-value-with-enough-length-01234";
+        let code_challenge = challenge(verifier);
+        let auth_url = build_authorize_url(&hf, REDIRECT, "state-123", &code_challenge).unwrap();
+        let parsed = url::Url::parse(&auth_url).unwrap();
+        assert_eq!(parsed.origin().ascii_serialization(), "https://huggingface.co");
+        assert_eq!(parsed.path(), "/oauth/authorize");
+        let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(params.get("response_type").map(String::as_str), Some("code"));
+        assert_eq!(params.get("client_id").map(String::as_str), Some(CLIENT));
+        assert_eq!(params.get("redirect_uri").map(String::as_str), Some(REDIRECT));
+        assert_eq!(
+            params.get("scope").map(String::as_str),
+            Some(huggingface_scopes::DEFAULT_SCOPE)
+        );
+        assert_eq!(params.get("state").map(String::as_str), Some("state-123"));
+        assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
+        assert_eq!(params.get("code_challenge"), Some(&code_challenge));
+        assert!(!params.contains_key("client_secret"));
     }
 }
