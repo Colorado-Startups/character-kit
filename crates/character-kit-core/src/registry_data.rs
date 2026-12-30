@@ -2,10 +2,9 @@
 //!
 //! Allows `character-kit-core` and downstream Tauri apps to compile without `node_modules/`.
 //! Parity against the installed npm package is verified by `registry/registry.test.mjs`.
-
 pub(crate) const AI_CLIENTS_JSON: &str = r#"{
-  "schemaVersion": "1.1.0",
-  "checkedAt": "2026-12-27",
+  "schemaVersion": "1.2.0",
+  "checkedAt": "2026-12-29",
   "featured": {
     "open": [
       "hermes",
@@ -32,6 +31,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["hermes-agent", "hermes-desktop", "hermes-cli"],
       "name": "Hermes",
       "configPath": "~/.hermes/config.yaml",
+      "configPaths": {
+        "darwin": "~/.hermes/config.yaml",
+        "linux": "~/.hermes/config.yaml",
+        "win32": "%USERPROFILE%\\.hermes\\config.yaml"
+      },
       "configFormat": "yaml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -64,6 +68,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["goose-desktop", "goose-cli"],
       "name": "Goose",
       "configPath": "~/.config/goose/config.yaml",
+      "configPaths": {
+        "darwin": "~/.config/goose/config.yaml",
+        "linux": "$XDG_CONFIG_HOME/goose/config.yaml",
+        "win32": "%APPDATA%\\Block\\goose\\config\\config.yaml"
+      },
       "configFormat": "yaml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -96,6 +105,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["openclaw-desktop", "openclaw-cli"],
       "name": "OpenClaw",
       "configPath": "~/.openclaw/openclaw.json",
+      "configPaths": {
+        "darwin": "~/.openclaw/openclaw.json",
+        "linux": "~/.openclaw/openclaw.json",
+        "win32": "%USERPROFILE%\\.openclaw\\openclaw.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -128,6 +142,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["agent-canvas", "openhands-desktop", "openhands-cli"],
       "name": "OpenHands",
       "configPath": "~/.openhands/mcp.json",
+      "configPaths": {
+        "darwin": "~/.openhands/mcp.json",
+        "linux": "~/.openhands/mcp.json",
+        "win32": "%USERPROFILE%\\.openhands\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -160,6 +179,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["opencode-desktop", "opencode-cli"],
       "name": "OpenCode",
       "configPath": "~/.config/opencode/opencode.json",
+      "configPaths": {
+        "darwin": "~/.config/opencode/opencode.json",
+        "linux": "$XDG_CONFIG_HOME/opencode/opencode.json",
+        "win32": "%USERPROFILE%\\.config\\opencode\\opencode.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -192,6 +216,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["vibe", "mistral", "vibe-desktop", "vibe-cli", "vibe-acp"],
       "name": "Mistral Vibe",
       "configPath": "~/.vibe/config.toml",
+      "configPaths": {
+        "darwin": "~/.vibe/config.toml",
+        "linux": "~/.vibe/config.toml",
+        "win32": "%USERPROFILE%\\.vibe\\config.toml"
+      },
       "configFormat": "toml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -224,6 +253,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["kilo-code", "kilocode", "kilo-desktop", "kilo-cli"],
       "name": "Kilo Code",
       "configPath": "~/.config/kilo/kilo.json",
+      "configPaths": {
+        "darwin": "~/.config/kilo/kilo.json",
+        "linux": "$XDG_CONFIG_HOME/kilo/kilo.json",
+        "win32": "%USERPROFILE%\\.config\\kilo\\kilo.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -239,8 +273,8 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "recommendedOAuthProvider": null,
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
-      "docUrl": "https://kilo.ai/docs/features/mcp/using-mcp-in-kilo",
-      "checkedAt": "2026-12-26",
+      "docUrl": "https://kilo.ai/docs/automate/mcp/using-in-kilo-code",
+      "checkedAt": "2026-12-29",
       "remoteCliTemplate": "kilo mcp add {slug} --url {url}",
       "stdioCliTemplate": "kilo mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
@@ -256,6 +290,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["cline-desktop", "cline-cli"],
       "name": "Cline",
       "configPath": "~/.cline/data/settings/cline_mcp_settings.json",
+      "configPaths": {
+        "darwin": "~/.cline/data/settings/cline_mcp_settings.json",
+        "linux": "~/.cline/data/settings/cline_mcp_settings.json",
+        "win32": "%USERPROFILE%\\.cline\\data\\settings\\cline_mcp_settings.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -288,6 +327,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["jan-desktop", "jan-cli"],
       "name": "Jan",
       "configPath": "~/jan/settings/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/Library/Application Support/Jan/data/mcp_config.json",
+        "linux": "$XDG_DATA_HOME/Jan/data/mcp_config.json",
+        "win32": "%APPDATA%\\Jan\\data\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -320,6 +364,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": [],
       "name": "Zed",
       "configPath": "~/.config/zed/settings.json",
+      "configPaths": {
+        "darwin": "~/.config/zed/settings.json",
+        "linux": "$XDG_CONFIG_HOME/zed/settings.json",
+        "win32": "%APPDATA%\\Zed\\settings.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -352,6 +401,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["anythingllm-desktop"],
       "name": "AnythingLLM",
       "configPath": "~/.config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+      "configPaths": {
+        "darwin": "~/Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+        "linux": "$XDG_CONFIG_HOME/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+        "win32": "%APPDATA%\\anythingllm-desktop\\storage\\plugins\\anythingllm_mcp_servers.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -384,6 +438,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["ollmcp", "mcphost"],
       "name": "Ollama",
       "configPath": "~/.ollama/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/.ollama/mcp_config.json",
+        "linux": "~/.ollama/mcp_config.json",
+        "win32": "%USERPROFILE%\\.ollama\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -416,6 +475,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": [],
       "name": "LM Studio",
       "configPath": "~/.lmstudio/mcp.json",
+      "configPaths": {
+        "darwin": "~/.lmstudio/mcp.json",
+        "linux": "~/.lmstudio/mcp.json",
+        "win32": "%USERPROFILE%\\.lmstudio\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -448,6 +512,7 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": [],
       "name": "BoodleBox",
       "configPath": "Banks > Connectors",
+      "configPaths": null,
       "configFormat": "portal",
       "transports": ["streamable-http"],
       "storeSafe": true,
@@ -463,8 +528,8 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "recommendedOAuthProvider": null,
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
-      "docUrl": "https://boodlebox.ai/kb/how-to-connect-an-mcp-server",
-      "checkedAt": "2026-12-26",
+      "docUrl": "https://help.boodlebox.ai/article/connect-mcp-server",
+      "checkedAt": "2026-12-29",
       "remoteCliTemplate": null,
       "stdioCliTemplate": null,
       "deeplinkTemplate": null,
@@ -480,6 +545,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["claude-desktop", "claude-code", "cowork"],
       "name": "Claude",
       "configPath": "claude_desktop_config.json",
+      "configPaths": {
+        "darwin": "~/Library/Application Support/Claude/claude_desktop_config.json",
+        "linux": "$XDG_CONFIG_HOME/Claude/claude_desktop_config.json",
+        "win32": "%APPDATA%\\Claude\\claude_desktop_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -512,6 +582,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["gemini-desktop", "gemini-cli"],
       "name": "Gemini",
       "configPath": "~/.gemini/settings.json",
+      "configPaths": {
+        "darwin": "~/.gemini/settings.json",
+        "linux": "~/.gemini/settings.json",
+        "win32": "%USERPROFILE%\\.gemini\\settings.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -544,6 +619,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["windsurf", "agy", "antigravity-cli"],
       "name": "Antigravity",
       "configPath": "~/.gemini/antigravity/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/.gemini/antigravity/mcp_config.json",
+        "linux": "~/.gemini/antigravity/mcp_config.json",
+        "win32": "%USERPROFILE%\\.gemini\\antigravity\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -576,6 +656,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["chatgpt", "codex", "codex-desktop", "codex-cli"],
       "name": "ChatGPT",
       "configPath": "~/.codex/config.toml",
+      "configPaths": {
+        "darwin": "~/.codex/config.toml",
+        "linux": "~/.codex/config.toml",
+        "win32": "%USERPROFILE%\\.codex\\config.toml"
+      },
       "configFormat": "toml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -608,6 +693,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["cursor", "cursor-ide", "grok-build", "grok-desktop", "grok-cli"],
       "name": "Grok Build",
       "configPath": "~/.grok/config.toml",
+      "configPaths": {
+        "darwin": "~/.grok/config.toml",
+        "linux": "~/.grok/config.toml",
+        "win32": "%USERPROFILE%\\.grok\\config.toml"
+      },
       "configFormat": "toml",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -640,6 +730,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["devin-desktop", "devin-cli"],
       "name": "Devin",
       "configPath": "~/.config/devin/mcp_config.json",
+      "configPaths": {
+        "darwin": "~/.config/devin/mcp_config.json",
+        "linux": "$XDG_CONFIG_HOME/devin/mcp_config.json",
+        "win32": "%USERPROFILE%\\.config\\devin\\mcp_config.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -672,6 +767,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["vscode", "copilot-vscode", "copilot-cli", "github-copilot-desktop"],
       "name": "GitHub Copilot",
       "configPath": ".vscode/mcp.json",
+      "configPaths": {
+        "darwin": ".vscode/mcp.json",
+        "linux": ".vscode/mcp.json",
+        "win32": ".vscode\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,
@@ -704,6 +804,7 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["copilot", "microsoft-copilot", "wiqd"],
       "name": "Microsoft Copilot",
       "configPath": "Teams Developer Portal",
+      "configPaths": null,
       "configFormat": "portal",
       "transports": ["streamable-http"],
       "storeSafe": true,
@@ -736,6 +837,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "aliases": ["kiro-ide", "kiro-cli"],
       "name": "Kiro",
       "configPath": "~/.kiro/settings/mcp.json",
+      "configPaths": {
+        "darwin": "~/.kiro/settings/mcp.json",
+        "linux": "~/.kiro/settings/mcp.json",
+        "win32": "%USERPROFILE%\\.kiro\\settings\\mcp.json"
+      },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
       "storeSafe": true,

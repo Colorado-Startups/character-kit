@@ -8,6 +8,7 @@ import {
   AI_CLIENTS,
   CHECKED_AT,
   CLIENT_TIERS,
+  CONFIG_PLATFORMS,
   DEFAULT_OSS_MODEL_IDS,
   EXCLUDED_OSS_MODEL_TOKENS,
   FEATURED_CLOSED_CLIENT_IDS,
@@ -58,9 +59,10 @@ test('re-exported AI clients registry validates cleanly with 23 non-PRC dated cl
   assert.equal(summary.oauthProviderCount, 15);
   assert.equal(summary.featuredOpenCount, 7);
   assert.equal(summary.featuredClosedCount, 7);
-  assert.equal(summary.checkedAt, '2026-12-27');
-  assert.equal(REGISTRY_VERSION, '1.1.0');
-  assert.equal(CHECKED_AT, '2026-12-27');
+  assert.equal(summary.checkedAt, '2026-12-29');
+  assert.equal(REGISTRY_VERSION, '1.2.0');
+  assert.equal(CHECKED_AT, '2026-12-29');
+  assert.deepEqual([...CONFIG_PLATFORMS], ['darwin', 'linux', 'win32']);
   assert.equal(AI_CLIENTS.length, 23);
   assert.equal(AI_CLIENT_IDS.length, 23);
   assert.equal(AI_CLIENTS[0]?.id, 'hermes');
@@ -90,6 +92,21 @@ test('re-exported AI clients registry validates cleanly with 23 non-PRC dated cl
   assert.ok(getClient('kiro'));
   assert.equal(getClient('openbot'), null);
 
+  // AAC-9 per-OS configPaths metadata on file-based vs portal-only clients.
+  for (const id of ['claude', 'hermes']) {
+    const entry = getClient(id);
+    assert.ok(entry?.configPaths, `expected configPaths on ${id}`);
+    assert.equal(typeof entry.configPaths.darwin, 'string');
+    assert.equal(typeof entry.configPaths.linux, 'string');
+    assert.equal(typeof entry.configPaths.win32, 'string');
+  }
+  assert.equal(getClient('boodlebox')?.configPaths, null);
+  assert.equal(getClient('m365-copilot')?.configPaths, null);
+
+  // PR #47 docUrl fixes on AI clients.
+  assert.equal(getClient('kilo')?.docUrl, 'https://kilo.ai/docs/automate/mcp/using-in-kilo-code');
+  assert.equal(getClient('boodlebox')?.docUrl, 'https://help.boodlebox.ai/article/connect-mcp-server');
+
   const lmstudio = getClient('lmstudio');
   assert.equal(lmstudio?.checkedAt, '2026-12-26');
   const lmSteps = lmstudio?.stepsTemplate.join(' ') || '';
@@ -112,6 +129,21 @@ test('re-exported AI clients registry validates cleanly with 23 non-PRC dated cl
   assert.equal(validateOAuthProvidersRegistry().count, 15);
   assert.equal(isOAuthProviderId('github'), true);
   assert.equal(getOAuthProvider('apple')?.clientAuth, 'apple_client_secret_jwt');
+  assert.equal(getOAuthProvider('civitai')?.docUrl, 'https://developer.civitai.com/site/oauth/');
+  assert.equal(getOAuthProvider('orcid')?.docUrl, 'https://info.orcid.org/documentation/api-tutorials/');
+  assert.equal(getOAuthProvider('microsoft')?.issuer, null);
+  for (const [id, issuer, jwksUrl] of [
+    ['huggingface', 'https://huggingface.co', 'https://huggingface.co/oauth/jwks'],
+    ['google', 'https://accounts.google.com', 'https://www.googleapis.com/oauth2/v3/certs'],
+    ['gitlab', 'https://gitlab.com', 'https://gitlab.com/oauth/discovery/keys'],
+    ['linkedin', 'https://www.linkedin.com/oauth', 'https://www.linkedin.com/oauth/openid/jwks'],
+    ['slack', 'https://slack.com', 'https://slack.com/openid/connect/keys'],
+    ['orcid', 'https://orcid.org', 'https://orcid.org/oauth/jwks'],
+  ]) {
+    const provider = getOAuthProvider(id);
+    assert.equal(provider?.issuer, issuer, `${id} issuer`);
+    assert.equal(provider?.jwksUrl, jwksUrl, `${id} jwksUrl`);
+  }
   const oauthGroups = groupOAuthProvidersByTier();
   assert.equal(oauthGroups.featured.length, 3);
   assert.equal(oauthGroups['ai-app'].length, 5);
