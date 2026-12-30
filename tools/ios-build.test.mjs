@@ -24,6 +24,7 @@ test('ios-build.yml exposes reusable inputs, sets iOS 16 deployment target, and 
     'MACOSX_DEPLOYMENT_TARGET: "13.0"',
     'cargo check --locked --lib --manifest-path "$APP/src-tauri/Cargo.toml" --target "$target" ${feature_args[@]+"${feature_args[@]}"}',
     'store/policy-check.mjs',
+    'node_modules/@colorado-startups/character-kit/store/policy-check.mjs',
     '--ios-only',
     '--require-ios-entitlements',
   ]) {

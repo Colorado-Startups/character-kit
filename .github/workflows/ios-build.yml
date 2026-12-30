@@ -141,12 +141,18 @@ jobs:
       - name: Run iOS Store policy checks
         run: |
           set -euo pipefail
+          policy_script=""
           if [ -f store/policy-check.mjs ]; then
+            policy_script="store/policy-check.mjs"
+          elif [ -f node_modules/@colorado-startups/character-kit/store/policy-check.mjs ]; then
+            policy_script="node_modules/@colorado-startups/character-kit/store/policy-check.mjs"
+          fi
+          if [ -n "$policy_script" ]; then
             args=(--app-dir "$APP" --ios-only)
             if [ "$REQUIRE_IOS_ENTITLEMENTS" = "true" ]; then
               args+=(--require-ios-entitlements)
             fi
-            node store/policy-check.mjs "${args[@]}"
+            node "$policy_script" "${args[@]}"
           else
-            echo "store/policy-check.mjs not present; skipping policy check"
+            echo "policy-check.mjs not present; skipping policy check"
           fi
