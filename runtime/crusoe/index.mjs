@@ -67,7 +67,7 @@ export function buildSshTunnelCommand(vmName, publicIp, knownHostsDir = 'launche
   if (!KNOWN_HOSTS_DIR_RE.test(cleanDir) || cleanDir.includes('..')) {
     throw new TypeError(`Invalid knownHostsDir: ${cleanDir}`);
   }
-  return `ssh -N -L 8188:127.0.0.1:8188 -o UserKnownHostsFile=${cleanDir}/.known_hosts-${cleanVm} ubuntu@${cleanIp}`;
+  return `ssh -N -L 127.0.0.1:8188:127.0.0.1:8188 -o UserKnownHostsFile=${cleanDir}/.known_hosts-${cleanVm} ubuntu@${cleanIp}`;
 }
 
 /**

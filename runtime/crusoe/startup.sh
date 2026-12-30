@@ -20,7 +20,7 @@
 # Progress: tail -f /var/log/fp-startup.log. The status line: /var/lib/character-kit/status
 #
 # Reach ComfyUI from your own computer (Crusoe's default firewall opens ssh and nothing else, and ComfyUI has no login):
-#   ssh -N -L 8188:127.0.0.1:8188 ubuntu@<the VM's public IP>      then open http://localhost:8188
+#   ssh -N -L 127.0.0.1:8188:127.0.0.1:8188 ubuntu@<the VM's public IP>      then open http://localhost:8188
 # ComfyUI and JupyterLab listen on 127.0.0.1 only (ComfyUI Base, Colorado Startups edition), so the tunnel is the way in.
 #
 # Rules of this file: plain ASCII (Crusoe's limit), under 64 KB, never `set -e` (a startup script that dies leaves
@@ -41,6 +41,9 @@ HF_TOKEN="${HF_TOKEN:-}"                        # optional: lifts the anonymous 
 LOG="/var/log/fp-startup.log"
 STATE_DIR="/var/lib/character-kit"           # on the OS disk, so the status exists before /workspace is mounted
 LOCK="/run/fp-startup.lock"
+COMFY_URL="${COMFY_URL:-http://127.0.0.1:8188/}"
+COMFY_READY_TIMEOUT="${COMFY_READY_TIMEOUT:-180}"
+COMFY_READY_POLL="${COMFY_READY_POLL:-3}"
 # FP_STARTUP_LIB=1: source this file for its functions and run nothing (tests/fp-base drives the functions one by
 # one). Crusoe never sets it.
 FP_STARTUP_LIB="${FP_STARTUP_LIB:-0}"
@@ -49,10 +52,11 @@ INBOX="$WORKSPACE/packages/incoming"
 export DEBIAN_FRONTEND=noninteractive
 log(){ printf '%s startup: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }  # stderr: safe inside $(...), and stderr is the log
 status(){ # status <STATE> <message>: one line the launcher reads over ssh, and the log
-  local state="$1"; shift
-  mkdir -p "$STATE_DIR" 2>/dev/null && printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$state" "$*" > "$STATE_DIR/status.tmp" \
+  local state="$1" ts; shift
+  ts="$(date -u +%FT%TZ)"
+  mkdir -p "$STATE_DIR" 2>/dev/null && printf '%s %s %s\n' "$ts" "$state" "$*" > "$STATE_DIR/status.tmp" \
     && mv -f "$STATE_DIR/status.tmp" "$STATE_DIR/status"
-  log "$state $*"
+  printf '%s startup: %s %s\n' "$ts" "$state" "$*" >&2
 }
 stopped(){ status STOPPED "$*"; return 1; }
 
@@ -241,7 +245,7 @@ extract_zip(){ # extract_zip <zip> -> prints the folder; a zip whose sha256 matc
   if [ ! -f "$tmp/$stem/base/base.sh" ] || [ ! -d "$tmp/$stem/packages" ]; then
     rm -rf "$tmp"; stopped "$zip does not hold $stem/base and $stem/packages"; return 1
   fi
-  rm -rf "$dst"                                   # an older zip of the same name: its installed packs and models stay put
+  rm -rf "$tmp/__MACOSX" "$dst"                    # an older zip of the same name: its installed packs and models stay put
   mv "$tmp/$stem" "$dst" && rmdir "$tmp" || { stopped "could not move $stem into place"; return 1; }
   echo "$sha" > "$dst/.fp-zip.sha256"
   log "extracted $stem (sha256 $sha)"
@@ -293,8 +297,16 @@ newest_base(){ # newest_base <folder>... -> the folder whose base/VERSION is hig
 }
 
 # ---- 5. the boot: JupyterLab (token) and ComfyUI, from the base's own boot.sh ----------------------------------------
+comfy_ready(){
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --max-time 2 "$COMFY_URL" >/dev/null 2>&1
+  else
+    python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=2).read(1)' "$COMFY_URL" >/dev/null 2>&1
+  fi
+}
+
 boot(){
-  local home="$WORKSPACE/comfy-base" tokf="$WORKSPACE/comfy-base/state/jupyter.token"
+  local home="$WORKSPACE/comfy-base" tokf="$WORKSPACE/comfy-base/state/jupyter.token" waited=0
   [ -f "$home/boot.sh" ] || { stopped "$home/boot.sh is missing (the base install writes it)"; return 1; }
   mkdir -p "$home/state/logs"
   if [ ! -s "$tokf" ]; then ( umask 077; python3 -c 'import secrets;print(secrets.token_hex(24))' > "$tokf" ); fi
@@ -305,8 +317,11 @@ boot(){
     log "the JupyterLab token file $tokf is missing or not root-owned 0600; JupyterLab stays off"
     rm -f "$tokf"; tokvar="JUPYTER_TOKEN_FILE="
   fi
-  if pgrep -f "comfy-base/boot.sh" >/dev/null 2>&1; then
+  if comfy_ready; then
+    log "ComfyUI is already responding at $COMFY_URL"
+  elif pgrep -f "comfy-base/boot.sh" >/dev/null 2>&1; then
     log "boot.sh is already running"
+    status BOOTING "waiting for ComfyUI on 127.0.0.1:8188"
   else
     status BOOTING "starting ComfyUI and JupyterLab"
     # systemd-run detaches boot.sh from this script's cgroup, so it survives however Crusoe's runner ends the script.
@@ -320,7 +335,15 @@ boot(){
       env "$tokvar" BOOT_HOME="$home" nohup bash "$home/boot.sh" >> "$home/state/logs/boot.log" 2>&1 &
     fi
   fi
-  status READY "ComfyUI is starting on 8188 and JupyterLab on 8888 (token in $tokf). From your computer: ssh -N -L 8188:127.0.0.1:8188 ubuntu@<public ip>, then open http://localhost:8188"
+  while ! comfy_ready; do
+    if [ "$waited" -ge "$COMFY_READY_TIMEOUT" ]; then
+      stopped "ComfyUI did not respond at $COMFY_URL within ${COMFY_READY_TIMEOUT}s. Check $home/state/logs/boot.log"
+      return 1
+    fi
+    sleep "$COMFY_READY_POLL"
+    waited=$((waited + COMFY_READY_POLL))
+  done
+  status READY "ComfyUI is ready on 127.0.0.1:8188 and JupyterLab on 8888 (token in $tokf). From your computer: ssh -N -L 127.0.0.1:8188:127.0.0.1:8188 ubuntu@<public ip>, then open http://localhost:8188"
 }
 
 # ---- the forms ------------------------------------------------------------------------------------------------------
