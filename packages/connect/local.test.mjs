@@ -215,6 +215,21 @@ test('writeLocalClientConfig enforces 0600, backups, and format preservation acr
     }));
     assert.deepEqual(geminiStdio.mcpServers.demo, { command: 'demo-mcp', args: ['--stdio'] });
 
+    // 6b. Jan uses mcpServersHttp (type: http for loopback, command/args for stdio).
+    const janLoopback = JSON.parse(renderLocalClientConfig({
+      clientId: 'jan',
+      slug: 'demo',
+      localUrl: 'http://127.0.0.1:8799/mcp',
+    }));
+    assert.deepEqual(janLoopback.mcpServers.demo, { type: 'http', url: 'http://127.0.0.1:8799/mcp' });
+    const janStdio = JSON.parse(renderLocalClientConfig({
+      clientId: 'jan',
+      slug: 'demo',
+      command: 'demo-mcp',
+      args: ['--stdio'],
+    }));
+    assert.deepEqual(janStdio.mcpServers.demo, { command: 'demo-mcp', args: ['--stdio'] });
+
     // 7. Codex inline table under [mcp_servers] and root dotted assignment are replaced without duplicate keys.
     const codexInlinePath = path.join(dir, 'codex-inline.toml');
     fs.writeFileSync(codexInlinePath, '[mcp_servers]\nkeep = { url = "https://keep.example.com/mcp" }\ndemo = { url = "http://127.0.0.1:8000/mcp" }\n');

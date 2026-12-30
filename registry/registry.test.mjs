@@ -59,9 +59,9 @@ test('re-exported AI clients registry validates cleanly with 23 non-PRC dated cl
   assert.equal(summary.oauthProviderCount, 15);
   assert.equal(summary.featuredOpenCount, 7);
   assert.equal(summary.featuredClosedCount, 7);
-  assert.equal(summary.checkedAt, '2026-12-29');
+  assert.equal(summary.checkedAt, '2026-12-30');
   assert.equal(REGISTRY_VERSION, '1.2.0');
-  assert.equal(CHECKED_AT, '2026-12-29');
+  assert.equal(CHECKED_AT, '2026-12-30');
   assert.deepEqual([...CONFIG_PLATFORMS], ['darwin', 'linux', 'win32']);
   assert.equal(AI_CLIENTS.length, 23);
   assert.equal(AI_CLIENT_IDS.length, 23);
@@ -106,6 +106,15 @@ test('re-exported AI clients registry validates cleanly with 23 non-PRC dated cl
   // PR #47 docUrl fixes on AI clients.
   assert.equal(getClient('kilo')?.docUrl, 'https://kilo.ai/docs/automate/mcp/using-in-kilo-code');
   assert.equal(getClient('boodlebox')?.docUrl, 'https://help.boodlebox.ai/article/connect-mcp-server');
+
+  // v0.3.2 fixes (#49, #50): kilo.jsonc default path and jan mcpServersHttp kind.
+  assert.equal(getClient('kilo')?.configPath, '~/.config/kilo/kilo.jsonc');
+  assert.deepEqual(getClient('kilo')?.configPaths, {
+    darwin: '~/.config/kilo/kilo.jsonc',
+    linux: '$XDG_CONFIG_HOME/kilo/kilo.jsonc',
+    win32: '%USERPROFILE%\\.config\\kilo\\kilo.jsonc',
+  });
+  assert.equal(getClient('jan')?.remoteConfigKind, 'mcpServersHttp');
 
   const lmstudio = getClient('lmstudio');
   assert.equal(lmstudio?.checkedAt, '2026-12-26');
@@ -251,6 +260,12 @@ test('renderClientRecipe renders JSON, TOML, YAML, and deeplink recipes safely a
   assert.equal(claude.remoteCli, 'claude mcp add --transport http demo https://demo.coloradostartups.org/mcp');
   assert.deepEqual(JSON.parse(claude.remoteConfig), { mcpServers: { demo: { url: cfg.mcpUrl } } });
   assert.deepEqual(JSON.parse(claude.stdioConfig), { mcpServers: { demo: { command: 'npx', args: ['-y', cfg.stdioPackage] } } });
+
+  const claudeCode = renderClientRecipe('claude-code', cfg);
+  assert.deepEqual(JSON.parse(claudeCode.remoteConfig), { mcpServers: { demo: { type: 'http', url: cfg.mcpUrl } } });
+
+  const jan = renderClientRecipe('jan', cfg);
+  assert.deepEqual(JSON.parse(jan.remoteConfig), { mcpServers: { demo: { type: 'http', url: cfg.mcpUrl } } });
 
   const zed = renderClientRecipe('zed', cfg);
   assert.deepEqual(JSON.parse(zed.remoteConfig), { context_servers: { demo: { url: cfg.mcpUrl } } });

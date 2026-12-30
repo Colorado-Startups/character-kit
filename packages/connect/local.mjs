@@ -16,6 +16,7 @@ const UNSAFE_COMMAND_CHARS = new Set([';', '|', '&', '$', '`', '>', '<', '(', ')
 
 const JSON_KINDS = Object.freeze({
   mcpServers: { path: ['mcpServers'], rootKey: 'mcpServers' },
+  mcpServersHttp: { path: ['mcpServers'], rootKey: 'mcpServers' },
   anythingllmMcp: { path: ['mcpServers'], rootKey: 'mcpServers' },
   clineStreamableHttp: { path: ['mcpServers'], rootKey: 'mcpServers' },
   geminiHttpUrl: { path: ['mcpServers'], rootKey: 'mcpServers' },
@@ -295,6 +296,8 @@ function buildJsonEntry(spec) {
       case 'mcpServers':
       case 'zedContextServers':
         return { url: localUrl };
+      case 'mcpServersHttp':
+        return { type: 'http', url: localUrl };
       case 'anythingllmMcp':
         return { type: 'streamable', url: localUrl };
       case 'clineStreamableHttp':
@@ -316,6 +319,7 @@ function buildJsonEntry(spec) {
 
   switch (remoteConfigKind) {
     case 'mcpServers':
+    case 'mcpServersHttp':
     case 'anythingllmMcp':
     case 'clineStreamableHttp':
     case 'geminiHttpUrl':

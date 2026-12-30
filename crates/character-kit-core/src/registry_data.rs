@@ -4,7 +4,7 @@
 //! Parity against the installed npm package is verified by `registry/registry.test.mjs`.
 pub(crate) const AI_CLIENTS_JSON: &str = r#"{
   "schemaVersion": "1.2.0",
-  "checkedAt": "2026-12-29",
+  "checkedAt": "2026-12-30",
   "featured": {
     "open": [
       "hermes",
@@ -252,11 +252,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "id": "kilo",
       "aliases": ["kilo-code", "kilocode", "kilo-desktop", "kilo-cli"],
       "name": "Kilo Code",
-      "configPath": "~/.config/kilo/kilo.json",
+      "configPath": "~/.config/kilo/kilo.jsonc",
       "configPaths": {
-        "darwin": "~/.config/kilo/kilo.json",
-        "linux": "$XDG_CONFIG_HOME/kilo/kilo.json",
-        "win32": "%USERPROFILE%\\.config\\kilo\\kilo.json"
+        "darwin": "~/.config/kilo/kilo.jsonc",
+        "linux": "$XDG_CONFIG_HOME/kilo/kilo.jsonc",
+        "win32": "%USERPROFILE%\\.config\\kilo\\kilo.jsonc"
       },
       "configFormat": "json",
       "transports": ["streamable-http", "stdio"],
@@ -274,13 +274,13 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
       "docUrl": "https://kilo.ai/docs/automate/mcp/using-in-kilo-code",
-      "checkedAt": "2026-12-29",
+      "checkedAt": "2026-12-30",
       "remoteCliTemplate": "kilo mcp add {slug} --url {url}",
       "stdioCliTemplate": "kilo mcp add {slug} -- npx -y {pkg}",
       "deeplinkTemplate": null,
       "remoteConfigKind": "opencodeMcp",
       "stepsTemplate": [
-        "Run kilo mcp add or edit mcp.{slug} in ~/.config/kilo/kilo.json.",
+        "Run kilo mcp add or edit mcp.{slug} in ~/.config/kilo/kilo.jsonc.",
         "Keep type remote with your {name} MCP URL.",
         "Approve sign-in in the {name} app window when prompted."
       ]
@@ -348,11 +348,11 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "fallbackOAuthProviders": ["github", "huggingface", "google"],
       "defaultScopes": ["mcp:read", "mcp:tools"],
       "docUrl": "https://jan.ai/docs",
-      "checkedAt": "2026-12-26",
+      "checkedAt": "2026-12-30",
       "remoteCliTemplate": null,
       "stdioCliTemplate": null,
       "deeplinkTemplate": null,
-      "remoteConfigKind": "mcpServers",
+      "remoteConfigKind": "mcpServersHttp",
       "stepsTemplate": [
         "Open Settings > MCP Servers in Jan Desktop.",
         "Add {slug} with your {name} MCP URL for offline-first local models.",
