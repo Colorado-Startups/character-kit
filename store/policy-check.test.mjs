@@ -594,6 +594,10 @@ test('validateStoreApp treats com.apple.security.network.server as opt-in unless
     for (const perm of [
       'character-kit:allow-oauth-loopback-start',
       'character-kit:allow-cf-connect',
+      'character-kit:allow-hf-connect',
+      'allow-hf-connect',
+      'character-kit:allow-pq-auth-start-login',
+      'allow-pq-auth-start-login',
       'character-kit:default',
     ]) {
       writeFileSync(
@@ -634,7 +638,11 @@ test('validateStoreApp treats com.apple.security.network.server as opt-in unless
           identifier: 'windows-oauth',
           windows: ['main'],
           platforms: ['windows'],
-          permissions: ['character-kit:allow-oauth-loopback-start'],
+          permissions: [
+            'character-kit:allow-oauth-loopback-start',
+            'character-kit:allow-hf-connect',
+            'character-kit:allow-pq-auth-start-login',
+          ],
         },
       ], null, 2)
     );
