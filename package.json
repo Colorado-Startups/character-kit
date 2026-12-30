@@ -124,7 +124,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@colorado-startups/ai-application-connectors": "^0.1.2",
+    "@colorado-startups/ai-application-connectors": "^0.3.1",
     "@colorado-startups/cloudflare-free-tier-guard": "^1.0.0",
     "@colorado-startups/post-quantum-encrypted-logins": "^0.2.0"
   },

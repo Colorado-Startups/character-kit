@@ -5,7 +5,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { removeClientConfig, writeClientConfig } from './index.mjs';
+import {
+  detectInstalledClients,
+  parseConnectCli,
+  removeClientConfig,
+  resolveClientConfigPath,
+  runConnectCli,
+  writeClientConfig,
+} from './index.mjs';
 
 test('writeClientConfig and removeClientConfig enforce 0600, backups, and format preservation across JSON/TOML/YAML', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-connect-'));
@@ -354,4 +361,159 @@ test('writeClientConfig refuses symlinks, portal clients, and unsafe URLs', () =
 
 test('local packages/connect/writer.mjs duplicate is removed', () => {
   assert.equal(fs.existsSync(new URL('./writer.mjs', import.meta.url)), false);
+});
+
+test('AAC-9 resolveClientConfigPath and detectInstalledClients resolve OS paths and refuse symlinks', () => {
+  assert.equal(
+    resolveClientConfigPath('claude', { platform: 'darwin', homeDir: '/Users/demo' }),
+    '/Users/demo/Library/Application Support/Claude/claude_desktop_config.json',
+  );
+  assert.equal(
+    resolveClientConfigPath('claude-code', { platform: 'linux', homeDir: '/home/demo' }),
+    '/home/demo/.claude.json',
+  );
+  assert.equal(
+    resolveClientConfigPath('goose', {
+      platform: 'win32',
+      homeDir: 'C:\\Users\\demo',
+      env: { APPDATA: 'C:\\Users\\demo\\AppData\\Roaming' },
+    }),
+    'C:\\Users\\demo\\AppData\\Roaming\\Block\\goose\\config\\config.yaml',
+  );
+  assert.equal(
+    resolveClientConfigPath('boodlebox', { platform: 'darwin', homeDir: '/Users/demo' }),
+    null,
+  );
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-connect-detect-'));
+  try {
+    const homeDir = path.join(dir, 'home');
+    const xdgConfigHome = path.join(dir, 'xdg-config');
+    const hermesConfig = path.join(homeDir, '.hermes', 'config.yaml');
+    fs.mkdirSync(path.dirname(hermesConfig), { recursive: true });
+    fs.writeFileSync(hermesConfig, 'mcp_servers: {}\n');
+
+    const claudeConfig = resolveClientConfigPath('claude', {
+      platform: 'darwin',
+      homeDir,
+      env: { XDG_CONFIG_HOME: xdgConfigHome },
+    });
+    assert.ok(claudeConfig);
+    fs.mkdirSync(path.dirname(claudeConfig), { recursive: true });
+    const symlinkTarget = path.join(dir, 'target.json');
+    fs.writeFileSync(symlinkTarget, '{}');
+    fs.symlinkSync(symlinkTarget, claudeConfig);
+
+    const detected = detectInstalledClients({
+      platform: 'darwin',
+      homeDir,
+      env: { XDG_CONFIG_HOME: xdgConfigHome },
+      clientIds: ['hermes', 'claude', 'goose', 'boodlebox'],
+      includeMissing: true,
+    });
+    const byId = new Map(detected.map((entry) => [entry.id, entry]));
+
+    assert.equal(byId.get('hermes')?.installed, true);
+    assert.equal(byId.get('hermes')?.reason, 'config_file');
+    assert.equal(byId.get('claude')?.installed, false);
+    assert.equal(byId.get('claude')?.symlinkRefused, true);
+    assert.equal(byId.get('claude')?.reason, 'symlink_refused');
+    assert.equal(byId.get('goose')?.installed, false);
+    assert.equal(byId.get('goose')?.reason, 'missing');
+    assert.equal(byId.get('boodlebox')?.installed, false);
+    assert.equal(byId.get('boodlebox')?.reason, 'portal_only');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('AAC-10 writeClientConfig/removeClientConfig stdio and dryRun helpers and CLI smoke check', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-connect-stdio-'));
+  try {
+    const targetPath = path.join(dir, 'claude_desktop_config.json');
+    const dryWrite = writeClientConfig({
+      filePath: targetPath,
+      clientId: 'claude',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      transport: 'stdio',
+      stdioPackage: '@colorado-startups/guildalf',
+      dryRun: true,
+    });
+    assert.equal(dryWrite.changed, true);
+    assert.equal(dryWrite.transport, 'stdio');
+    assert.equal(dryWrite.backupPath, null);
+    assert.deepEqual(JSON.parse(dryWrite.preview).mcpServers.guildalf, {
+      command: 'npx',
+      args: ['-y', '@colorado-startups/guildalf'],
+    });
+    assert.equal(fs.existsSync(targetPath), false);
+
+    const realWrite = writeClientConfig({
+      filePath: targetPath,
+      clientId: 'claude',
+      slug: 'guildalf',
+      name: 'Guildalf',
+      transport: 'stdio',
+      stdioPackage: '@colorado-startups/guildalf',
+    });
+    assert.equal(realWrite.changed, true);
+    assert.equal(realWrite.transport, 'stdio');
+    assert.equal(fs.existsSync(targetPath), true);
+    assert.equal(fs.statSync(targetPath).mode & 0o777, 0o600);
+
+    const dryRm = removeClientConfig({
+      filePath: targetPath,
+      clientId: 'claude',
+      slug: 'guildalf',
+      dryRun: true,
+    });
+    assert.equal(dryRm.changed, true);
+    assert.equal(dryRm.backupPath, null);
+    assert.equal(Object.hasOwn(JSON.parse(dryRm.preview).mcpServers, 'guildalf'), false);
+    assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(targetPath, 'utf8')).mcpServers, 'guildalf'), true);
+
+    const realRm = removeClientConfig({
+      filePath: targetPath,
+      clientId: 'claude',
+      slug: 'guildalf',
+    });
+    assert.equal(realRm.changed, true);
+    assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(targetPath, 'utf8')).mcpServers, 'guildalf'), false);
+
+    const env = {
+      HOME: path.join(dir, 'cli-home'),
+      XDG_CONFIG_HOME: path.join(dir, 'cli-xdg'),
+    };
+    const listParsed = parseConnectCli(['list']);
+    assert.equal(listParsed.command, 'list');
+    const listRes = runConnectCli(['list'], { homeDir: env.HOME, env, platform: 'linux' });
+    assert.equal(listRes.command, 'list');
+    assert.equal(listRes.count, 23);
+
+    const cliTarget = path.join(dir, 'cli-claude.json');
+    const cliDry = runConnectCli(
+      [
+        'connect',
+        '--client',
+        'claude',
+        '--slug',
+        'guildalf',
+        '--name',
+        'Guildalf',
+        '--stdio',
+        '@colorado-startups/guildalf',
+        '--file',
+        cliTarget,
+        '--dry-run',
+      ],
+      { homeDir: env.HOME, env, platform: 'linux' },
+    );
+    assert.equal(cliDry.command, 'connect');
+    assert.equal(cliDry.changed, true);
+    assert.equal(cliDry.transport, 'stdio');
+    assert.equal(fs.existsSync(cliTarget), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
