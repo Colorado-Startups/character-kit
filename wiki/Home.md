@@ -61,26 +61,27 @@ flowchart TB
 | `#37` | **Tier 0 Local-First MCP & Portable SQLite Seam (`v1.8.1`)** | ✅ Done | [`PR #141`](https://github.com/Colorado-Startups/character-kit/pull/141) (`3d09c94`), Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVNJHI`) Done; adds pure Web Standards `./worker/sqlite`, Node `>=26` loopback/stdio `./worker/local-mcp` (`127.0.0.1` binding, `0600` DB, `0700` dir, `O_NOFOLLOW`, `-wal`/`-shm` checks, DNS-rebinding guards, clean shutdown), atomic `0600` `./connect/local` writers (without `auth: oauth`), and `packages/app/tiers.mjs` catalog; published via [`PR #145`](https://github.com/Colorado-Startups/character-kit/pull/145) (`456b632`, `zbus 5.19.2` `RUSTSEC-2026-0724`) as `@colorado-startups/character-kit@1.8.1` (release run `52600275482`) |
 | `#38` | **Hugging Face PKCE OAuth (`huggingface.rs`) & Gradio 5 ZeroGPU Runtime (`runtime/hf-spaces/`)** | ✅ Done | [`PR #146`](https://github.com/Colorado-Startups/character-kit/pull/146) (`be239fe`) dedicated OAuth/keychain/token PR + [`PR #148`](https://github.com/Colorado-Startups/character-kit/pull/148) (`4118b3f`) ZeroGPU runtime PR; Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVNJHM`) Done; adds `Provider::huggingface` PKCE S256, `huggingface.rs` (`whoami` 30-day & PRO eligibility, `check_gated_models` same-origin redirects, `space_info`, `create_space`, `upload_space` NDJSON + Wax Seal `ApprovalGate`), `44` Tauri commands (`hf_*`, `__character_kit_hf_token`, redirect-disabled `hf_http`), `packages/app/` IPC, and `runtime/hf-spaces/` (`gradio[mcp]>=5.31.0,<6.0.0`, private default, canonical `licence_gate.py`, persistent state dir, bounded `allow_patterns`); `runtime/crusoe/` retained as secondary dedicated-VM option; published on npm in `v1.9.0` (release run `52641870232`) |
 | `#39` | **Crusoe Shell Hardening & Release `v1.9.0`** | ✅ Done | [`PR #153`](https://github.com/Colorado-Startups/character-kit/pull/153) (`a87230f`), Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVMwrA`) Done; hardens all 6 `runtime/crusoe/` items (loopback `-L 127.0.0.1:8188:127.0.0.1:8188` bind, exact integer GiB rounding matching `computeWorkspaceDiskGib`, `inspect_zip` preflight with Python + Info-ZIP fallback and `__MACOSX` cleanup, `startup.sh` ComfyUI readiness probe, custom `DISK` in `create-vm.sh`, validated status path + log/legacy newest-UTC fallback; `10/10` tests); updates `zbus` `6.9.0` -> `6.10.0` clearing `RUSTSEC-2026-0740`; `@colorado-startups/character-kit@1.9.0` live on npmjs.org (release run [`52641870232`](https://github.com/Colorado-Startups/character-kit/actions/runs/52641870232), publishing `./hf-spaces` and hardened `./crusoe`) |
+| `#40` | **Fleet Rollout: `16` Paired Repos to `v1.9.0` (`P2`)** | ✅ Done | Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVNJHQ`) Done; `32/32` PRs merged on `main` (`0` stale pins). Canary: [`linken#345`](https://github.com/Colorado-Startups/linken/pull/345) (`a947445c92`, `linux-release` run `52646705459`) + [`linken-app#290`](https://github.com/Colorado-Startups/linken-app/pull/290) (`f3da853c58`, unsigned `store-build` run `52645543039`). Tracking [`guildalf#91`](https://github.com/Colorado-Startups/guildalf/issues/91) for pre-existing Hermes, Kilo, and BoodleBox exporter bugs |
 
 ## Remaining Work (Ordered by Priority)
 
 ```mermaid
 flowchart LR
-  D7["✅ v1.9.0 Complete<br/>./hf-spaces · Hardened Crusoe · Tier 0 · CK-8 · Zero-Cron DO · 23 AI Hosts"] --> R19["#40 P2: Roll Out v1.9.0<br/>16 Paired Repos (Unblocked)"]
-  D7 --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (16/18 -> 18/18)"]
+  D7["✅ v1.9.0 Rolled Out (32/32)<br/>./hf-spaces · Hardened Crusoe · Tier 0 · CK-8 · Zero-Cron DO · 23 AI Hosts"] --> CK7["CK-7: Wave 2 Gate<br/>Evaluate tauri-app-store-kit"]
+  D7 --> T6D["#21 Track 6D: Wait Bastion >= feedd40<br/>CI callers alignment (18/32 -> 32/32)"]
   D7 --> T6E["#22 Track 6E (Q6): Owner Portal Queue<br/>On Hold (2026-12-14): Apple + MS Portals"]
   classDef emerald fill:#059669,color:#fff,stroke:#047857;
   classDef cobalt fill:#2563EB,color:#fff,stroke:#1e40af;
   classDef amber fill:#D97706,color:#fff,stroke:#B45309;
   class D7 emerald;
-  class R19,T6D cobalt;
+  class CK7,T6D cobalt;
   class T6E amber;
 ```
 
 | Order | Track | Current State | Remaining Gate |
 |---:|---|---|---|
-| `#40` | **Fleet Rollout to `v1.9.0` (`P2`)** | Unblocked (`PVTI_lADOE8y6T84BvpRVzhVNJHQ`); all P1 Board `#43` cards Done | Canary bump PR on `Linken` + `Linken App`, then wave remaining 15 paired repos via `tools/bump-plan.mjs` |
-| `#21` | **6D. Remaining CI Standard** | `16/18` baseline repos on shared `ci-standard.yml` (`1` engine + `1` store app wait upstream) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is pre-`feedd40`; `0719662` is untagged `main`) |
+| `#21` | **6D. Remaining CI Standard** | `18/32` product repos on shared `ci-standard.yml` (`53` pins at `0719662` across root) | Bump once `SoulCraft-Org/bastion` tags `>= feedd40` (latest tag is `v7.2.0` pre-`feedd40`; `0719662` is untagged `main`) |
+| `CK-7` | **Wave 2 Gate: `tauri-app-store-kit`** | `16/16` Store apps on `tauri-plugin-character-kit` & `acl`; `10/16` on `/app` | Evaluate standalone extraction RFC once `family-report.mjs` confirms full shell parity |
 | `#22` | **6E. Store Portals (`Q6` Owner Gate)** | `9/9` Windows listings reserved, `9/9` Cloudflare OAuth & `4/4` GH App logos done (`2026-12-14`) | **On Hold (`2026-12-14`):** Apple Developer org verification + Microsoft Partner Center Tax/Payout & submit clicks paused per Owner |
 
 ## Character Profile Pictures (`10/10` Canonical Avatars in `brand`)
@@ -118,32 +119,33 @@ All product repositories (`character-kit`, all public OSS engines & Linux shells
 
 Clone sweep read across `41` clones at `origin/main` (baseline `2026-12-13`, Track 6C `v1.1.4`, Post-Wave F `v1.1.6`, and Post-Waves G & H `v1.1.8` `2026-12-15`). At `v1.7.0`, the kit passes `104/104` Node tests and `102` Rust tests (`86` core + `16` plugin) across `30` shared native commands.
 
-| Measure | Baseline (2026-12-13) | `v1.1.4` / `v1.1.6` | Waves G & H (`v1.1.8`) | Target (`10/10`) |
-|---|---:|---:|---:|---:|
-| Store apps and paired engines | `9, 9` | `9, 9` / `9, 9` | `9, 9` | `10, 10` |
-| Store apps on `tauri-plugin-character-kit` | `0 of 9` | `0 of 9` / `9 of 9` | `9 of 9` (`0` direct `keyring`) | `10 of 10` |
-| Store apps importing `/app` | not measured | `0 of 9` / `0 of 9` | `9 of 9` | `10 of 10` |
-| Engines importing `/worker` | not measured | not measured | `9 of 9` | `10 of 10` |
-| Engines importing `/pack` | not measured | not measured | `9 of 9` | `10 of 10` |
-| Store apps with per-command permission list | `5 of 9` | `9 of 9` / `9 of 9` | `9 of 9` | `10 of 10` |
-| Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` / `0 of 9` | `0 of 9` | `0` |
-| Store apps asking GitHub for classic scopes | not measured | `0 of 9` / `0 of 9` | `0 of 9` | `0` |
-| Engines with free Linux shell | `6 of 9` | `9 of 9` / `9 of 9` | `9 of 9` | `10 of 10` |
-| Native command definitions and distinct names | `111, 67` | `114, 62` / `64, 54` | `64, 54` | one shared set |
-| Non-blank native Rust lines in store apps | not measured | `10765` / `9374` | `9374` | lower |
-| Store apps with own sign-in listener | `8 of 9` | `0 of 9` / `0 of 9` | `0 of 9` | `0` |
-| Source files with own AI-client list | `51` in `15` repos | `16` / `16` in `10` repos | `0 in 0 repos` (`2026-12-29`, `PR #147`) | single catalog |
-| Distinct MCP protocol version sets across engines | not measured | `6` / `4` | `1` | `1` |
-| Engines publishing bare sign-in metadata | `3 of 9` | `0 of 9` / `0 of 9` | `0 of 9` | `0` |
-| Product repos calling shared CI standard | not measured | `16 of 18` / `16 of 18` | `16 of 18` | `20 of 20` |
-| Shared CI pins across every repo | `2` | `36` / `36 at 0719662` | `36 at 0719662` | `1 pin` |
-| Cron triggers declared across engines | not measured | `5` / `6` | `5` | `0` |
-| Engines using SQLite DO `alarm()` scheduling | not measured | not measured | `0 of 16` (`2026-12-27`) | replaces crons |
-| Product repos on `character-kit` | `0 of 18` | `18 of 18` / `18 of 18` | `32 of 32` (`2026-12-29`) | `32 of 32` |
+| Measure | Baseline (2026-12-13) | `v1.1.4` / `v1.1.6` | Waves G & H (`v1.1.8`) | `v1.9.0` (2026-12-29, 72 clones) | Target (`16/16`) |
+|---|---:|---:|---:|---:|---:|
+| Store apps and paired engines | `9, 9` | `9, 9` / `9, 9` | `9, 9` | `16, 16` | `16, 16` |
+| Store apps on `tauri-plugin-character-kit` | `0 of 9` | `0 of 9` / `9 of 9` | `9 of 9` (`0` direct `keyring`) | `16 of 16` | `16 of 16` |
+| Store apps importing `/app` | not measured | `0 of 9` / `0 of 9` | `9 of 9` | `10 of 16` | `16 of 16` |
+| Engines importing `/worker` | not measured | not measured | `9 of 9` | `16 of 16` | `16 of 16` |
+| Engines importing `/pack` | not measured | not measured | `9 of 9` | `16 of 16` | `16 of 16` |
+| Store apps with per-command permission list | `5 of 9` | `9 of 9` / `9 of 9` | `9 of 9` | `16 of 16` | `16 of 16` |
+| Store apps taking Worker source from web layer | `3 of 9` | `0 of 9` / `0 of 9` | `0 of 9` | `0 of 16` | `0` |
+| Store apps asking GitHub for classic scopes | not measured | `0 of 9` / `0 of 9` | `0 of 9` | `0 of 16` | `0` |
+| Engines with free Linux shell | `6 of 9` | `9 of 9` / `9 of 9` | `9 of 9` | `16 of 16` | `16 of 16` |
+| Native command definitions and distinct names | `111, 67` | `114, 62` / `64, 54` | `64, 54` | `70, 62` | one shared set |
+| Non-blank native Rust lines in store apps | not measured | `10765` / `9374` | `9374` | `12770` | lower |
+| Store apps with own sign-in listener | `8 of 9` | `0 of 9` / `0 of 9` | `0 of 9` | `0 of 16` | `0` |
+| Source files with own AI-client list | `51` in `15` repos | `16` / `16` in `10` repos | `0 in 0 repos` (`2026-12-29`, `PR #147`) | `6 in 3 repos` (`guildalf`, `guildalf-app`, `leaderbeard-app`) | `1 source` |
+| Distinct MCP protocol version sets across engines | not measured | `6` / `4` | `1` | `3` | `1` |
+| Engines publishing bare sign-in metadata | `3 of 9` | `0 of 9` / `0 of 9` | `0 of 9` | `1 of 16` (`colympus`) | `0` |
+| Product repos calling shared CI standard | not measured | `16 of 18` / `16 of 18` | `16 of 18` | `18 of 32` | `32 of 32` |
+| Shared CI pins across every repo | `2` | `36` / `36 at 0719662` | `36 at 0719662` | `53 at 0719662` | `1 pin` |
+| Cron triggers declared across engines | not measured | `5` / `6` | `5` | `5` (`assistwen`, `calendriel`, `knowstor`, `leaderbeard`, `legallas`) | `0` |
+| Engines using SQLite DO `alarm()` scheduling | not measured | not measured | `0 of 16` (`2026-12-27`) | `1 of 16` (`colympus`) | replaces crons |
+| Product repos on `character-kit` | `0 of 18` | `18 of 18` / `18 of 18` | `32 of 32` (`2026-12-29`) | `32 of 32` | `32 of 32` |
 
 ## Tracking
 
 - **Features & Priority Board**: [Project Board #43](https://github.com/orgs/Colorado-Startups/projects/43)
+- **`v1.9.0` Fleet Rollout Complete (`32/32` Repos Merged, `2026-12-29`)**: Board `#43` P2 (`PVTI_lADOE8y6T84BvpRVzhVNJHQ`) Done. Canary verified on [`linken#345`](https://github.com/Colorado-Startups/linken/pull/345) (`a947445c92`, `linux-release` run `52646705459`: x64/arm64 + verify-x64) and [`linken-app#290`](https://github.com/Colorado-Startups/linken-app/pull/290) (`f3da853c58`, unsigned `store-build` run `52645543039`: macOS + Windows MSIX). All remaining 15 pairs merged on `main` (`0` stale `package.json`, `Cargo.toml`, or workflow pins; `family-report.mjs` over 72 clones at freshly fetched `origin/main` confirms `32 of 32` on kit, `16 of 16` Linux shells/`/worker`/`/pack`/`acl`, `10 of 16` `/app`, `1 of 16` DO `alarm()`). Tracked follow-ups: [`Colorado-Startups/guildalf#91`](https://github.com/Colorado-Startups/guildalf/issues/91) (pre-existing Hermes, Kilo, and BoodleBox exporter branches) and `6 in 3 repos` `client_lists` (`guildalf`, `guildalf-app`, `leaderbeard-app`).
 - **`v1.9.0` Published & Crusoe Hardening Complete (`2026-12-29`)**: [`PR #153`](https://github.com/Colorado-Startups/character-kit/pull/153) (`a87230f`), Board `#43` (`PVTI_lADOE8y6T84BvpRVzhVMwrA`) Done; hardens all 6 tracked `runtime/crusoe/` items (loopback SSH tunnel bind, exact GiB rounding vs `computeWorkspaceDiskGib`, `inspect_zip` preflight with Python + Info-ZIP fallback and `__MACOSX` cleanup, `startup.sh` ComfyUI readiness probe, custom `DISK` in `create-vm.sh`, and validated status path + log/legacy newest-UTC fallback; `10/10` tests pass), updates `zbus` `6.9.0` -> `6.10.0` clearing `RUSTSEC-2026-0740` (`0` security vulnerabilities in `osv-scanner`), and publishes `@colorado-startups/character-kit@1.9.0` via OIDC provenance ([release run `52641870232`](https://github.com/Colorado-Startups/character-kit/actions/runs/52641870232), live on npmjs.org, shipping `./hf-spaces` and hardened `./crusoe`).
 - **`v1.8.1` Published & `AAC-7` Fleet Cleanup Complete (`2026-12-29`)**: `@colorado-startups/character-kit@1.8.1` is live on npm (release run [`52600275482`](https://github.com/Colorado-Startups/character-kit/actions/runs/52600275482), `zbus` `5.19.2` clearing `RUSTSEC-2026-0724`). [`PR #147`](https://github.com/Colorado-Startups/character-kit/pull/147) (`a8fc0f7`) updated `tools/family-report.mjs` to ignore generated kit registry bundles (including staged `aac-registry.m?js`) and `quality/*` / `quality-speed/*` metrics files (`22/22` tests). Combined with `AAC-7` fleet PRs (incl. [`colympus#72`](https://github.com/Colorado-Startups/colympus/pull/72), `foloki#3`, `magelin#3`, `songstrider#3`, `vidionys#3`, `vocalrie#3`, `legallas#278`, `webseidon#105`, and 2 private store-app PRs), `client_lists` dropped from `27 in 15 repos` to **`0 in 0 repos`** (`on_kit`: `32 of 32`).
 - **`CK-8` Done (Multi-Worker Room Deploy, PQ Seed Minting & Optional `pq-auth-tauri` Seam)**: [PR #139](https://github.com/Colorado-Startups/character-kit/pull/139) (`5ed09bc`), Board `#43` `CK-8` (`PVTI_lADOE8y6T84BvpRVzhWOTpk`) adds `ensure_kv_namespace()`, zone lookup, custom-domain/route attachment, `script_secret_names()`, `check_free_plan_limits_multi()`, `room_deploy.rs` multi-worker orchestration gated by SHA-256 `ApprovalGate`, native `Zeroizing` PQ secret minting (`PQ_SIGNING_SEED_V2`, `PQ_KEM_PRIVATE_SEED_V1`, `PASSWORD_PEPPER`, `PQ_VERIFY_KEYS_V2` never logged or returned to WebView) with stale-approval pre-mutation revalidation, `cf_deploy_room` (`38` commands) with `PluginState.room_deploy_lock`, and optional `pq-auth` Cargo feature (`default = ["pq-auth"]`, stubbed under `--no-default-features`) with native `pqAuthSeam` wiring (`106` core + `22` plugin + `20` `--no-default-features` Rust tests; `5/5` app IPC tests green).
