@@ -517,3 +517,73 @@ test('AAC-10 writeClientConfig/removeClientConfig stdio and dryRun helpers and C
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('AAC v0.3.2 fixes: type: http for claude-code/jan (#49) and kilo.jsonc with kilo.json fallback (#50)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-connect-032-'));
+  const mcpUrl = 'https://guildalf.workers.dev/mcp';
+  try {
+    const homeDir = path.join(dir, 'home');
+    const xdgConfig = path.join(dir, 'xdg-config');
+    const xdgData = path.join(dir, 'xdg-data');
+    const platform = process.platform === 'win32' ? 'win32' : (process.platform === 'darwin' ? 'darwin' : 'linux');
+    const opts = { platform, homeDir, env: { XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: xdgData } };
+
+    const codeDry = runConnectCli(
+      ['connect', '--client', 'claude-code', '--slug', 'guildalf', '--name', 'Guildalf', '--url', mcpUrl, '--dry-run'],
+      opts,
+    );
+    assert.equal(codeDry.remoteConfigKind, 'mcpServersHttp');
+    assert.deepEqual(JSON.parse(codeDry.preview), {
+      mcpServers: { guildalf: { type: 'http', url: mcpUrl } },
+    });
+
+    const janDry = runConnectCli(
+      ['connect', '--client', 'jan', '--slug', 'guildalf', '--name', 'Guildalf', '--url', mcpUrl, '--dry-run'],
+      opts,
+    );
+    assert.equal(janDry.remoteConfigKind, 'mcpServersHttp');
+    assert.deepEqual(JSON.parse(janDry.preview), {
+      mcpServers: { guildalf: { type: 'http', url: mcpUrl } },
+    });
+
+    const desktopDry = runConnectCli(
+      ['connect', '--client', 'claude-desktop', '--slug', 'guildalf', '--name', 'Guildalf', '--url', mcpUrl, '--dry-run'],
+      opts,
+    );
+    assert.equal(desktopDry.remoteConfigKind, 'mcpServers');
+    assert.deepEqual(JSON.parse(desktopDry.preview), {
+      mcpServers: { guildalf: { url: mcpUrl } },
+    });
+
+    if (process.platform !== 'win32') {
+      const kiloDir = platform === 'darwin'
+        ? path.join(homeDir, '.config', 'kilo')
+        : path.join(xdgConfig, 'kilo');
+      const kiloJsonc = path.join(kiloDir, 'kilo.jsonc');
+      const kiloJson = path.join(kiloDir, 'kilo.json');
+      fs.mkdirSync(kiloDir, { recursive: true });
+
+      // Neither present -> kilo.jsonc default.
+      assert.equal(resolveClientConfigPath('kilo', opts), kiloJsonc);
+
+      // kilo.json alone -> falls back to kilo.json.
+      fs.writeFileSync(kiloJson, JSON.stringify({ mcp: {} }, null, 2));
+      assert.equal(resolveClientConfigPath('kilo', opts), kiloJson);
+
+      // Both present -> prefers kilo.jsonc.
+      fs.writeFileSync(kiloJsonc, JSON.stringify({ mcp: {} }, null, 2));
+      assert.equal(resolveClientConfigPath('kilo', opts), kiloJsonc);
+      const kiloDry = runConnectCli(
+        ['connect', '--client', 'kilo', '--slug', 'guildalf', '--name', 'Guildalf', '--url', mcpUrl, '--dry-run'],
+        opts,
+      );
+      assert.equal(kiloDry.filePath, kiloJsonc);
+
+      // kilo.jsonc alone -> targets kilo.jsonc.
+      fs.unlinkSync(kiloJson);
+      assert.equal(resolveClientConfigPath('kilo', opts), kiloJsonc);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

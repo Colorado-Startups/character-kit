@@ -19,6 +19,7 @@ const OS_DESKTOP_HOME_VARIANTS: &[&str] = &[
     ".gemini/config/mcp_config.json",
     ".gemini/antigravity/mcp_config.json",
     ".codeium/windsurf/mcp_config.json",
+    ".config/kilo/kilo.json",
     "Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
     ".config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
 ];
@@ -419,6 +420,7 @@ mod tests {
             ".openclaw/openclaw.json",
             ".openhands/mcp.json",
             ".vibe/config.toml",
+            ".config/kilo/kilo.jsonc",
             ".config/kilo/kilo.json",
             ".cline/data/settings/cline_mcp_settings.json",
             ".kiro/settings/mcp.json",
