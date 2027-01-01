@@ -13,7 +13,10 @@ import {
   createCharacterNpc,
   createCharacterNpcCatalog,
   CREATIVE_NPC_PROP_IDS,
+  DEFAULT_NPC_MOVEMENT,
+  isNpcMovementMode,
   isNpcPropId,
+  NPC_MOVEMENT_MODES,
   NPC_PROP_IDS,
   validateCharacterNpc,
   validateCharacterNpcList,
@@ -161,6 +164,10 @@ test('character-npc.schema.json aligns with exported constants and patterns', ()
   assert.equal(schema.properties.schema.const, CHARACTER_NPC_SCHEMA_ID);
   assert.equal(schema.properties.version.const, CHARACTER_NPC_SCHEMA_VERSION);
   assert.deepEqual(schema.properties.prop.enum, [...NPC_PROP_IDS]);
+  assert.deepEqual(schema.properties.defaultMovement.enum, [...NPC_MOVEMENT_MODES]);
+  assert.equal(schema.properties.defaultMovement.default, DEFAULT_NPC_MOVEMENT);
+  assert.equal(schema.properties.movements.additionalProperties, false);
+  assert.equal(schema.properties.movements.minProperties, 1);
   assert.equal(CORE_NPC_PROP_IDS.length, 10);
   assert.equal(CREATIVE_NPC_PROP_IDS.length, 5);
   assert.equal(NPC_PROP_IDS.length, 15);
@@ -452,4 +459,79 @@ test('contract files and fixtures contain zero unescaped franchise terms and zer
   assert.equal(/\bfrom\s+['"]three(?:\/|['"])|\bimport\s*\(\s*['"]three/.test(moduleSource), false);
   assert.equal(/\bfrom\s+['"]node:/.test(moduleSource), false);
   assert.equal(/\bimport\s*\(\s*['"]node:/.test(moduleSource), false);
+});
+
+test('defaultMovement and movements validate single-clip and multi-clip configs cleanly', () => {
+  assert.deepEqual(NPC_MOVEMENT_MODES, ['greeting', 'dance', 'battle']);
+  assert.equal(DEFAULT_NPC_MOVEMENT, 'greeting');
+  assert.equal(isNpcMovementMode('greeting'), true);
+  assert.equal(isNpcMovementMode('dance'), true);
+  assert.equal(isNpcMovementMode('battle'), true);
+  assert.equal(isNpcMovementMode('idle'), false);
+  assert.equal(isNpcMovementMode('__proto__'), false);
+
+  const legacy = createCharacterNpc(makeBaseNpc());
+  assert.equal('defaultMovement' in legacy, false);
+  assert.equal('movements' in legacy, false);
+
+  const single = createCharacterNpc(
+    makeBaseNpc({
+      defaultMovement: 'greeting',
+      movements: {
+        greeting: 'Greeting_Warm_Welcome',
+        dance: 'Dance_Hip_Hop_Dance_2',
+        battle: 'Battle_Sword_Judgment',
+      },
+    }),
+  );
+  assert.equal(single.defaultMovement, 'greeting');
+  assert.equal(Object.isFrozen(single.movements), true);
+  assert.equal(single.movements.greeting, 'Greeting_Warm_Welcome');
+  assert.equal(single.movements.dance, 'Dance_Hip_Hop_Dance_2');
+  assert.equal(single.movements.battle, 'Battle_Sword_Judgment');
+
+  const multi = createCharacterNpc(
+    makeBaseNpc({
+      slug: 'linken',
+      modelUrl: '/art/characters/linken-ocarina.glb',
+      posterSrc: '/art/characters/linken-preview.webp',
+      defaultMovement: 'greeting',
+      movements: {
+        greeting: ['Greeting_Energetic_Wave', 'Greeting_Energetic_Talk'],
+        dance: [
+          'Dance_Step_Hip_Hop_Dance',
+          'Dance_One_Arm_Handstand',
+          'Dance_Hip_Hop_Dance_2',
+          'Dance_Handstand_Flip',
+          'Dance_Breakdance_1990',
+        ],
+        battle: 'Battle_Double_Blade_Spin',
+      },
+    }),
+  );
+  assert.equal(Object.isFrozen(multi.movements.dance), true);
+  assert.equal(multi.movements.dance.length, 5);
+
+  const badMovementCases = [
+    ['invalid defaultMovement', makeBaseNpc({ defaultMovement: 'idle' }), /defaultMovement/],
+    ['numeric defaultMovement', makeBaseNpc({ defaultMovement: 1 }), /defaultMovement/],
+    ['non-object movements', makeBaseNpc({ movements: 'greeting' }), /movements must be a plain object/],
+    ['empty movements object', makeBaseNpc({ movements: {} }), /at least 1 movement mode/],
+    ['unknown movement key', makeBaseNpc({ movements: { idle: 'Idle' } }), /unknown mode: idle/],
+    ['proto pollution in movements', makeBaseNpc({ movements: JSON.parse('{"__proto__":{"polluted":true},"greeting":"Greet"}') }), /prototype/],
+    ['empty clip string', makeBaseNpc({ movements: { greeting: '' } }), /movements\.greeting/],
+    ['unsafe clip path traversal', makeBaseNpc({ movements: { greeting: '../evil' } }), /movements\.greeting/],
+    ['clip with spaces', makeBaseNpc({ movements: { dance: 'Hip Hop' } }), /movements\.dance/],
+    ['clip with control char', makeBaseNpc({ movements: { battle: 'Hit\nNow' } }), /movements\.battle/],
+    ['clip too long', makeBaseNpc({ movements: { greeting: 'a'.repeat(121) } }), /movements\.greeting/],
+    ['empty clip array', makeBaseNpc({ movements: { dance: [] } }), /between 1 and 16/],
+    ['duplicate clip in array', makeBaseNpc({ movements: { dance: ['Dance_A', 'Dance_A'] } }), /duplicates/],
+    ['too many clips in array', makeBaseNpc({ movements: { dance: Array.from({ length: 17 }, (_, i) => `Dance_${i}`) } }), /between 1 and 16/],
+  ];
+
+  for (const [label, candidate, pattern] of badMovementCases) {
+    const res = validateCharacterNpc(candidate);
+    assert.equal(res.ok, false, `expected failure for ${label}`);
+    assert.match(res.errors.join('; '), pattern, `unexpected error for ${label}: ${res.errors.join('; ')}`);
+  }
 });

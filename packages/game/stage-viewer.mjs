@@ -5,7 +5,7 @@ import { createStageController, inspectGlbSummary } from './stage.mjs';
 
 export const RECOMMENDED_GLB_MAX_BYTES = 3.5 * 1024 * 1024;
 
-const VALID_ANIMATIONS = new Set(['idle', 'questComplete', 'shieldHit', 'victory']);
+const VALID_ANIMATIONS = new Set(['idle', 'greeting', 'dance', 'battle', 'questComplete', 'shieldHit', 'victory']);
 const VALID_THEMES = new Set(['light', 'dark']);
 const UNSAFE_URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
