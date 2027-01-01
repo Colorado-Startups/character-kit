@@ -24,9 +24,15 @@ export type CreativeNpcPropId =
 
 export type NpcPropId = CoreNpcPropId | CreativeNpcPropId;
 
+export type NpcMovementMode = 'greeting' | 'dance' | 'battle';
+export type NpcClipRef = string | readonly string[];
+export type NpcMovementsMap = Partial<Readonly<Record<NpcMovementMode, NpcClipRef>>>;
+
 export const CORE_NPC_PROP_IDS: readonly CoreNpcPropId[];
 export const CREATIVE_NPC_PROP_IDS: readonly CreativeNpcPropId[];
 export const NPC_PROP_IDS: readonly NpcPropId[];
+export const NPC_MOVEMENT_MODES: readonly NpcMovementMode[];
+export const DEFAULT_NPC_MOVEMENT: 'greeting';
 
 export const CHARACTER_NPC_DEFAULTS: Readonly<{
   baseYaw: 0;
@@ -50,6 +56,8 @@ export interface CharacterNpcInput {
   baseYaw?: number;
   cameraY?: number;
   cameraZ?: number;
+  defaultMovement?: NpcMovementMode;
+  movements?: NpcMovementsMap;
   questTitle: string;
   questTask: string;
   questWhy: string;
@@ -67,6 +75,8 @@ export interface ValidatedCharacterNpc {
   readonly baseYaw: number;
   readonly cameraY: number;
   readonly cameraZ: number;
+  readonly defaultMovement?: NpcMovementMode;
+  readonly movements?: NpcMovementsMap;
   readonly questTitle: string;
   readonly questTask: string;
   readonly questWhy: string;
@@ -92,6 +102,7 @@ export interface CharacterNpcCatalog {
 }
 
 export function isNpcPropId(value: unknown): value is NpcPropId;
+export function isNpcMovementMode(value: unknown): value is NpcMovementMode;
 export function validateCharacterNpc(input: unknown): CharacterNpcValidationResult;
 export function createCharacterNpc(input: unknown): ValidatedCharacterNpc;
 export function validateCharacterNpcList(inputs: unknown): CharacterNpcListValidationResult;

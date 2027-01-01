@@ -201,7 +201,7 @@ export function createGameAudioBus(options?: {
 export const RECOMMENDED_GLB_MAX_BYTES: number;
 
 export type StageViewerState = 'idle' | 'loading' | 'ready' | 'fallback';
-export type StageViewerAnimation = 'idle' | 'questComplete' | 'shieldHit' | 'victory';
+export type StageViewerAnimation = 'idle' | 'greeting' | 'dance' | 'battle' | 'questComplete' | 'shieldHit' | 'victory';
 export type StageViewerTheme = 'light' | 'dark';
 
 export interface StageViewerRendererHandle {

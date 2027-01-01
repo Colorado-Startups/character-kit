@@ -31,6 +31,14 @@ export const NPC_PROP_IDS = Object.freeze([
   ...CREATIVE_NPC_PROP_IDS,
 ]);
 
+export const NPC_MOVEMENT_MODES = Object.freeze([
+  'greeting',
+  'dance',
+  'battle',
+]);
+
+export const DEFAULT_NPC_MOVEMENT = 'greeting';
+
 export const CHARACTER_NPC_DEFAULTS = Object.freeze({
   baseYaw: 0,
   cameraY: 1.02,
@@ -45,6 +53,9 @@ export const CHARACTER_NPC_BOUNDS = Object.freeze({
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PROP_SET = new Set(NPC_PROP_IDS);
+const MOVEMENT_MODE_SET = new Set(NPC_MOVEMENT_MODES);
+const CLIP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/;
+const MAX_CLIP_LIST_LENGTH = 16;
 const SLUG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const MODEL_URL_RE = /^(?:\.?|https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.glb(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
 const POSTER_SRC_RE = /^(?:\.?|https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]{1,5})?)\/(?:[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\/)*[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\.(?:webp|png|avif|jpe?g)(?:\?[A-Za-z0-9._~=&%-]{1,128})?$/;
@@ -61,6 +72,8 @@ const ALLOWED_KEYS = new Set([
   'baseYaw',
   'cameraY',
   'cameraZ',
+  'defaultMovement',
+  'movements',
   'questTitle',
   'questTask',
   'questWhy',
@@ -163,6 +176,64 @@ function validateBoundedNumber(raw, field, errors, prefix) {
   return Object.is(raw, -0) ? 0 : raw;
 }
 
+function validateClipRef(raw, fieldLabel, errors) {
+  if (typeof raw === 'string') {
+    if (!CLIP_NAME_RE.test(raw)) {
+      errors.push(`${fieldLabel} must match ${CLIP_NAME_RE}`);
+      return undefined;
+    }
+    return raw;
+  }
+  if (!Array.isArray(raw)) {
+    errors.push(`${fieldLabel} must be a non-empty clip name string or array of 1 to ${MAX_CLIP_LIST_LENGTH} unique clip names`);
+    return undefined;
+  }
+  if (raw.length < 1 || raw.length > MAX_CLIP_LIST_LENGTH) {
+    errors.push(`${fieldLabel} must contain between 1 and ${MAX_CLIP_LIST_LENGTH} clip names`);
+    return undefined;
+  }
+  const seen = new Set();
+  const normalized = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const clip = raw[i];
+    if (typeof clip !== 'string' || !CLIP_NAME_RE.test(clip)) {
+      errors.push(`${fieldLabel}[${i}] must match ${CLIP_NAME_RE}`);
+      continue;
+    }
+    if (seen.has(clip)) {
+      errors.push(`${fieldLabel}[${i}] duplicates "${clip}"`);
+      continue;
+    }
+    seen.add(clip);
+    normalized.push(clip);
+  }
+  return Object.freeze(normalized);
+}
+
+function validateMovementsMap(raw, fieldPrefix, errors) {
+  if (!isPlainObject(raw)) {
+    errors.push(`${fieldPrefix}movements must be a plain object`);
+    return undefined;
+  }
+  const keys = Object.keys(raw);
+  if (keys.length === 0) {
+    errors.push(`${fieldPrefix}movements must define at least 1 movement mode`);
+    return undefined;
+  }
+  const normalized = {};
+  for (const key of keys) {
+    if (!MOVEMENT_MODE_SET.has(key)) {
+      errors.push(`${fieldPrefix}movements has unknown mode: ${key}`);
+      continue;
+    }
+    const clipRef = validateClipRef(raw[key], `${fieldPrefix}movements.${key}`, errors);
+    if (clipRef !== undefined) {
+      normalized[key] = clipRef;
+    }
+  }
+  return Object.freeze(normalized);
+}
+
 function validateNpcInternal(input, prefix) {
   const errors = [];
   if (!isPlainObject(input)) {
@@ -208,6 +279,20 @@ function validateNpcInternal(input, prefix) {
   const cameraY = validateBoundedNumber(input.cameraY, 'cameraY', errors, fieldPrefix);
   const cameraZ = validateBoundedNumber(input.cameraZ, 'cameraZ', errors, fieldPrefix);
 
+  let defaultMovement;
+  if (input.defaultMovement !== undefined) {
+    if (!isNpcMovementMode(input.defaultMovement)) {
+      errors.push(`${fieldPrefix}defaultMovement must be one of: ${NPC_MOVEMENT_MODES.join(', ')}`);
+    } else {
+      defaultMovement = input.defaultMovement;
+    }
+  }
+
+  let movements;
+  if (input.movements !== undefined) {
+    movements = validateMovementsMap(input.movements, fieldPrefix, errors);
+  }
+
   for (const [field, maxLen] of Object.entries(TEXT_FIELD_LIMITS)) {
     const val = input[field];
     if (typeof val !== 'string' || val.trim().length === 0 || CONTROL_RE.test(val)) {
@@ -234,6 +319,8 @@ function validateNpcInternal(input, prefix) {
     baseYaw,
     cameraY,
     cameraZ,
+    ...(defaultMovement !== undefined ? { defaultMovement } : {}),
+    ...(movements !== undefined ? { movements } : {}),
     questTitle: input.questTitle,
     questTask: input.questTask,
     questWhy: input.questWhy,
@@ -246,6 +333,10 @@ function validateNpcInternal(input, prefix) {
 
 export function isNpcPropId(value) {
   return typeof value === 'string' && PROP_SET.has(value);
+}
+
+export function isNpcMovementMode(value) {
+  return typeof value === 'string' && MOVEMENT_MODE_SET.has(value);
 }
 
 export function validateCharacterNpc(input) {

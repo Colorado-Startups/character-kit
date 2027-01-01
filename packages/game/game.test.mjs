@@ -736,14 +736,20 @@ test('createStageViewerAdapter enforces click-to-load, GLB limits, reduced-motio
   assert.equal(stage.snapshot().glbReport?.ok, true);
   assert.deepEqual(states, ['loading', 'ready']);
 
+  adapter.triggerAnimation('greeting');
+  adapter.triggerAnimation('dance');
+  adapter.triggerAnimation('battle');
   adapter.triggerAnimation('questComplete');
   adapter.triggerAnimation('shieldHit');
   adapter.triggerAnimation('victory');
   adapter.setTheme('light');
   assert.equal(adapter.snapshot().animation, 'victory');
   assert.equal(adapter.snapshot().theme, 'light');
-  assert.throws(() => adapter.triggerAnimation('dance'), TypeError);
+  assert.throws(() => adapter.triggerAnimation('backflip'), TypeError);
   assert.throws(() => adapter.setTheme('sepia'), TypeError);
+  assert.ok(rendererEvents.includes('anim:greeting'));
+  assert.ok(rendererEvents.includes('anim:dance'));
+  assert.ok(rendererEvents.includes('anim:battle'));
   assert.ok(rendererEvents.includes('anim:questComplete'));
   assert.ok(rendererEvents.includes('anim:shieldHit'));
   assert.ok(rendererEvents.includes('anim:victory'));
