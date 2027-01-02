@@ -635,7 +635,7 @@ pub(crate) const AI_CLIENTS_JSON: &str = r#"{
       "remoteConfigKind": "mcpServersHttp",
       "stepsTemplate": [
         "Open librechat.yaml on your LibreChat host.",
-        "Add {slug} under mcpServers with type streamable-http and your {name} MCP URL.",
+        "Add {slug} under mcpServers with type http (Streamable HTTP) and your {name} MCP URL.",
         "Restart LibreChat and enable the tool in chat."
       ]
     },
