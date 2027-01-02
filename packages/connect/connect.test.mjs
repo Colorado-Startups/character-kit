@@ -489,7 +489,7 @@ test('AAC-10 writeClientConfig/removeClientConfig stdio and dryRun helpers and C
     assert.equal(listParsed.command, 'list');
     const listRes = runConnectCli(['list'], { homeDir: env.HOME, env, platform: 'linux' });
     assert.equal(listRes.command, 'list');
-    assert.equal(listRes.count, 23);
+    assert.equal(listRes.count, 33);
 
     const cliTarget = path.join(dir, 'cli-claude.json');
     const cliDry = runConnectCli(

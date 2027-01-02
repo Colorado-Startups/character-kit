@@ -454,8 +454,10 @@ mod tests {
     #[test]
     fn parses_embedded_registry_and_desktop_config_paths() {
         let reg = ai_clients();
-        assert_eq!(reg.clients.len(), 23);
+        assert_eq!(reg.clients.len(), 33);
         assert!(find_client("boodlebox").is_some());
+        assert!(find_client("codex").is_some());
+        assert!(find_client("warp").is_some());
         assert!(find_client("chatgpt").is_some());
         assert!(find_client("claude-desktop").is_some());
         assert!(find_client("hermes").is_some());
