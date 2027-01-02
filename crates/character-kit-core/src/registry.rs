@@ -249,6 +249,46 @@ fn opencode_schema_url() -> String {
     String::from("https://opencode.ai/config.json")
 }
 
+const DEFAULT_M365_OAUTH_REFERENCE_ID = "colorado-startups-oauth";
+
+/// Returns `true` for Colorado Startups OAuth 2.1-protected HTTPS MCP hosts
+/// (`coloradostartups.org`, its subdomains, `photonmountain.co`, and
+/// `thermamesa.co`). Standalone `*.workers.dev` and self-hosted endpoints
+/// return `false`.
+pub fn is_oauth_protected_mcp_url(mcp_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(mcp_url.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else {
+        return false;
+    };
+    if host.ends_with(".workers.dev") {
+        return false;
+    }
+    host == "coloradostartups.org"
+        || host.ends_with(".coloradostartups.org")
+        || host == "photonmountain.co"
+        || host == "thermamesa.co"
+}
+
+/// Builds the Microsoft 365 Copilot `ai-plugin.json` `auth` block for an MCP
+/// runtime. Emits `OAuthPluginVault` (without `client_secret`) when an explicit
+/// `oauth_reference_id` is provided or when `mcp_url` targets a Colorado
+/// Startups OAuth 2.1 endpoint, and `None` otherwise.
+pub fn m365_copilot_auth_json(mcp_url: &str, oauth_reference_id: Option<&str>) -> serde_json::Value {
+    let explicit_ref = oauth_reference_id.map(str::trim).filter(|r| !r.is_empty());
+    if let Some(reference_id) = explicit_ref {
+        return json!({ "type": "OAuthPluginVault", "reference_id": reference_id });
+    }
+    if is_oauth_protected_mcp_url(mcp_url) {
+        return json!({ "type": "OAuthPluginVault", "reference_id": DEFAULT_M365_OAUTH_REFERENCE_ID });
+    }
+    json!({ "type": "None" })
+}
+
 /// Builds the 13 remote MCP client configuration snippets from a validated `/mcp` URL and slug.
 pub fn build_remote_client_bundle(
     mcp_url: &str,
@@ -257,6 +297,28 @@ pub fn build_remote_client_bundle(
     m365_name_for_human: &str,
     copilot_servers_key: &str,
     require_mcp_suffix: bool,
+) -> Result<Vec<ClientSnippet>, String> {
+    build_remote_client_bundle_with_oauth(
+        mcp_url,
+        slug,
+        default_slug,
+        m365_name_for_human,
+        copilot_servers_key,
+        require_mcp_suffix,
+        None,
+    )
+}
+
+/// Builds the 13 remote MCP client configuration snippets with an optional
+/// explicit Microsoft 365 Copilot `OAuthPluginVault` `reference_id`.
+pub fn build_remote_client_bundle_with_oauth(
+    mcp_url: &str,
+    slug: &str,
+    default_slug: &str,
+    m365_name_for_human: &str,
+    copilot_servers_key: &str,
+    require_mcp_suffix: bool,
+    oauth_reference_id: Option<&str>,
 ) -> Result<Vec<ClientSnippet>, String> {
     let url = validate_mcp_url(mcp_url, require_mcp_suffix)?;
     let raw_key: String = slug
@@ -272,11 +334,12 @@ pub fn build_remote_client_bundle(
             key: { "command": "npx", "args": ["-y", "mcp-remote", url] }
         }
     });
+    let m365_auth = m365_copilot_auth_json(&url, oauth_reference_id);
     let m365_copilot = json!({
         "schema_version": "v2.4",
         "name_for_human": m365_name_for_human,
         "namespace": key,
-        "runtimes": [{ "type": "RemoteMCPServer", "auth": { "type": "None" }, "spec": { "url": url } }]
+        "runtimes": [{ "type": "RemoteMCPServer", "auth": m365_auth, "spec": { "url": url } }]
     });
     let copilot = json!({
         copilot_servers_key: { key: { "type": "http", "url": url } }
@@ -496,5 +559,56 @@ mod tests {
         let grok_oss = oss.iter().find(|s| s.id == "grok-build").unwrap();
         assert_eq!(grok_oss.filename, "grok-build.toml");
         assert!(grok_oss.content.contains("[mcp_servers.perkules]"));
+        let m365_oss: serde_json::Value =
+            serde_json::from_str(&oss.iter().find(|s| s.id == "m365-copilot").unwrap().content).unwrap();
+        assert_eq!(m365_oss["runtimes"][0]["auth"]["type"], "None");
+    }
+
+    #[test]
+    fn m365_copilot_auth_uses_oauth_plugin_vault_for_colorado_startups_endpoints() {
+        assert!(!is_oauth_protected_mcp_url("https://perkules.coloradostartups.workers.dev/mcp"));
+        assert!(!is_oauth_protected_mcp_url("https://perks.example.org/mcp"));
+        assert!(!is_oauth_protected_mcp_url("http://coloradostartups.org/mcp/perkules"));
+        assert!(is_oauth_protected_mcp_url("https://coloradostartups.org/mcp/perkules"));
+        assert!(is_oauth_protected_mcp_url("https://photonmountain.co/mcp"));
+        assert!(is_oauth_protected_mcp_url("https://thermamesa.co/mcp"));
+        assert!(is_oauth_protected_mcp_url("https://neuron-basin.coloradostartups.org/mcp"));
+
+        for url in [
+            "https://coloradostartups.org/mcp/perkules",
+            "https://photonmountain.co/mcp",
+        ] {
+            let bundle = build_remote_client_bundle(
+                url,
+                "perkules",
+                "perkules",
+                "Perkules Community Perks Hub",
+                "servers",
+                false,
+            )
+            .unwrap();
+            let m365: serde_json::Value =
+                serde_json::from_str(&bundle.iter().find(|s| s.id == "m365-copilot").unwrap().content).unwrap();
+            let auth = &m365["runtimes"][0]["auth"];
+            assert_eq!(auth["type"], "OAuthPluginVault");
+            assert_eq!(auth["reference_id"], "colorado-startups-oauth");
+            assert!(auth.get("client_secret").is_none());
+        }
+
+        let custom = build_remote_client_bundle_with_oauth(
+            "https://perks.example.org/mcp",
+            "perkules",
+            "perkules",
+            "Perkules Community Perks Hub",
+            "servers",
+            false,
+            Some("custom-vault-ref"),
+        )
+        .unwrap();
+        let m365_custom: serde_json::Value =
+            serde_json::from_str(&custom.iter().find(|s| s.id == "m365-copilot").unwrap().content).unwrap();
+        assert_eq!(m365_custom["runtimes"][0]["auth"]["type"], "OAuthPluginVault");
+        assert_eq!(m365_custom["runtimes"][0]["auth"]["reference_id"], "custom-vault-ref");
+        assert!(m365_custom["runtimes"][0]["auth"].get("client_secret").is_none());
     }
 }
