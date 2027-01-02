@@ -249,7 +249,7 @@ fn opencode_schema_url() -> String {
     String::from("https://opencode.ai/config.json")
 }
 
-const DEFAULT_M365_OAUTH_REFERENCE_ID = "colorado-startups-oauth";
+const DEFAULT_M365_OAUTH_REFERENCE_ID: &str = "colorado-startups-oauth";
 
 /// Returns `true` for Colorado Startups OAuth 2.1-protected HTTPS MCP hosts
 /// (`coloradostartups.org`, its subdomains, `photonmountain.co`, and
@@ -278,13 +278,19 @@ pub fn is_oauth_protected_mcp_url(mcp_url: &str) -> bool {
 /// runtime. Emits `OAuthPluginVault` (without `client_secret`) when an explicit
 /// `oauth_reference_id` is provided or when `mcp_url` targets a Colorado
 /// Startups OAuth 2.1 endpoint, and `None` otherwise.
-pub fn m365_copilot_auth_json(mcp_url: &str, oauth_reference_id: Option<&str>) -> serde_json::Value {
+pub fn m365_copilot_auth_json(
+    mcp_url: &str,
+    oauth_reference_id: Option<&str>,
+) -> serde_json::Value {
     let explicit_ref = oauth_reference_id.map(str::trim).filter(|r| !r.is_empty());
     if let Some(reference_id) = explicit_ref {
         return json!({ "type": "OAuthPluginVault", "reference_id": reference_id });
     }
     if is_oauth_protected_mcp_url(mcp_url) {
-        return json!({ "type": "OAuthPluginVault", "reference_id": DEFAULT_M365_OAUTH_REFERENCE_ID });
+        return json!({
+            "type": "OAuthPluginVault",
+            "reference_id": DEFAULT_M365_OAUTH_REFERENCE_ID,
+        });
     }
     json!({ "type": "None" })
 }
@@ -559,8 +565,8 @@ mod tests {
         let grok_oss = oss.iter().find(|s| s.id == "grok-build").unwrap();
         assert_eq!(grok_oss.filename, "grok-build.toml");
         assert!(grok_oss.content.contains("[mcp_servers.perkules]"));
-        let m365_oss: serde_json::Value =
-            serde_json::from_str(&oss.iter().find(|s| s.id == "m365-copilot").unwrap().content).unwrap();
+        let m365_snippet = oss.iter().find(|s| s.id == "m365-copilot").unwrap();
+        let m365_oss: serde_json::Value = serde_json::from_str(&m365_snippet.content).unwrap();
         assert_eq!(m365_oss["runtimes"][0]["auth"]["type"], "None");
     }
 
@@ -574,10 +580,7 @@ mod tests {
         assert!(is_oauth_protected_mcp_url("https://thermamesa.co/mcp"));
         assert!(is_oauth_protected_mcp_url("https://neuron-basin.coloradostartups.org/mcp"));
 
-        for url in [
-            "https://coloradostartups.org/mcp/perkules",
-            "https://photonmountain.co/mcp",
-        ] {
+        for url in ["https://coloradostartups.org/mcp/perkules", "https://photonmountain.co/mcp"] {
             let bundle = build_remote_client_bundle(
                 url,
                 "perkules",
@@ -587,8 +590,8 @@ mod tests {
                 false,
             )
             .unwrap();
-            let m365: serde_json::Value =
-                serde_json::from_str(&bundle.iter().find(|s| s.id == "m365-copilot").unwrap().content).unwrap();
+            let snippet = bundle.iter().find(|s| s.id == "m365-copilot").unwrap();
+            let m365: serde_json::Value = serde_json::from_str(&snippet.content).unwrap();
             let auth = &m365["runtimes"][0]["auth"];
             assert_eq!(auth["type"], "OAuthPluginVault");
             assert_eq!(auth["reference_id"], "colorado-startups-oauth");
@@ -605,8 +608,8 @@ mod tests {
             Some("custom-vault-ref"),
         )
         .unwrap();
-        let m365_custom: serde_json::Value =
-            serde_json::from_str(&custom.iter().find(|s| s.id == "m365-copilot").unwrap().content).unwrap();
+        let custom_snippet = custom.iter().find(|s| s.id == "m365-copilot").unwrap();
+        let m365_custom: serde_json::Value = serde_json::from_str(&custom_snippet.content).unwrap();
         assert_eq!(m365_custom["runtimes"][0]["auth"]["type"], "OAuthPluginVault");
         assert_eq!(m365_custom["runtimes"][0]["auth"]["reference_id"], "custom-vault-ref");
         assert!(m365_custom["runtimes"][0]["auth"].get("client_secret").is_none());
