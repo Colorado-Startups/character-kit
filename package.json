@@ -1,6 +1,6 @@
 {
   "name": "@colorado-startups/character-kit",
-  "version": "1.10.1",
+  "version": "1.10.2",
   "description": "Shared native shell, setup UI, Worker runtime, and packaging utilities for Colorado Startups Hero Agent apps.",
   "license": "Apache-2.0",
   "type": "module",
@@ -124,7 +124,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@colorado-startups/ai-application-connectors": "^0.4.0",
+    "@colorado-startups/ai-application-connectors": "^0.4.1",
     "@colorado-startups/cloudflare-free-tier-guard": "^1.0.0",
     "@colorado-startups/post-quantum-encrypted-logins": "^0.2.0"
   },
