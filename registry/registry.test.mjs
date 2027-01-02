@@ -53,18 +53,18 @@ import {
   validateWorkersAiRegistry as standaloneValidateWorkersAiRegistry,
 } from './workers-ai.mjs';
 
-test('re-exported AI clients registry validates cleanly with 23 non-PRC dated clients and 15 OAuth/OIDC providers', () => {
+test('re-exported AI clients registry validates cleanly with 33 non-PRC dated clients and 15 OAuth/OIDC providers', () => {
   const summary = validateRegistry();
-  assert.equal(summary.count, 23);
+  assert.equal(summary.count, 33);
   assert.equal(summary.oauthProviderCount, 15);
   assert.equal(summary.featuredOpenCount, 7);
   assert.equal(summary.featuredClosedCount, 7);
-  assert.equal(summary.checkedAt, '2026-12-30');
-  assert.equal(REGISTRY_VERSION, '1.2.0');
-  assert.equal(CHECKED_AT, '2026-12-30');
+  assert.equal(summary.checkedAt, '2026-12-31');
+  assert.equal(REGISTRY_VERSION, '1.3.0');
+  assert.equal(CHECKED_AT, '2026-12-31');
   assert.deepEqual([...CONFIG_PLATFORMS], ['darwin', 'linux', 'win32']);
-  assert.equal(AI_CLIENTS.length, 23);
-  assert.equal(AI_CLIENT_IDS.length, 23);
+  assert.equal(AI_CLIENTS.length, 33);
+  assert.equal(AI_CLIENT_IDS.length, 33);
   assert.equal(AI_CLIENTS[0]?.id, 'hermes');
   assert.equal(FEATURED_OPEN_CLIENT_IDS.length, 7);
   assert.equal(FEATURED_CLOSED_CLIENT_IDS.length, 7);
@@ -86,6 +86,12 @@ test('re-exported AI clients registry validates cleanly with 23 non-PRC dated cl
   assert.ok(groups['oss-local'].some((c) => c.id === 'jan'));
   assert.ok(groups['oss-local'].some((c) => c.id === 'anythingllm'));
   assert.ok(getClient('boodlebox'));
+  assert.ok(getClient('codex'));
+  assert.ok(getClient('warp'));
+  assert.equal(getClient('continue')?.remoteConfigKind, 'continueYaml');
+  assert.equal(getClient('librechat')?.remoteConfigKind, 'mcpServersHttp');
+  assert.equal(getClient('codex')?.recommended, false);
+  assert.equal(getClient('cherry-studio'), null);
   assert.ok(getClient('mistral-vibe'));
   assert.ok(getClient('kilo'));
   assert.ok(getClient('cline'));
